@@ -3592,6 +3592,7 @@ const MSG_ICONS={
   retry:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>',
   note:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M12 18v-6M9 15h6"/></svg>',
   pin:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1Z"/></svg>',
+  bookmark:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>',
   speak:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>',
   print:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>'
 };
@@ -3792,6 +3793,19 @@ function saveChatMsgToStudio(sessId,idx,btn){
   flashMsgBtn(btn);
   toast('📌 Studio notlarına kaydedildi');
 }
+function saveChatMsgToNotebook(sessId,idx,btn){
+  const s=ai[sessId], m=s&&s.msgs&&s.msgs[idx];
+  if(!m) return;
+  const d=extractMsgCleanHtml(m);
+  const txt=extractMsgText(sessId,idx);
+  const firstLine=(txt.split('\n').find(l=>l.trim())||txt).replace(/^[#>*\-\s]+/,'').trim();
+  const title=firstLine.slice(0,56)||'Kayıt';
+  const sessTitle=isAI(sessId)?getAiSessionTitle(sessId):(sessId==='side_ai'?'Yan AI':'AgyStudy');
+  aiSavedAdd(title,txt,d.innerHTML,isAI(sessId)?sessId:'',sessTitle);
+  flashMsgBtn(btn);
+  if(curMode==='ai') rtab('saved');
+  toast('🔖 Kayıtlara kaydedildi');
+}
 let _speakingBtn=null;
 function speakChatMsg(sessId,idx,btn){
   if(!('speechSynthesis' in window)){ toast('Sesli okuma bu tarayıcıda desteklenmiyor'); return; }
@@ -3832,7 +3846,7 @@ function renderMsgRowHtml(sessId,x,i,isStudy){
   if(x.w==='me'){
     return `<div class="${rowBase} me" data-sess="${sid}" data-idx="${i}"><div class="${clsMe}">${x.h}</div><div class="msg-act"><button type="button" class="mact" onclick="copyChatMsg('${sid}',${i},this)" title="İstem metnini kopyala">${MSG_ICONS.copy}</button><button type="button" class="mact" onclick="editChatMsg('${sid}',${i})" title="Düzenlemek için kutuya al">${MSG_ICONS.edit}</button><button type="button" class="mact" onclick="resendChatMsg('${sid}',${i})" title="Bu istemi tekrar gönder">${MSG_ICONS.retry}</button></div></div>`;
   }
-  return `<div class="${rowBase} a" data-sess="${sid}" data-idx="${i}"><div class="${clsAi}">${x.h}</div><div class="msg-act"><button type="button" class="mact" onclick="copyChatMsg('${sid}',${i},this)" title="Yanıtı kopyala">${MSG_ICONS.copy}</button><button type="button" class="mact" onclick="regenChatMsg('${sid}',${i})" title="Yanıtı yeniden üret">${MSG_ICONS.retry}</button><button type="button" class="mact" onclick="appendChatMsgToNote('${sid}',${i},this)" title="Açık olan nota ekle">${MSG_ICONS.note}</button><button type="button" class="mact" onclick="saveChatMsgToStudio('${sid}',${i},this)" title="Studio notlarına sabitle">${MSG_ICONS.pin}</button><button type="button" class="mact" onclick="speakChatMsg('${sid}',${i},this)" title="Sesli oku / durdur">${MSG_ICONS.speak}</button><button type="button" class="mact" onclick="printChatMsg('${sid}',${i})" title="A4 yazdır">${MSG_ICONS.print}</button></div></div>`;
+  return `<div class="${rowBase} a" data-sess="${sid}" data-idx="${i}"><div class="${clsAi}">${x.h}</div><div class="msg-act"><button type="button" class="mact" onclick="copyChatMsg('${sid}',${i},this)" title="Yanıtı kopyala">${MSG_ICONS.copy}</button><button type="button" class="mact" onclick="regenChatMsg('${sid}',${i})" title="Yanıtı yeniden üret">${MSG_ICONS.retry}</button><button type="button" class="mact" onclick="appendChatMsgToNote('${sid}',${i},this)" title="Açık olan nota ekle">${MSG_ICONS.note}</button><button type="button" class="mact" onclick="saveChatMsgToStudio('${sid}',${i},this)" title="Studio notlarına sabitle">${MSG_ICONS.pin}</button><button type="button" class="mact" onclick="saveChatMsgToNotebook('${sid}',${i},this)" title="Kayıtlara kaydet">${MSG_ICONS.bookmark}</button><button type="button" class="mact" onclick="speakChatMsg('${sid}',${i},this)" title="Sesli oku / durdur">${MSG_ICONS.speak}</button><button type="button" class="mact" onclick="printChatMsg('${sid}',${i})" title="A4 yazdır">${MSG_ICONS.print}</button></div></div>`;
 }
 function currentEffortLabel(){
   const found=EFFORTS.find(e=>e.id===curEffort);
@@ -8898,7 +8912,7 @@ function gcalToggleSchedule(){
 function gcalGoToday(){
   GCAL.cursor=gcalTodayISO();
   GCAL.miniMonth=gcalFromISO(GCAL.cursor);
-  renderCal($('#main'),false);
+  renderCal($('#main'),false,{scrollToToday:true});
 }
 function gcalStep(dir){
   const d=gcalFromISO(GCAL.cursor);
@@ -9684,7 +9698,7 @@ function gcalResetResize(which){
   localStorage.removeItem(key);
 }
 
-async function renderCal(m,fetchApi=true){
+async function renderCal(m,fetchApi=true,opts={}){
   if(!m) m=$('#main');
   gcalApplySavedWidths();
   if(fetchApi&&!calLoaded) await loadCalEvents(false);
@@ -9705,6 +9719,10 @@ async function renderCal(m,fetchApi=true){
   const conflicts=gcalDetectConflicts();
   const prevSideScroll=m.querySelector('.gcal-side')?.scrollTop||0;
   const prevWeekScroll=m.querySelector('#gweekScroll')?.scrollTop;
+  const prevAgendaEl=m.querySelector('.gagenda');
+  const prevAgendaScroll=prevAgendaEl?prevAgendaEl.scrollTop:null;
+  const prevProgEl=m.querySelector('.gprog');
+  const prevProgScroll=prevProgEl?prevProgEl.scrollTop:null;
 
   m.innerHTML=`<div class="gcal ${GCAL.sideOpen?'':'no-side'}">
     <!-- Üst AgyCal Araç Çubuğu -->
@@ -9720,8 +9738,8 @@ async function renderCal(m,fetchApi=true){
       </div>
       <div class="gcal-nav">
         <button class="gcal-btn" onclick="gcalGoToday()" title="Bugüne Git (Kısayol: T)">Bugün</button>
-        <button class="gcal-icbtn" onclick="gcalStep(-1)" title="Önceki Dönem">◀</button>
-        <button class="gcal-icbtn" onclick="gcalStep(1)" title="Sonraki Dönem">▶</button>
+        <button class="gcal-icbtn" onclick="gcalStep(-1)" title="Önceki Dönem (Kısayol: ←)">◀</button>
+        <button class="gcal-icbtn" onclick="gcalStep(1)" title="Sonraki Dönem (Kısayol: →)">▶</button>
       </div>
       <div class="gcal-title">${gcalHeaderTitle()}</div>
 
@@ -9819,11 +9837,19 @@ async function renderCal(m,fetchApi=true){
     else requestAnimationFrame(gcalScrollToNow);
   }
   if(GCAL.view==='agenda'||GCAL.view==='schedule'){
-    requestAnimationFrame(()=>{
-      const a=document.getElementById(GCAL.view==='agenda'?'gagTodayAnchor':'gprogTodayAnchor');
-      if(a) a.scrollIntoView({block:'start'});
-      if(GCAL.view==='schedule') gprogInit();
-    });
+    const prevStageScroll=GCAL.view==='agenda'?prevAgendaScroll:prevProgScroll;
+    const nextStageEl=m.querySelector(GCAL.view==='agenda'?'.gagenda':'.gprog');
+    const shouldJumpToday=!!(opts&&opts.scrollToToday)||prevStageScroll===null;
+    if(!shouldJumpToday&&nextStageEl){
+      nextStageEl.scrollTop=prevStageScroll;
+      if(GCAL.view==='schedule') requestAnimationFrame(gprogInit);
+    }else{
+      requestAnimationFrame(()=>{
+        const a=document.getElementById(GCAL.view==='agenda'?'gagTodayAnchor':'gprogTodayAnchor');
+        if(a) a.scrollIntoView({block:'start'});
+        if(GCAL.view==='schedule') gprogInit();
+      });
+    }
   }
 }
 
@@ -11208,6 +11234,72 @@ function renderStudio(){
   </div>`;
   runMermaid('#rb-studio .mermaid');
 }
+
+/* ---------- AgyAI Sağ Panel: Kayıtlar / Not Defteri ---------- */
+const AI_SAVED_KEY='agydesk_ai_saved';
+let aiSavedNotes=[]; try{ aiSavedNotes=JSON.parse(localStorage.getItem(AI_SAVED_KEY)||'[]'); }catch(e){}
+let aiSavedOpenId=null, aiSavedQuery='', aiSavedComposerOpen=false;
+function saveAiSaved(){ try{ localStorage.setItem(AI_SAVED_KEY,JSON.stringify(aiSavedNotes.slice(0,150))); }catch(e){} }
+function aiSavedAdd(title,md,html,sessId='',sessTitle=''){
+  const id='sv'+Date.now();
+  aiSavedNotes.unshift({id,t:title||'Kayıt',md:md||'',h:html||mdToHtml(md||''),sessId:sessId||'',sessTitle:sessTitle||'',ts:Date.now()});
+  aiSavedOpenId=id;
+  saveAiSaved(); renderAiSaved();
+}
+function aiSavedDel(id){
+  aiSavedNotes=aiSavedNotes.filter(n=>n.id!==id);
+  if(aiSavedOpenId===id) aiSavedOpenId=null;
+  saveAiSaved(); renderAiSaved();
+}
+function aiSavedCopy(id){
+  const n=aiSavedNotes.find(x=>x.id===id);
+  if(n&&navigator.clipboard){ navigator.clipboard.writeText(n.md||n.t); toast('⧉ Kayıt kopyalandı'); }
+}
+function aiSavedToNote(id){
+  const n=aiSavedNotes.find(x=>x.id===id);
+  if(!n) return;
+  openAppendToNotePicker(n.md||n.t,null);
+}
+function aiSavedToggle(id){ aiSavedOpenId=(aiSavedOpenId===id)?null:id; renderAiSaved(); }
+function toggleAiSavedComposer(){
+  aiSavedComposerOpen=!aiSavedComposerOpen;
+  renderAiSaved();
+  if(aiSavedComposerOpen) setTimeout(()=>$('#svNewBody')?.focus(),30);
+}
+function submitAiSavedNote(){
+  const body=($('#svNewBody')?.value||'').trim();
+  const titleIn=($('#svNewTitle')?.value||'').trim();
+  if(!body&&!titleIn){ $('#svNewBody')?.focus(); return; }
+  const firstLine=(body.split('\n').find(l=>l.trim())||body).replace(/^[#>*\-\s]+/,'').trim();
+  const title=titleIn||firstLine.slice(0,56)||'Not';
+  aiSavedComposerOpen=false;
+  aiSavedAdd(title,body,mdToHtml(body),'','Not');
+  toast('📝 Kayıtlara not eklendi');
+}
+function aiSavedOpenSess(sessId){
+  if(!sessId||!ai[sessId]){ toast('Bu sohbet oturumu artık mevcut değil'); return; }
+  switchAiSession(sessId);
+}
+function renderAiSaved(){
+  const b=$('#rb-saved'); if(!b) return;
+  const q=aiSavedQuery.trim().toLowerCase();
+  const list=q?aiSavedNotes.filter(n=>((n.t||'')+' '+(n.md||'')+' '+(n.sessTitle||'')).toLowerCase().includes(q)):aiSavedNotes;
+  const searchFocused=document.activeElement&&document.activeElement.id==='svSearchIn';
+  const selStart=searchFocused?document.activeElement.selectionStart:null;
+  b.innerHTML=`<div class="rview-head"><span>🔖</span><b>Kayıtlar</b><span class="st-kasa-pill">${aiSavedNotes.length}</span><button class="hb" style="padding:2px 7px;font-size:11px" onclick="toggleAiSavedComposer()" title="Hızlı not ekle">${aiSavedComposerOpen?'✕ Kapat':'＋ Not'}</button></div><div class="st-wrap">
+    ${aiSavedComposerOpen?`<div class="sv-comp"><input id="svNewTitle" placeholder="Başlık (isteğe bağlı)…"><textarea id="svNewBody" rows="4" placeholder="Notunu veya özetini yaz (Markdown destekler)…"></textarea><div class="sv-comp-act"><button class="hb" style="padding:3px 9px;font-size:11.5px" onclick="toggleAiSavedComposer()">İptal</button><button class="btn" style="padding:4px 11px;font-size:11.5px" onclick="submitAiSavedNote()">Kaydet</button></div></div>`:''}
+    ${aiSavedNotes.length?`<input class="sv-search" id="svSearchIn" value="${escAttr(aiSavedQuery)}" placeholder="Kayıtlarda ara…" oninput="aiSavedQuery=this.value;renderAiSaved()">`:''}
+    ${list.length?list.map(n=>{
+      const srcHtml=n.sessTitle?(n.sessId&&ai[n.sessId]?`<button class="sv-src" onclick="aiSavedOpenSess('${escAttr(n.sessId)}')" title="Kaynak sohbete git: ${escAttr(n.sessTitle)}">${escHtml(n.sessTitle)}</button>`:`<span class="sv-src static" title="${escAttr(n.sessTitle)}">${escHtml(n.sessTitle)}</span>`):'';
+      return `<div class="st-card"><div class="t" onclick="aiSavedToggle('${n.id}')">${aiSavedOpenId===n.id?'▾':'▸'} ${escHtml(n.t||'Kayıt')}</div>${aiSavedOpenId===n.id?`<div class="full">${n.h}</div>`:`<div class="pv">${escHtml((n.md||'').replace(/[#*`>]/g,'').slice(0,220))}</div>`}<div class="ft"><span>${new Date(n.ts).toLocaleString('tr-TR',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})}</span>${srcHtml}<span style="flex:1"></span><button onclick="aiSavedToNote('${n.id}')" title="Kasa notuna ekle">📝</button><button onclick="aiSavedCopy('${n.id}')" title="Kopyala">⧉</button><button onclick="aiSavedDel('${n.id}')" title="Sil">🗑</button></div></div>`;
+    }).join(''):`<div class="st-empty">${q?'Aramanla eşleşen kayıt bulunamadı.':'AI yanıtlarının altındaki <b>🔖 Kayıtlara kaydet</b> butonuyla veya yukarıdaki <b>＋ Not</b> ile eklediklerin burada birikir.'}</div>`}
+  </div>`;
+  if(searchFocused){
+    const inp=$('#svSearchIn');
+    if(inp){ inp.focus(); if(selStart!==null) inp.setSelectionRange(selStart,selStart); }
+  }
+  runMermaid('#rb-saved .mermaid');
+}
 function studioSend(q){
   q=(q||'').trim();
   const sid=getStudySessId();
@@ -11390,6 +11482,7 @@ $$('.rt').forEach(t=>t.onclick=()=>{
   $$('.rbody').forEach(b=>b.classList.toggle('on',b.id==='rb-'+t.dataset.rt));
   if(t.dataset.rt==='props') updateRightProps();
   if(t.dataset.rt==='studio') runMermaid('#rb-studio .mermaid');
+  if(t.dataset.rt==='saved') renderAiSaved();
   saveSessionTabs();
 });
 function rtab(n){
@@ -11536,12 +11629,13 @@ function layoutMode(m){
   };
   $('.rt[data-rt=ai]').style.display=(m==='ai'||m==='study')?'none':'';
   $('.rt[data-rt=studio]').style.display=(m==='study')?'':'none';
-  if(m!=='study'&&m!=='ai'&&($('.rt[data-rt=studio].on')||prevMode==='ai')){ const a=$('.rt[data-rt=ai]'); if(a)a.click(); }
+  $('.rt[data-rt=saved]').style.display=(m==='ai')?'':'none';
+  if(m!=='study'&&m!=='ai'&&($('.rt[data-rt=studio].on')||$('.rt[data-rt=saved].on')||prevMode==='ai')){ const a=$('.rt[data-rt=ai]'); if(a)a.click(); }
   if(m==='kasalar'){app.classList.add('no-left','no-right');show(1,0,0,'Kasa Notları');}
   if(m==='write'){app.classList.toggle('no-left',!!writeNoLeft);app.classList.toggle('no-right',!!writeNoRight);show(1,0,0,'Kasa Notları');}
   if(m==='study'){show(0,1,0,'Kaynaklar');renderStudio();const stEl=$('.rt[data-rt=studio]');if(stEl)stEl.click();app.classList.toggle('no-left',!!studyNoLeft);app.classList.toggle('no-right',!!studyNoRight);}
   if(m==='plan'){app.classList.add('no-left','no-right');show(1,0,0,'Kasa Notları');}
-  if(m==='ai'){app.classList.remove('no-left');app.classList.add('no-right');show(1,0,1,'AI Oturumları');const el=$('.rt[data-rt=skills]');if(el)el.click();renderSessions();}
+  if(m==='ai'){app.classList.remove('no-left');app.classList.add('no-right');show(1,0,1,'AI Oturumları');renderAiSaved();const el=$('.rt[data-rt=saved]');if(el)el.click();renderSessions();}
   applyPaneWidths();
   syncPaneBtns();
   saveSessionTabs();
@@ -11657,6 +11751,8 @@ document.addEventListener('keydown',e=>{
     if(k==='t'){e.preventDefault();gcalGoToday();return;}
     if(k==='c'){e.preventDefault();openCalModal(null,GCAL.cursor);return;}
     if(k==='q'){e.preventDefault();$('#gcalSmartInput')?.focus();return;}
+    if(!e.shiftKey&&e.key==='ArrowLeft'){e.preventDefault();gcalStep(-1);return;}
+    if(!e.shiftKey&&e.key==='ArrowRight'){e.preventDefault();gcalStep(1);return;}
   }
   if(e.altKey&&!e.ctrlKey&&!e.shiftKey&&(e.key==='n'||e.key==='N')){e.preventDefault();openNewNoteModal();return;}
   if((e.ctrlKey||e.altKey)&&!e.shiftKey&&/^[1-9]$/.test(e.key)){
@@ -12026,7 +12122,7 @@ function applyTheme(themeId, persist=true) {
   if (active === 'sim' || active === 'trafo') renderMain();
   else if (active === 'cal') renderCal($('#main'), false);
   if (window.mermaid) {
-    runMermaid('#mdView .mermaid, #chat .mermaid, #scChat .mermaid, #aichat .mermaid, #outs .mermaid, #rb-studio .mermaid', true);
+    runMermaid('#mdView .mermaid, #chat .mermaid, #scChat .mermaid, #aichat .mermaid, #outs .mermaid, #rb-studio .mermaid, #rb-saved .mermaid', true);
   }
 }
 
