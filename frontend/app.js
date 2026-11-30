@@ -4026,12 +4026,12 @@ function stopChatSpeech(){
   _ttsRunId++;
   if(_ttsAbort){ try{ _ttsAbort.abort(); }catch(_){} _ttsAbort=null; }
   if(_ttsAudio){
-    try{ _ttsAudio.pause(); }catch(_){}
+    try{ _ttsAudio.pause(); _ttsAudio.removeAttribute('src'); _ttsAudio.load(); }catch(_){}
     if(_ttsAudio._blobUrl){ try{ URL.revokeObjectURL(_ttsAudio._blobUrl); }catch(_){} }
     _ttsAudio=null;
   }
   if('speechSynthesis' in window){ try{ window.speechSynthesis.cancel(); }catch(_){} }
-  if(_speakingBtn){ _speakingBtn.classList.remove('on'); _speakingBtn=null; }
+  if(_speakingBtn){ _speakingBtn.classList.remove('on','loading'); _speakingBtn=null; }
 }
 const TTS_VOICES=[
   {id:'tr-TR-AhmetNeural',label:'Ahmet (Türkçe · Net)'},
@@ -4173,25 +4173,34 @@ function cleanTextForSpeech(raw){
     .replace(/\s{2,}/g,' ')
     .trim();
 }
-function splitTtsChunks(text,maxLen=340){
+function splitTtsChunks(text,maxLen=300,firstMax=110){
   const sents=text.split(/(?<=[.!?…])\s+/).map(s=>s.trim()).filter(Boolean);
   const chunks=[];
   let cur='';
+  let limit=firstMax;
   for(const s of sents){
-    if(s.length>maxLen){
-      if(cur){ chunks.push(cur); cur=''; }
+    if(s.length>limit){
+      if(cur){ chunks.push(cur); cur=''; limit=maxLen; }
       const parts=s.split(/(?<=[,;:])\s+/);
       let sub='';
       for(const p of parts){
-        if((sub+' '+p).trim().length>maxLen){
-          if(sub) chunks.push(sub.trim());
+        if((sub+' '+p).trim().length>limit){
+          if(sub){ chunks.push(sub.trim()); limit=maxLen; }
           sub=p;
         }else sub=(sub?sub+' ':'')+p;
       }
-      if(sub) chunks.push(sub.trim());
+      if(sub){
+        if(chunks.length===0){ chunks.push(sub.trim()); limit=maxLen; }
+        else cur=sub.trim();
+      }
       continue;
     }
-    if((cur+' '+s).trim().length>maxLen){
+    if(chunks.length===0){
+      chunks.push(s);
+      limit=maxLen;
+      continue;
+    }
+    if((cur+' '+s).trim().length>limit){
       if(cur) chunks.push(cur);
       cur=s;
     }else{
@@ -4201,8 +4210,12 @@ function splitTtsChunks(text,maxLen=340){
   if(cur) chunks.push(cur);
   return chunks;
 }
+function buildTtsStreamUrl(text){
+  const q=new URLSearchParams({text,voice:getTtsVoice(),rate:getTtsRate()});
+  return '/api/tts/stream?'+q.toString();
+}
 async function fetchTtsBlobUrl(text,signal){
-  const r=await fetch(BASE+'/api/tts',{
+  const r=await fetch('/api/tts',{
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify({text,voice:getTtsVoice(),rate:getTtsRate()}),
@@ -4218,35 +4231,40 @@ async function speakChatMsg(sessId,idx,btn){
   if(wasOn) return;
   const clean=cleanTextForSpeech(extractSpeechText(sessId,idx));
   if(!clean){ toast('Okunacak metin bulunamadı'); return; }
-  const chunks=splitTtsChunks(clean,340);
+  const chunks=splitTtsChunks(clean,300,110);
   if(!chunks.length) return;
   const runId=_ttsRunId;
   const ac=new AbortController();
   _ttsAbort=ac;
-  if(btn){ btn.classList.add('on'); _speakingBtn=btn; }
+  if(btn){ btn.classList.add('on','loading'); _speakingBtn=btn; }
 
-  const playUrl=(url)=>new Promise((resolve,reject)=>{
-    if(runId!==_ttsRunId){ URL.revokeObjectURL(url); resolve(false); return; }
-    const a=new Audio(url);
-    a._blobUrl=url;
+  const playUrl=(url,isBlob=true)=>new Promise((resolve,reject)=>{
+    if(runId!==_ttsRunId){ if(isBlob) URL.revokeObjectURL(url); resolve(false); return; }
+    const a=new Audio();
+    a.preload='auto';
+    if(isBlob) a._blobUrl=url;
     _ttsAudio=a;
     const cleanup=()=>{
       if(a._blobUrl){ try{ URL.revokeObjectURL(a._blobUrl); }catch(_){} a._blobUrl=null; }
       if(_ttsAudio===a) _ttsAudio=null;
     };
+    a.onplaying=()=>{ if(btn&&runId===_ttsRunId) btn.classList.remove('loading'); };
     a.onended=()=>{ cleanup(); resolve(true); };
     a.onerror=()=>{ cleanup(); reject(new Error('Ses oynatılamadı')); };
+    a.src=url;
     a.play().catch(err=>{ cleanup(); reject(err); });
   });
 
   try{
-    let nextPromise=fetchTtsBlobUrl(chunks[0],ac.signal);
-    for(let i=0;i<chunks.length;i++){
+    let nextPromise=(chunks.length>1)?fetchTtsBlobUrl(chunks[1],ac.signal):null;
+    const ok0=await playUrl(buildTtsStreamUrl(chunks[0]),false);
+    if(!ok0||runId!==_ttsRunId) return;
+    for(let i=1;i<chunks.length;i++){
       if(runId!==_ttsRunId) return;
       const url=await nextPromise;
       if(runId!==_ttsRunId){ URL.revokeObjectURL(url); return; }
       nextPromise=(i+1<chunks.length)?fetchTtsBlobUrl(chunks[i+1],ac.signal):null;
-      const ok=await playUrl(url);
+      const ok=await playUrl(url,true);
       if(!ok) return;
     }
     if(runId===_ttsRunId) stopChatSpeech();
@@ -5296,7 +5314,7 @@ function removeGuardApproval(id){
 }
 async function syncPendingGuardApprovals(){
   try{
-    const r=await fetch(BASE+'/api/guard/pending');
+    const r=await fetch('/api/guard/pending');
     if(!r.ok) return;
     const data=await r.json();
     const items=Array.isArray(data.items)?data.items:[];
@@ -10681,21 +10699,21 @@ function openCalModal(evId=null,defaultDate=null,defaultStart=null){
         <span class="gm-handle" title="Taşı">＝</span>
         <button class="gm-close" onclick="closeCalModal()" title="Kapat">✕</button>
       </div>
-      <div class="gm-title-wrap">
-        <div style="font:600 20px var(--sans);color:var(--txt);padding-bottom:6px;border-bottom:2px solid ${k.color}">${k.icon} ${ev.title}</div>
+      <div class="gm-title-wrap" style="padding:4px 20px 10px">
+        <div style="display:flex;align-items:center;gap:8px;font:600 19px/1.35 var(--sans);color:var(--txt);padding-bottom:8px;border-bottom:2px solid ${k.color}"><span>${k.icon}</span><span>${ev.title}</span></div>
       </div>
-      <div class="gm-rows" style="padding:8px 20px 14px">
-        <div style="display:flex;gap:8px;flex-wrap:wrap;font:12.5px var(--mono);color:var(--cu);margin-bottom:8px">
+      <div class="gm-rows" style="padding:6px 20px 14px">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font:12.5px/1.4 var(--mono);color:var(--cu);margin-bottom:8px">
           <span>📅 ${humanDate}</span><span>·</span><span>⏰ ${ev.start} – ${ev.end}</span><span>·</span><span>📍 ${ev.loc||'Amfi'}</span>
         </div>
         <div style="font-size:13.5px;color:var(--txt);line-height:1.55;margin-bottom:10px">${ev.desc||'Haftalık sabit EEM ders programı bloğu.'}</div>
-        <div style="padding:10px 12px;background:var(--bg);border-radius:10px;font-size:12px;color:var(--mut)">
-          💡 Bu blok haftalık EEM ders programından otomatik yansıtılmaktadır.
+        <div style="display:flex;align-items:flex-start;gap:8px;padding:10px 12px;background:var(--bg);border-radius:10px;font-size:12px;line-height:1.45;color:var(--mut)">
+          <span style="flex-shrink:0">💡</span><span>Bu blok haftalık EEM ders programından otomatik yansıtılmaktadır.</span>
         </div>
       </div>
       <div class="gm-foot">
         <button class="gm-more-btn" onclick="closeCalModal();enterKasa('${ev.kasa}','write')">❖ Ders Kasasını Aç</button>
-        <div style="display:flex;gap:8px">
+        <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
           <button class="gm-pill-btn" onclick="closeCalModal();gcalStartPomoFor('${ev.title.replace(/'/g,"\\'")}')">⏱ Pomodoro</button>
           <button class="gm-save-btn" onclick="closeCalModal();rtab('ai');aiSend('side_ai','${ev.title} dersinin bu haftaki konuları (${ev.desc}) için sınav odaklı özet ve çalışma soruları hazırla.')">✨ AI ile Çalış</button>
         </div>

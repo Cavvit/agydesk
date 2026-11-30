@@ -84,6 +84,12 @@ fn disable_windows_power_throttling() {
     }
 }
 
+struct TtsWorker {
+    port: u16,
+    child: std::process::Child,
+    _stdin: std::process::ChildStdin,
+}
+
 #[derive(Clone)]
 struct AppState {
     tx: broadcast::Sender<Value>,
@@ -97,6 +103,8 @@ struct AppState {
     guard_meta: Arc<Mutex<HashMap<String, Value>>>,
     guard_grants: Arc<Mutex<HashMap<String, HashSet<String>>>>,
     guard_seq: Arc<AtomicU64>,
+    tts_worker: Arc<tokio::sync::Mutex<Option<TtsWorker>>>,
+    tts_cache: Arc<Mutex<Vec<(String, Vec<u8>)>>>,
 }
 
 fn hash_str(s: &str) -> u64 {
@@ -669,10 +677,52 @@ async fn rename_vault_item_ep(
     }
 }
 
-async fn tts_ep(Json(r): Json<TtsReq>) -> Response {
+const TTS_WORKER_PY: &str = r#"import sys, os, json, asyncio, threading, edge_tts
+
+def _watch_parent():
+    try:
+        sys.stdin.buffer.read()
+    except Exception:
+        pass
+    os._exit(0)
+
+threading.Thread(target=_watch_parent, daemon=True).start()
+
+async def handle(reader, writer):
+    try:
+        line = await asyncio.wait_for(reader.readline(), timeout=10.0)
+        if not line:
+            return
+        req = json.loads(line.decode('utf-8'))
+        c = edge_tts.Communicate(req['text'], req['voice'], rate=req['rate'])
+        async for ch in c.stream():
+            if ch['type'] == 'audio':
+                writer.write(ch['data'])
+                await writer.drain()
+    except Exception:
+        pass
+    finally:
+        try:
+            writer.close()
+            await writer.wait_closed()
+        except Exception:
+            pass
+
+async def main():
+    srv = await asyncio.start_server(handle, '127.0.0.1', 0)
+    port = srv.sockets[0].getsockname()[1]
+    sys.stdout.write(f"PORT:{port}\n")
+    sys.stdout.flush()
+    async with srv:
+        await srv.serve_forever()
+
+asyncio.run(main())
+"#;
+
+fn normalize_tts_req(r: &TtsReq) -> Result<(String, String, String, String), Response> {
     let text = r.text.trim().to_string();
     if text.is_empty() {
-        return err_resp(StatusCode::BAD_REQUEST, "Okunacak metin boş".to_string());
+        return Err(err_resp(StatusCode::BAD_REQUEST, "Okunacak metin boş".to_string()));
     }
     let text: String = text.chars().take(2500).collect();
     let voice = match r.voice.as_deref().unwrap_or("tr-TR-AhmetNeural").trim() {
@@ -698,71 +748,228 @@ async fn tts_ep(Json(r): Json<TtsReq>) -> Response {
                 && s.len() <= 4
                 && s[1..s.len() - 1].chars().all(|c| c.is_ascii_digit())
         })
-        .unwrap_or("+0%")
+        .unwrap_or("-5%")
         .to_string();
+    let cache_key = format!("{}|{}|{}", voice, rate, text);
+    Ok((text, voice, rate, cache_key))
+}
 
-    let payload = json!({ "text": text, "voice": voice, "rate": rate }).to_string();
-    let res = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
-        use std::io::Write;
+fn tts_cache_get(st: &AppState, key: &str) -> Option<Vec<u8>> {
+    if let Ok(cache) = st.tts_cache.lock() {
+        if let Some((_, bytes)) = cache.iter().rev().find(|(k, _)| k == key) {
+            return Some(bytes.clone());
+        }
+    }
+    None
+}
+
+fn tts_cache_put(st: &AppState, key: String, bytes: Vec<u8>) {
+    if bytes.is_empty() || bytes.len() > 512 * 1024 {
+        return;
+    }
+    if let Ok(mut cache) = st.tts_cache.lock() {
+        cache.retain(|(k, _)| k != &key);
+        cache.push((key, bytes));
+        if cache.len() > 48 {
+            let excess = cache.len() - 48;
+            cache.drain(0..excess);
+        }
+    }
+}
+
+async fn ensure_tts_worker(st: &AppState) -> Result<u16, String> {
+    let mut guard = st.tts_worker.lock().await;
+    if let Some(ref mut w) = *guard {
+        if matches!(w.child.try_wait(), Ok(None)) {
+            return Ok(w.port);
+        }
+        *guard = None;
+    }
+
+    let spawned = tokio::task::spawn_blocking(move || -> Result<TtsWorker, String> {
+        use std::io::{BufRead, BufReader};
         use std::process::Stdio;
-        let py_script = r#"import sys, json, asyncio, edge_tts
-req = json.loads(sys.stdin.buffer.read().decode('utf-8'))
-async def main():
-    c = edge_tts.Communicate(req['text'], req['voice'], rate=req['rate'])
-    out = sys.stdout.buffer
-    async for ch in c.stream():
-        if ch['type'] == 'audio':
-            out.write(ch['data'])
-    out.flush()
-asyncio.run(main())
-"#;
         let mut cmd = Command::new("python");
-        cmd.args(["-c", py_script])
+        cmd.args(["-u", "-c", TTS_WORKER_PY])
             .env("PYTHONUTF8", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stderr(Stdio::null());
         #[cfg(windows)]
         {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
         let mut child = cmd
             .spawn()
-            .map_err(|e| format!("Python TTS başlatılamadı: {}", e))?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(payload.as_bytes())
-                .map_err(|e| format!("TTS girdi hatası: {}", e))?;
-        }
-        let output = child
-            .wait_with_output()
-            .map_err(|e| format!("TTS bekleme hatası: {}", e))?;
-        if !output.status.success() || output.stdout.is_empty() {
-            let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            return Err(if err.is_empty() {
-                "edge-tts ses üretemedi".to_string()
-            } else {
-                err
-            });
-        }
-        Ok(output.stdout)
+            .map_err(|e| format!("Python TTS worker başlatılamadı: {}", e))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "TTS worker stdin alınamadı".to_string())?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "TTS worker stdout alınamadı".to_string())?;
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        reader
+            .read_line(&mut line)
+            .map_err(|e| format!("TTS worker port okunamadı: {}", e))?;
+        let port: u16 = line
+            .trim()
+            .strip_prefix("PORT:")
+            .and_then(|p| p.parse::<u16>().ok())
+            .ok_or_else(|| format!("TTS worker geçersiz port yanıtı: {}", line.trim()))?;
+        Ok(TtsWorker {
+            port,
+            child,
+            _stdin: stdin,
+        })
     })
-    .await;
+    .await
+    .map_err(|e| e.to_string())??;
 
-    match res {
-        Ok(Ok(bytes)) => Response::builder()
+    let port = spawned.port;
+    *guard = Some(spawned);
+    Ok(port)
+}
+
+async fn connect_tts_worker(st: &AppState, payload: &str) -> Result<tokio::net::TcpStream, String> {
+    use tokio::io::AsyncWriteExt;
+    for attempt in 0..2 {
+        let port = ensure_tts_worker(st).await?;
+        match tokio::net::TcpStream::connect(("127.0.0.1", port)).await {
+            Ok(mut stream) => {
+                let mut req_line = String::with_capacity(payload.len() + 1);
+                req_line.push_str(payload);
+                req_line.push('\n');
+                if stream.write_all(req_line.as_bytes()).await.is_ok() {
+                    let _ = stream.flush().await;
+                    return Ok(stream);
+                }
+            }
+            Err(_) => {}
+        }
+        if attempt == 0 {
+            let mut guard = st.tts_worker.lock().await;
+            *guard = None;
+        }
+    }
+    Err("Sıcak TTS worker bağlantısı kurulamadı".to_string())
+}
+
+async fn tts_stream_ep(State(st): State<AppState>, Query(r): Query<TtsReq>) -> Response {
+    let (text, voice, rate, cache_key) = match normalize_tts_req(&r) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if let Some(bytes) = tts_cache_get(&st, &cache_key) {
+        return Response::builder()
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, "audio/mpeg")
             .header(header::CACHE_CONTROL, "no-store")
             .body(axum::body::Body::from(bytes))
-            .unwrap_or_else(|_| {
-                err_resp(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Ses yanıtı oluşturulamadı".to_string(),
-                )
-            }),
-        Ok(Err(e)) => err_resp(StatusCode::SERVICE_UNAVAILABLE, e),
-        Err(e) => err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+            .unwrap_or_else(|_| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "Ses yanıtı oluşturulamadı".to_string()));
+    }
+
+    let payload = json!({ "text": text, "voice": voice, "rate": rate }).to_string();
+    let mut stream = match connect_tts_worker(&st, &payload).await {
+        Ok(s) => s,
+        Err(e) => return err_resp(StatusCode::SERVICE_UNAVAILABLE, e),
+    };
+
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(32);
+    let st_cache = st.clone();
+    tokio::spawn(async move {
+        use tokio::io::AsyncReadExt;
+        let mut buf = [0u8; 4096];
+        let mut full = Vec::new();
+        let mut cacheable = true;
+        loop {
+            match stream.read(&mut buf).await {
+                Ok(0) => {
+                    if cacheable && !full.is_empty() {
+                        tts_cache_put(&st_cache, cache_key, full);
+                    }
+                    break;
+                }
+                Ok(n) => {
+                    let chunk = buf[..n].to_vec();
+                    if cacheable {
+                        if full.len() + n <= 512 * 1024 {
+                            full.extend_from_slice(&chunk);
+                        } else {
+                            cacheable = false;
+                            full.clear();
+                        }
+                    }
+                    if tx.send(Ok(chunk)).await.is_err() {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    let _ = tx.send(Err(e)).await;
+                    break;
+                }
+            }
+        }
+    });
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "audio/mpeg")
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(axum::body::Body::from_stream(
+            tokio_stream::wrappers::ReceiverStream::new(rx),
+        ))
+        .unwrap_or_else(|_| {
+            err_resp(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Ses akışı oluşturulamadı".to_string(),
+            )
+        })
+}
+
+async fn tts_ep(State(st): State<AppState>, Json(r): Json<TtsReq>) -> Response {
+    let (text, voice, rate, cache_key) = match normalize_tts_req(&r) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if let Some(bytes) = tts_cache_get(&st, &cache_key) {
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "audio/mpeg")
+            .header(header::CACHE_CONTROL, "no-store")
+            .body(axum::body::Body::from(bytes))
+            .unwrap_or_else(|_| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "Ses yanıtı oluşturulamadı".to_string()));
+    }
+
+    let payload = json!({ "text": text, "voice": voice, "rate": rate }).to_string();
+    let mut stream = match connect_tts_worker(&st, &payload).await {
+        Ok(s) => s,
+        Err(e) => return err_resp(StatusCode::SERVICE_UNAVAILABLE, e),
+    };
+
+    use tokio::io::AsyncReadExt;
+    let mut bytes = Vec::new();
+    match tokio::time::timeout(Duration::from_secs(25), stream.read_to_end(&mut bytes)).await {
+        Ok(Ok(_)) if !bytes.is_empty() => {
+            tts_cache_put(&st, cache_key, bytes.clone());
+            Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, "audio/mpeg")
+                .header(header::CACHE_CONTROL, "no-store")
+                .body(axum::body::Body::from(bytes))
+                .unwrap_or_else(|_| {
+                    err_resp(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Ses yanıtı oluşturulamadı".to_string(),
+                    )
+                })
+        }
+        Ok(Ok(_)) => err_resp(StatusCode::SERVICE_UNAVAILABLE, "edge-tts ses üretemedi".to_string()),
+        Ok(Err(e)) => err_resp(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
+        Err(_) => err_resp(StatusCode::GATEWAY_TIMEOUT, "TTS zaman aşımı".to_string()),
     }
 }
 
@@ -2947,7 +3154,15 @@ fn build_router() -> Router {
         guard_meta: Arc::new(Mutex::new(HashMap::new())),
         guard_grants: Arc::new(Mutex::new(HashMap::new())),
         guard_seq: Arc::new(AtomicU64::new(0)),
+        tts_worker: Arc::new(tokio::sync::Mutex::new(None)),
+        tts_cache: Arc::new(Mutex::new(Vec::new())),
     };
+
+    let st_tts_warm = state.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let _ = ensure_tts_worker(&st_tts_warm).await;
+    });
 
     let frontend_dir = ROOT.join("frontend");
     Router::new()
@@ -2960,6 +3175,7 @@ fn build_router() -> Router {
         .route("/api/vault/move", post(move_vault_item_ep))
         .route("/api/vault/rename", post(rename_vault_item_ep))
         .route("/api/tts", post(tts_ep))
+        .route("/api/tts/stream", get(tts_stream_ep))
         .route("/api/kasa", post(create_kasa_ep))
         .route("/api/kasa/update", post(update_kasa_ep))
         .route("/api/space", post(save_space_ep).delete(delete_space_ep))

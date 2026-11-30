@@ -542,7 +542,7 @@ body.tab-drag-no-select,body.tab-drag-no-select *{user-select:none!important}
 /* Etkinlik Modal / Popover (Google Calendar Birebir UI) */
 .gmodal-bg{position:fixed;inset:0;background:#00000055;z-index:95;display:none;align-items:center;justify-content:center;padding:16px}
 .gmodal-bg.show{display:flex}
-.gmodal{width:448px;max-width:100%;background:var(--bg2);border:1px solid var(--line);border-radius:24px;box-shadow:0 24px 60px #00000088,0 4px 16px #00000044;overflow:hidden;animation:in .15s ease;color:var(--txt);position:relative}
+.gmodal{width:476px;max-width:100%;background:var(--bg2);border:1px solid var(--line);border-radius:24px;box-shadow:0 24px 60px #00000088,0 4px 16px #00000044;overflow:hidden;animation:in .15s ease;color:var(--txt);position:relative}
 .gm-top{display:flex;align-items:center;justify-content:space-between;padding:10px 14px 2px 16px;cursor:move;user-select:none}
 .gm-handle{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;color:var(--mut);font-size:18px;letter-spacing:-1px}
 .gm-handle:hover{background:var(--bg3);color:var(--txt)}
@@ -567,14 +567,14 @@ body[data-theme="obsidian"] .gm-tab.on,body[data-theme="gruvbox"] .gm-tab.on{bac
 .gm-inline-in{width:100%;background:transparent;border:0;border-bottom:1px solid transparent;color:var(--txt);font:13.5px var(--sans);padding:4px 0;outline:0;transition:border-color .14s}
 .gm-inline-in::placeholder{color:var(--mut)}
 .gm-inline-in:focus{border-bottom-color:var(--gblue)}
-.gm-pill-btn{padding:5px 15px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--gblue);font:500 12.5px var(--sans);white-space:nowrap;transition:.12s;cursor:pointer}
+.gm-pill-btn{padding:8px 14px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--gblue);font:500 13px/1.2 var(--sans);white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:5px;flex-shrink:0;transition:.12s;cursor:pointer}
 .gm-pill-btn:hover{background:color-mix(in srgb,var(--gblue) 12%,transparent);border-color:var(--gblue)}
 .gm-sub{font-size:12px;color:var(--mut);line-height:1.35}
 .gm-dot{width:14px;height:14px;border-radius:50%;display:inline-block;flex-shrink:0;cursor:pointer;box-shadow:0 0 0 2px var(--bg2)}
-.gm-foot{display:flex;align-items:center;justify-content:space-between;padding:10px 20px 16px;gap:10px}
-.gm-more-btn{padding:8px 14px;border-radius:999px;font:500 13.5px var(--sans);color:var(--gblue);background:transparent;transition:.12s;cursor:pointer}
+.gm-foot{display:flex;align-items:center;justify-content:space-between;padding:10px 20px 16px;gap:8px;flex-wrap:nowrap}
+.gm-more-btn{padding:8px 12px;border-radius:999px;font:500 13px/1.2 var(--sans);color:var(--gblue);background:transparent;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:5px;flex-shrink:0;transition:.12s;cursor:pointer}
 .gm-more-btn:hover{background:color-mix(in srgb,var(--gblue) 10%,transparent)}
-.gm-save-btn{padding:9px 24px;border-radius:999px;background:#0b57d0;color:#fff;font:600 13.5px var(--sans);box-shadow:0 2px 8px #0b57d055;transition:.14s;cursor:pointer}
+.gm-save-btn{padding:8px 18px;border-radius:999px;background:#0b57d0;color:#fff;font:600 13px/1.2 var(--sans);white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:5px;flex-shrink:0;box-shadow:0 2px 8px #0b57d055;transition:.14s;cursor:pointer}
 .gm-save-btn:hover{background:#1b66df;transform:translateY(-1px)}
 .gmodal-in{width:100%;background:var(--bg);border:1px solid var(--line);color:var(--txt);padding:6px 10px;border-radius:8px;font:13px var(--sans);outline:0}
 .gmodal-in:focus{border-color:var(--gblue)}
@@ -755,6 +755,8 @@ canvas{width:100%;background:var(--bg);border:1px solid var(--line);border-radiu
 .mact:active{transform:scale(.92)}
 .mact.ok{color:var(--ok)}
 .mact.on{color:var(--cu);background:var(--cu-d)}
+.mact.loading{animation:ttsPulse .85s ease-in-out infinite}
+@keyframes ttsPulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.92)}}
 
 .gem-side-foot{padding:8px 12px 12px;flex-shrink:0}
 .gem-wrap{position:relative;width:100%}
