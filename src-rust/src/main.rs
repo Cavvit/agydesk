@@ -94,6 +94,7 @@ struct AppState {
     auth_needed: Arc<AtomicBool>,
     auth_running: Arc<AtomicBool>,
     guard_pending: Arc<Mutex<HashMap<String, (String, oneshot::Sender<bool>)>>>,
+    guard_meta: Arc<Mutex<HashMap<String, Value>>>,
     guard_grants: Arc<Mutex<HashMap<String, HashSet<String>>>>,
     guard_seq: Arc<AtomicU64>,
 }
@@ -674,11 +675,16 @@ async fn tts_ep(Json(r): Json<TtsReq>) -> Response {
         return err_resp(StatusCode::BAD_REQUEST, "Okunacak metin boş".to_string());
     }
     let text: String = text.chars().take(2500).collect();
-    let voice = match r.voice.as_deref().unwrap_or("tr-TR-EmelNeural").trim() {
+    let voice = match r.voice.as_deref().unwrap_or("tr-TR-AhmetNeural").trim() {
         "tr-TR-AhmetNeural" => "tr-TR-AhmetNeural",
+        "tr-TR-EmelNeural" => "tr-TR-EmelNeural",
+        "en-US-AndrewMultilingualNeural" => "en-US-AndrewMultilingualNeural",
+        "en-US-AvaMultilingualNeural" => "en-US-AvaMultilingualNeural",
+        "en-US-EmmaMultilingualNeural" => "en-US-EmmaMultilingualNeural",
+        "en-US-BrianMultilingualNeural" => "en-US-BrianMultilingualNeural",
         "en-US-AriaNeural" => "en-US-AriaNeural",
         "en-US-GuyNeural" => "en-US-GuyNeural",
-        _ => "tr-TR-EmelNeural",
+        _ => "tr-TR-AhmetNeural",
     }
     .to_string();
     let rate = r
@@ -1659,6 +1665,68 @@ struct GuardDecideReq {
     root_key: Option<String>,
 }
 
+#[cfg(target_os = "windows")]
+fn is_agydesk_foreground() -> bool {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetForegroundWindow() -> isize;
+        fn IsIconic(hwnd: isize) -> i32;
+        fn GetWindowThreadProcessId(hwnd: isize, lpdw_process_id: *mut u32) -> u32;
+        fn GetWindowTextW(hwnd: isize, lp_string: *mut u16, n_max_count: i32) -> i32;
+    }
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd == 0 || IsIconic(hwnd) != 0 {
+            return false;
+        }
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid != 0 && pid == std::process::id() {
+            return true;
+        }
+        let mut buf = [0u16; 256];
+        let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+        if len > 0 {
+            let title = String::from_utf16_lossy(&buf[..len as usize]);
+            if title.contains("AgyDesk") {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn is_agydesk_foreground() -> bool {
+    true
+}
+
+#[cfg(target_os = "windows")]
+fn send_windows_toast(title: String, body: String) {
+    std::thread::spawn(move || {
+        let ps = r#"
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+$t = [System.Security.SecurityElement]::Escape($env:AGY_TOAST_TITLE)
+$b = [System.Security.SecurityElement]::Escape($env:AGY_TOAST_BODY)
+$xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+$xml.LoadXml("<toast duration='long'><visual><binding template='ToastGeneric'><text>$t</text><text>$b</text></binding></visual></toast>")
+$toast = New-Object Windows.UI.Notifications.ToastNotification $xml
+$appId = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show($toast)
+"#;
+        let mut cmd = Command::new("powershell");
+        cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps])
+            .env("AGY_TOAST_TITLE", title)
+            .env("AGY_TOAST_BODY", body)
+            .creation_flags(CREATE_NO_WINDOW);
+        let _ = cmd.output();
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn send_windows_toast(_title: String, _body: String) {}
+
 fn cancel_guard_approvals_for_session(st: &AppState, session: &str) {
     let mut cancelled_ids = Vec::new();
     if let Ok(mut pending) = st.guard_pending.lock() {
@@ -1674,12 +1742,31 @@ fn cancel_guard_approvals_for_session(st: &AppState, session: &str) {
             }
         }
     }
+    if let Ok(mut meta) = st.guard_meta.lock() {
+        for id in &cancelled_ids {
+            meta.remove(id);
+        }
+    }
     for id in cancelled_ids {
         st.emit(
             "guard_approval_done",
             json!({ "id": id, "session": session, "allow": false }),
         );
     }
+}
+
+async fn guard_pending_ep(State(st): State<AppState>) -> Json<Value> {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let items: Vec<Value> = if let Ok(mut meta) = st.guard_meta.lock() {
+        meta.retain(|_, v| v.get("expires_at").and_then(|x| x.as_u64()).unwrap_or(0) > now_ms);
+        meta.values().cloned().collect()
+    } else {
+        Vec::new()
+    };
+    Json(json!({ "items": items }))
 }
 
 async fn guard_approve_ep(State(st): State<AppState>, Json(r): Json<GuardApproveReq>) -> Json<Value> {
@@ -1695,6 +1782,13 @@ async fn guard_approve_ep(State(st): State<AppState>, Json(r): Json<GuardApprove
         }
     }
 
+    let timeout_sec: u64 = 120;
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let expires_at = now_ms.saturating_add(timeout_sec * 1000);
+
     let seq = st.guard_seq.fetch_add(1, Ordering::Relaxed) + 1;
     let req_id = format!("g_{}", seq);
     let (tx, rx) = oneshot::channel::<bool>();
@@ -1702,29 +1796,66 @@ async fn guard_approve_ep(State(st): State<AppState>, Json(r): Json<GuardApprove
         pending.insert(req_id.clone(), (r.session.clone(), tx));
     }
 
-    st.emit(
-        "guard_approval",
-        json!({
-            "id": req_id,
-            "session": r.session,
-            "tool": r.tool,
-            "action": r.action,
-            "root_key": r.root_key,
-            "root_label": r.root_label,
-            "path": r.path,
-            "dst_path": r.dst_path,
-        }),
-    );
+    let payload = json!({
+        "id": req_id,
+        "session": r.session,
+        "tool": r.tool,
+        "action": r.action,
+        "root_key": r.root_key,
+        "root_label": r.root_label,
+        "path": r.path,
+        "dst_path": r.dst_path,
+        "timeout_sec": timeout_sec,
+        "expires_at": expires_at,
+    });
+    if let Ok(mut meta) = st.guard_meta.lock() {
+        meta.insert(req_id.clone(), payload.clone());
+    }
 
-    match tokio::time::timeout(Duration::from_secs(120), rx).await {
-        Ok(Ok(true)) => Json(json!({ "decision": "allow" })),
-        Ok(Ok(false)) => Json(json!({
-            "decision": "deny",
-            "reason": "Kullanıcı bu erişimi/işlemi reddetti."
-        })),
+    st.emit("guard_approval", payload);
+
+    if !is_agydesk_foreground() {
+        let title = if r.root_key == "shell" {
+            "AgyStudy · Terminal Komutu Onayı".to_string()
+        } else if r.root_key == "browser" {
+            "AgyStudy · Chrome Erişim Onayı".to_string()
+        } else {
+            format!(
+                "AgyStudy · Erişim Onayı ({})",
+                if r.root_label.is_empty() { "Klasör" } else { &r.root_label }
+            )
+        };
+        let detail = if !r.path.is_empty() {
+            let short: String = r.path.chars().take(110).collect();
+            format!("{} — {} ({} sn içinde onay bekliyor)", r.action, short, timeout_sec)
+        } else {
+            format!("{} ({} sn içinde onay bekliyor)", r.action, timeout_sec)
+        };
+        send_windows_toast(title, detail);
+    }
+
+    match tokio::time::timeout(Duration::from_secs(timeout_sec), rx).await {
+        Ok(Ok(true)) => {
+            if let Ok(mut meta) = st.guard_meta.lock() {
+                meta.remove(&req_id);
+            }
+            Json(json!({ "decision": "allow" }))
+        }
+        Ok(Ok(false)) => {
+            if let Ok(mut meta) = st.guard_meta.lock() {
+                meta.remove(&req_id);
+            }
+            Json(json!({
+                "decision": "deny",
+                "reason": "Kullanıcı bu erişimi/işlemi reddetti."
+            }))
+        }
         _ => {
             if let Ok(mut pending) = st.guard_pending.lock() {
                 pending.remove(&req_id);
+            }
+            if let Ok(mut meta) = st.guard_meta.lock() {
+                meta.remove(&req_id);
             }
             st.emit(
                 "guard_approval_done",
@@ -1757,6 +1888,9 @@ async fn guard_decide_ep(State(st): State<AppState>, Json(r): Json<GuardDecideRe
             }
             let _ = tx.send(r.allow);
         }
+    }
+    if let Ok(mut meta) = st.guard_meta.lock() {
+        meta.remove(&r.id);
     }
     st.emit(
         "guard_approval_done",
@@ -2810,6 +2944,7 @@ fn build_router() -> Router {
         auth_needed: Arc::new(AtomicBool::new(false)),
         auth_running: Arc::new(AtomicBool::new(false)),
         guard_pending: Arc::new(Mutex::new(HashMap::new())),
+        guard_meta: Arc::new(Mutex::new(HashMap::new())),
         guard_grants: Arc::new(Mutex::new(HashMap::new())),
         guard_seq: Arc::new(AtomicU64::new(0)),
     };
@@ -2857,6 +2992,7 @@ fn build_router() -> Router {
         .route("/api/clear", post(clear_ep))
         .route("/api/compact", post(compact_ep))
         .route("/api/undo", post(undo_ep))
+        .route("/api/guard/pending", get(guard_pending_ep))
         .route("/api/guard/approve", post(guard_approve_ep))
         .route("/api/guard/decide", post(guard_decide_ep))
         .route("/api/media/status", get(media_status_ep))
