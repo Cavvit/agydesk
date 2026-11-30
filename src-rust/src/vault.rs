@@ -19,6 +19,7 @@ const MAX_ASSET: usize = 100 * 1024 * 1024;
 
 const IMG_EXT: &[&str] = &[".png", ".jpg", ".jpeg", ".jfif", ".gif", ".webp", ".bmp", ".svg", ".avif"];
 const DOC_EXT: &[&str] = &[".pdf", ".docx", ".doc", ".pptx", ".ppsx", ".ppt", ".xlsx", ".xlsm", ".xls", ".csv", ".txt"];
+const VIDEO_EXT: &[&str] = &[".mp4", ".webm", ".mov", ".m4v", ".mkv", ".ogv", ".avi"];
 
 fn is_img_ext(ext: &str) -> bool {
     IMG_EXT.contains(&ext)
@@ -28,8 +29,12 @@ fn is_doc_ext(ext: &str) -> bool {
     DOC_EXT.contains(&ext)
 }
 
+fn is_video_ext(ext: &str) -> bool {
+    VIDEO_EXT.contains(&ext)
+}
+
 fn is_asset_ext(ext: &str) -> bool {
-    is_img_ext(ext) || is_doc_ext(ext)
+    is_img_ext(ext) || is_doc_ext(ext) || is_video_ext(ext)
 }
 
 #[derive(Clone)]
@@ -744,9 +749,101 @@ fn ext_lower(p: &Path) -> String {
 
 pub const NOTLAR_DIR: &str = "AgyDesk_Notlar";
 pub const DOKUMAN_DIR: &str = "AgyDesk_Dokuman";
+pub const ALANLAR_DIR: &str = "Alanlar";
+pub const ORTAK_DIR: &str = "_Ortak";
+
+pub fn is_alanlar_vault() -> bool {
+    VAULT_DIR.join(ALANLAR_DIR).is_dir()
+}
 
 pub fn is_split_vault() -> bool {
+    if is_alanlar_vault() {
+        return false;
+    }
     VAULT_DIR.join(NOTLAR_DIR).is_dir() || VAULT_DIR.join(DOKUMAN_DIR).is_dir()
+}
+
+fn space_dir_name_for(space_id: &str, cfg: &SpacesCfg) -> String {
+    let known = match space_id {
+        "donem_7" => Some("Donem_7"),
+        "donem_6" => Some("Donem_6"),
+        "donem_8" => Some("Donem_8"),
+        "pcb_tasarim" => Some("PCB_ve_Devre_Tasarimi"),
+        "belgeler" => Some("Belgeler_ve_Arsiv"),
+        _ => None,
+    };
+    if let Some(k) = known {
+        return k.to_string();
+    }
+    if let Some(sp) = cfg.spaces.iter().find(|s| s.id == space_id) {
+        let s = slugify(&sp.title);
+        if !s.is_empty() {
+            return s;
+        }
+    }
+    slugify(space_id)
+}
+
+fn space_id_for_dir_name(dir_name: &str, cfg: &SpacesCfg) -> String {
+    let low = dir_name.to_lowercase();
+    for sp in &cfg.spaces {
+        if sp.id.to_lowercase() == low
+            || space_dir_name_for(&sp.id, cfg).to_lowercase() == low
+            || slugify(&sp.title).to_lowercase() == low
+        {
+            return sp.id.clone();
+        }
+    }
+    slugify(dir_name).to_lowercase()
+}
+
+fn find_kasa_in_alanlar(kasa: &str) -> Option<PathBuf> {
+    let alanlar = VAULT_DIR.join(ALANLAR_DIR);
+    let rd = fs::read_dir(&alanlar).ok()?;
+    for ent in rd.flatten() {
+        let sp_path = ent.path();
+        if !sp_path.is_dir() {
+            continue;
+        }
+        let nm = sp_path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if nm.starts_with('.') {
+            continue;
+        }
+        let cand = sp_path.join(kasa);
+        if cand.exists() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+fn find_ortak_file_in_alanlar(fname: &str) -> Option<PathBuf> {
+    let alanlar = VAULT_DIR.join(ALANLAR_DIR);
+    let rd = fs::read_dir(&alanlar).ok()?;
+    for ent in rd.flatten() {
+        let sp_path = ent.path();
+        if !sp_path.is_dir() {
+            continue;
+        }
+        let cand = sp_path.join(ORTAK_DIR).join(fname);
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+fn strip_alanlar_prefix(clean: &str) -> String {
+    let Some(rest) = clean.strip_prefix(&format!("{}/", ALANLAR_DIR)) else {
+        return clean.to_string();
+    };
+    let Some((_space_dir, after_space)) = rest.split_once('/') else {
+        return String::new();
+    };
+    if let Some(ortak_rest) = after_space.strip_prefix(&format!("{}/", ORTAK_DIR)) {
+        return ortak_rest.to_string();
+    }
+    after_space.to_string()
 }
 
 fn strip_split_prefix(clean: &str) -> &str {
@@ -812,7 +909,47 @@ pub fn safe_path(rel: &str) -> Result<PathBuf, String> {
     if clean.contains("..") {
         return Err("Geçersiz dosya yolu".to_string());
     }
-    if !is_split_vault() || clean.is_empty() || clean.starts_with('.') {
+    if clean.is_empty() || clean.starts_with('.') {
+        return Ok(join_rel_parts(&VAULT_DIR, &clean));
+    }
+    if is_alanlar_vault() {
+        if clean == ALANLAR_DIR || clean.starts_with(&format!("{}/", ALANLAR_DIR)) {
+            return Ok(join_rel_parts(&VAULT_DIR, &clean));
+        }
+        let stripped = strip_split_prefix(&clean);
+        if stripped.is_empty() {
+            return Ok(VAULT_DIR.join(ALANLAR_DIR));
+        }
+        if !stripped.contains('/') {
+            if let Some(kasa_dir) = find_kasa_in_alanlar(stripped) {
+                return Ok(kasa_dir);
+            }
+            if let Some(ortak_file) = find_ortak_file_in_alanlar(stripped) {
+                return Ok(ortak_file);
+            }
+            let direct = join_rel_parts(&VAULT_DIR, stripped);
+            if direct.exists() {
+                return Ok(direct);
+            }
+            let cfg = load_spaces_cfg();
+            let sp_id = resolve_kasa_space(stripped, &cfg);
+            let sp_dir = space_dir_name_for(&sp_id, &cfg);
+            return Ok(VAULT_DIR.join(ALANLAR_DIR).join(sp_dir).join(stripped));
+        }
+        let (first, rest) = stripped.split_once('/').unwrap_or((stripped, ""));
+        if let Some(kasa_dir) = find_kasa_in_alanlar(first) {
+            return Ok(join_rel_parts(&kasa_dir, rest));
+        }
+        let direct = join_rel_parts(&VAULT_DIR, stripped);
+        if direct.exists() {
+            return Ok(direct);
+        }
+        let cfg = load_spaces_cfg();
+        let sp_id = resolve_kasa_space(first, &cfg);
+        let sp_dir = space_dir_name_for(&sp_id, &cfg);
+        return Ok(join_rel_parts(&VAULT_DIR.join(ALANLAR_DIR).join(sp_dir), stripped));
+    }
+    if !is_split_vault() {
         return Ok(join_rel_parts(&VAULT_DIR, &clean));
     }
     let direct = join_rel_parts(&VAULT_DIR, &clean);
@@ -869,7 +1006,9 @@ pub fn vault_rel_if_inside(path: &Path) -> Option<String> {
     let p_low = p_str.to_lowercase();
     if p_low.starts_with(&(v_low.clone() + "/")) {
         let tail = p_str[v_low.len() + 1..].to_string();
-        if is_split_vault() {
+        if is_alanlar_vault() {
+            Some(strip_alanlar_prefix(&tail))
+        } else if is_split_vault() {
             Some(strip_split_prefix(&tail).to_string())
         } else {
             Some(tail)
@@ -969,6 +1108,9 @@ fn split_target_dir(clean_dir_rel: &str, for_md: bool) -> Result<PathBuf, String
         return Err("Geçersiz dosya yolu".to_string());
     }
     let stripped = strip_split_prefix(clean_dir_rel.trim_matches('/'));
+    if is_alanlar_vault() {
+        return safe_path(stripped);
+    }
     if !is_split_vault() {
         return Ok(join_rel_parts(&VAULT_DIR, stripped));
     }
@@ -982,7 +1124,9 @@ fn rel_posix(p: &Path) -> String {
         .unwrap_or(p)
         .to_string_lossy()
         .replace('\\', "/");
-    if is_split_vault() {
+    if is_alanlar_vault() {
+        strip_alanlar_prefix(&raw)
+    } else if is_split_vault() {
         strip_split_prefix(&raw).to_string()
     } else {
         raw
@@ -1004,6 +1148,17 @@ struct ScanDirCtx<'a> {
     wikimap: &'a mut serde_json::Map<String, Value>,
     sources: &'a mut Vec<Value>,
     md_links_raw: &'a mut HashMap<String, Vec<String>>,
+}
+
+const MAX_DIR_FILES_IN_VAULT_SCAN: usize = 300;
+
+fn should_skip_vault_dir(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    low.starts_with('.')
+        || matches!(
+            low.as_str(),
+            "node_modules" | "target" | "__pycache__" | "venv" | ".venv" | "dist" | "build"
+        )
 }
 
 fn scan_dirs_merged(
@@ -1033,6 +1188,9 @@ fn scan_dirs_merged(
                 continue;
             }
             if entry.is_dir() {
+                if should_skip_vault_dir(&fname) {
+                    continue;
+                }
                 let is_new = !dir_groups.contains_key(&fname);
                 dir_groups.entry(fname.clone()).or_default().push(entry);
                 if is_new {
@@ -1042,6 +1200,12 @@ fn scan_dirs_merged(
                 merged.push((fname, false, Some(entry)));
             }
         }
+    }
+
+    let file_count = merged.iter().filter(|(_, is_dir, _)| !*is_dir).count();
+    let skip_bulk_files = file_count > MAX_DIR_FILES_IN_VAULT_SCAN;
+    if skip_bulk_files {
+        merged.retain(|(_, is_dir, _)| *is_dir);
     }
 
     sort_named_items(&mut merged, ctx.cfg.tree_order.get(cur_rel), true);
@@ -1138,6 +1302,8 @@ fn scan_dirs_merged(
             "🌐"
         } else if is_img_ext(&ext) {
             "🖼"
+        } else if is_video_ext(&ext) {
+            "🎬"
         } else if ext == ".docx" || ext == ".doc" {
             "📘"
         } else {
@@ -1248,10 +1414,15 @@ pub fn scan_vault() -> Value {
     let mut sources: Vec<Value> = Vec::new();
     let mut md_links_raw: HashMap<String, Vec<String>> = HashMap::new();
 
+    let alanlar = is_alanlar_vault();
     let split = is_split_vault();
     let mut kasa_groups: HashMap<String, Vec<PathBuf>> = HashMap::new();
+    let mut kasa_disk_space: HashMap<String, String> = HashMap::new();
     let mut kasa_keys: Vec<(String, bool, ())> = Vec::new();
-    let kasa_roots: Vec<PathBuf> = if split {
+    let mut alanlar_ortak_files: Vec<(PathBuf, String)> = Vec::new();
+    let kasa_roots: Vec<PathBuf> = if alanlar {
+        Vec::new()
+    } else if split {
         [VAULT_DIR.join(NOTLAR_DIR), VAULT_DIR.join(DOKUMAN_DIR)]
             .into_iter()
             .filter(|p| p.is_dir())
@@ -1259,25 +1430,83 @@ pub fn scan_vault() -> Value {
     } else {
         vec![VAULT_DIR.clone()]
     };
-    for root_dir in &kasa_roots {
-        for p in fs::read_dir(root_dir)
+    if alanlar {
+        let alanlar_root = VAULT_DIR.join(ALANLAR_DIR);
+        for sp_path in fs::read_dir(&alanlar_root)
             .ok()
             .into_iter()
             .flatten()
             .flatten()
             .map(|e| e.path())
         {
-            let nm = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
-            if nm.is_empty() || nm.starts_with('.') || !p.is_dir() {
+            let sp_nm = sp_path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+            if sp_nm.is_empty() || sp_nm.starts_with('.') || !sp_path.is_dir() {
                 continue;
             }
-            if !split && (nm == NOTLAR_DIR || nm == DOKUMAN_DIR) {
-                continue;
+            let sp_id = space_id_for_dir_name(&sp_nm, &cfg);
+            for p in fs::read_dir(&sp_path)
+                .ok()
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+            {
+                let nm = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+                if nm.is_empty() || nm.starts_with('.') {
+                    continue;
+                }
+                if p.is_dir() && nm == ORTAK_DIR {
+                    for of in fs::read_dir(&p)
+                        .ok()
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .map(|e| e.path())
+                    {
+                        if of.is_file()
+                            && !of
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("")
+                                .starts_with('.')
+                        {
+                            alanlar_ortak_files.push((of, sp_id.clone()));
+                        }
+                    }
+                    continue;
+                }
+                if !p.is_dir() {
+                    continue;
+                }
+                let is_new = !kasa_groups.contains_key(&nm);
+                kasa_groups.entry(nm.clone()).or_default().push(p);
+                kasa_disk_space.entry(nm.clone()).or_insert_with(|| sp_id.clone());
+                if is_new {
+                    kasa_keys.push((nm, true, ()));
+                }
             }
-            let is_new = !kasa_groups.contains_key(&nm);
-            kasa_groups.entry(nm.clone()).or_default().push(p);
-            if is_new {
-                kasa_keys.push((nm, true, ()));
+        }
+    } else {
+        for root_dir in &kasa_roots {
+            for p in fs::read_dir(root_dir)
+                .ok()
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+            {
+                let nm = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+                if nm.is_empty() || nm.starts_with('.') || !p.is_dir() {
+                    continue;
+                }
+                if !split && (nm == NOTLAR_DIR || nm == DOKUMAN_DIR || nm == ALANLAR_DIR) {
+                    continue;
+                }
+                let is_new = !kasa_groups.contains_key(&nm);
+                kasa_groups.entry(nm.clone()).or_default().push(p);
+                if is_new {
+                    kasa_keys.push((nm, true, ()));
+                }
             }
         }
     }
@@ -1287,7 +1516,9 @@ pub fn scan_vault() -> Value {
         let kasa_dirs = kasa_groups.remove(&f_key).unwrap_or_default();
         let meta = folder_meta_for(&f_key, Some(&cfg));
         let f_label = meta.label.clone();
-        let space_id = resolve_kasa_space(&f_key, &cfg);
+        let space_id = kasa_disk_space
+            .remove(&f_key)
+            .unwrap_or_else(|| resolve_kasa_space(&f_key, &cfg));
 
         let mut n_notes = 0usize;
         let mut n_docs = 0usize;
@@ -1350,10 +1581,15 @@ pub fn scan_vault() -> Value {
 
     // Kök dizindeki tekil belgeler (örn. 00_LAB_ORTAK_TAKVIM.md)
     let mut root_file_dirs: Vec<PathBuf> = kasa_roots;
-    if split {
+    if split || alanlar {
         root_file_dirs.push(VAULT_DIR.clone());
     }
     let mut root_files: Vec<PathBuf> = Vec::new();
+    let mut root_file_disk_space: HashMap<PathBuf, String> = HashMap::new();
+    for (of, sp_id) in alanlar_ortak_files {
+        root_file_disk_space.insert(of.clone(), sp_id);
+        root_files.push(of);
+    }
     for rdir in root_file_dirs {
         for p in fs::read_dir(&rdir)
             .ok()
@@ -1404,13 +1640,24 @@ pub fn scan_vault() -> Value {
             "🌐"
         } else if is_img_ext(&ext) {
             "🖼"
+        } else if is_video_ext(&ext) {
+            "🎬"
         } else if ext == ".docx" || ext == ".doc" {
             "📘"
         } else {
             "📄"
         };
         let stem = f.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-        let scope = resolve_root_doc_scope(&fname, &full_md, &cfg);
+        let scope = if let Some(disk_sp) = root_file_disk_space.get(&f) {
+            ResolvedRootScope {
+                space: disk_sp.clone(),
+                spaces: vec![disk_sp.clone()],
+                global: false,
+                source: "alanlar_dir",
+            }
+        } else {
+            resolve_root_doc_scope(&fname, &full_md, &cfg)
+        };
         pages.insert(
             nid.clone(),
             json!({
@@ -1704,7 +1951,21 @@ pub fn create_kasa(
         return Err("Kasa adı boş olamaz".to_string());
     }
     let folder_key = slugify(clean_title);
-    if is_split_vault() {
+    let mut cfg = load_spaces_cfg();
+    let valid_ids: std::collections::HashSet<String> =
+        cfg.spaces.iter().map(|s| s.id.clone()).collect();
+    let clean_space = space.trim();
+    let target_space = if !clean_space.is_empty() && valid_ids.contains(clean_space) {
+        clean_space.to_string()
+    } else {
+        resolve_kasa_space(&folder_key, &cfg)
+    };
+    if is_alanlar_vault() {
+        let sp_dir = space_dir_name_for(&target_space, &cfg);
+        let kasa_root = VAULT_DIR.join(ALANLAR_DIR).join(sp_dir).join(&folder_key);
+        fs::create_dir_all(kasa_root.join("Kaynaklar")).map_err(|e| e.to_string())?;
+        fs::create_dir_all(kasa_root.join("Dokumanlar")).map_err(|e| e.to_string())?;
+    } else if is_split_vault() {
         fs::create_dir_all(split_target_dir(&folder_key, true)?).map_err(|e| e.to_string())?;
         fs::create_dir_all(split_target_dir(&folder_key, false)?).map_err(|e| e.to_string())?;
     } else {
@@ -1747,15 +2008,6 @@ pub fn create_kasa(
         map.insert(folder_key.clone(), meta);
     }
 
-    let mut cfg = load_spaces_cfg();
-    let valid_ids: std::collections::HashSet<String> =
-        cfg.spaces.iter().map(|s| s.id.clone()).collect();
-    let clean_space = space.trim();
-    let target_space = if !clean_space.is_empty() && valid_ids.contains(clean_space) {
-        clean_space.to_string()
-    } else {
-        resolve_kasa_space(&folder_key, &cfg)
-    };
     cfg.assignments
         .insert(folder_key.clone(), target_space.clone());
     cfg.kasa_meta.insert(
@@ -1813,6 +2065,19 @@ pub fn update_kasa(
         if !sp_clean.is_empty() {
             if !valid_ids.contains(sp_clean) {
                 return Err(format!("Geçersiz alan: {}", sp_clean));
+            }
+            if is_alanlar_vault() {
+                let target_sp_dir = VAULT_DIR
+                    .join(ALANLAR_DIR)
+                    .join(space_dir_name_for(sp_clean, &cfg));
+                let target_kasa_dir = target_sp_dir.join(&clean_key);
+                if d != target_kasa_dir {
+                    if target_kasa_dir.exists() {
+                        return Err(format!("Hedef alanda '{}' zaten mevcut", clean_key));
+                    }
+                    fs::create_dir_all(&target_sp_dir).map_err(|e| e.to_string())?;
+                    fs::rename(&d, &target_kasa_dir).map_err(|e| format!("Kasa taşınamadı: {}", e))?;
+                }
             }
             cfg.assignments
                 .insert(clean_key.clone(), sp_clean.to_string());
@@ -1943,6 +2208,12 @@ pub fn save_space(
         item
     };
 
+    if is_alanlar_vault() {
+        let sp_dir = VAULT_DIR
+            .join(ALANLAR_DIR)
+            .join(space_dir_name_for(&saved.id, &cfg));
+        let _ = fs::create_dir_all(&sp_dir);
+    }
     save_spaces_cfg(&cfg)?;
     serde_json::to_value(saved).map_err(|e| e.to_string())
 }
@@ -2244,6 +2515,50 @@ fn sorted_dir_names_rel(
     only_dirs: bool,
     only_files: bool,
 ) -> Vec<String> {
+    if is_alanlar_vault() && parent_rel.is_empty() {
+        let mut items: Vec<(String, bool, ())> = Vec::new();
+        let alanlar_root = VAULT_DIR.join(ALANLAR_DIR);
+        if let Ok(rd) = fs::read_dir(&alanlar_root) {
+            for sp_ent in rd.flatten() {
+                let sp_path = sp_ent.path();
+                if !sp_path.is_dir() {
+                    continue;
+                }
+                if only_dirs {
+                    if let Ok(krd) = fs::read_dir(&sp_path) {
+                        for kent in krd.flatten() {
+                            let kp = kent.path();
+                            let nm = match kp.file_name().and_then(|n| n.to_str()) {
+                                Some(s) => s.to_string(),
+                                None => continue,
+                            };
+                            if nm.starts_with('.') || nm == ORTAK_DIR || !kp.is_dir() {
+                                continue;
+                            }
+                            items.push((nm, true, ()));
+                        }
+                    }
+                } else if only_files {
+                    let ortak = sp_path.join(ORTAK_DIR);
+                    if let Ok(ord) = fs::read_dir(&ortak) {
+                        for oent in ord.flatten() {
+                            let op = oent.path();
+                            let nm = match op.file_name().and_then(|n| n.to_str()) {
+                                Some(s) => s.to_string(),
+                                None => continue,
+                            };
+                            if nm.starts_with('.') || !op.is_file() {
+                                continue;
+                            }
+                            items.push((nm, false, ()));
+                        }
+                    }
+                }
+            }
+        }
+        sort_named_items(&mut items, order_names, dirs_last);
+        return items.into_iter().map(|(nm, _, _)| nm).collect();
+    }
     if !is_split_vault() {
         let dir = if parent_rel.is_empty() {
             VAULT_DIR.clone()
@@ -4532,7 +4847,7 @@ pub fn save_asset(note_rel: &str, name: &str, data: &[u8]) -> Result<Value, Stri
         }
     } else if ext != ".md" && ext != ".html" && !is_asset_ext(&ext) {
         return Err(
-            "Desteklenmeyen dosya türü (yalnızca MD, HTML, PDF, DOCX veya görsel)".to_string(),
+            "Desteklenmeyen dosya türü (yalnızca MD, HTML, PDF, DOCX, video veya görsel)".to_string(),
         );
     }
     if data.is_empty() || data.len() > MAX_ASSET {
@@ -4575,8 +4890,19 @@ pub fn save_asset(note_rel: &str, name: &str, data: &[u8]) -> Result<Value, Stri
         let is_bucket_dir = is_dir_target
             && (base_name == "_gorseller" || base_name == "_ekler" || base_name == "assets");
         let for_md = ext.eq_ignore_ascii_case(".md");
-        if ((for_md || ext == ".html" || is_doc_ext(&ext)) && is_dir_target) || is_bucket_dir {
-            let base = split_target_dir(&base_rel, for_md)?;
+        if ((for_md || ext == ".html" || is_doc_ext(&ext) || is_video_ext(&ext)) && is_dir_target) || is_bucket_dir {
+            let effective_rel = if is_alanlar_vault()
+                && !for_md
+                && !is_img_ext(&ext)
+                && !is_bucket_dir
+                && !base_rel.is_empty()
+                && !base_rel.contains('/')
+            {
+                format!("{}/Dokumanlar", base_rel)
+            } else {
+                base_rel.clone()
+            };
+            let base = split_target_dir(&effective_rel, for_md)?;
             fs::create_dir_all(&base).map_err(|e| e.to_string())?;
             let mut t = base.join(format!("{}{}", stem, ext));
             let mut n = 1;
