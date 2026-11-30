@@ -825,9 +825,7 @@ function mdToHtml(md,base){
     const ln=lines[idx];
     if(/^@@CODE_\d+@@$/.test(ln.trim())||/^@@MATH_\d+@@$/.test(ln.trim())){closeAll();out+=ln+'\n';continue;}
     if(/^---+$/.test(ln.trim())){closeAll();out+='<hr>';continue;}
-    if(/^#\s+(.+)/.test(ln)){closeAll();out+=`<h1>${RegExp.$1}</h1>`;continue;}
-    if(/^##\s+(.+)/.test(ln)){closeAll();out+=`<h2>${RegExp.$1}</h2>`;continue;}
-    if(/^###\s+(.+)/.test(ln)){closeAll();out+=`<h3>${RegExp.$1}</h3>`;continue;}
+    if(/^(#{1,6})\s+(.+)/.test(ln)){const lvl=RegExp.$1.length;closeAll();out+=`<h${lvl}>${RegExp.$2}</h${lvl}>`;continue;}
     if(/^&gt;\s?(.*)/.test(ln)){
       if(!inQuote){closeAll();out+='<blockquote>';inQuote=true;}
       const qt=RegExp.$1.replace(/^\[!(\w+)\]\s*(.*)/,'<b style="color:var(--cu)">[$1] $2</b>');
@@ -1083,6 +1081,7 @@ function _saveSessionTabsNow(isClosing){
       writeNoRight:typeof writeNoRight==='boolean'?writeNoRight:true,
       studyNoLeft:typeof studyNoLeft==='boolean'?studyNoLeft:false,
       studyNoRight:typeof studyNoRight==='boolean'?studyNoRight:false,
+      aiNoLeft:typeof aiNoLeft==='boolean'?aiNoLeft:false,
       leftPct:typeof leftPct==='number'&&Number.isFinite(leftPct)?Math.round(leftPct*10000)/10000:LEFT_PCT_DEF,
       rightPct:typeof rightPct==='number'&&Number.isFinite(rightPct)?Math.round(rightPct*10000)/10000:RIGHT_PCT_DEF,
       leftW:typeof leftW==='number'?leftW:248,
@@ -1254,6 +1253,7 @@ function restoreSessionTabs(){
     writeNoRight=typeof saved.writeNoRight==='boolean'?saved.writeNoRight:(targetMode==='write'&&typeof saved.noRight==='boolean'?saved.noRight:true);
     studyNoLeft=typeof saved.studyNoLeft==='boolean'?saved.studyNoLeft:(targetMode==='study'&&typeof saved.noLeft==='boolean'?saved.noLeft:false);
     studyNoRight=typeof saved.studyNoRight==='boolean'?saved.studyNoRight:(targetMode==='study'&&typeof saved.noRight==='boolean'?saved.noRight:false);
+    aiNoLeft=typeof saved.aiNoLeft==='boolean'?saved.aiNoLeft:(targetMode==='ai'&&typeof saved.noLeft==='boolean'?saved.noLeft:aiNoLeft);
     layoutMode(targetMode);
     if(typeof saved.noLeft==='boolean') app.classList.toggle('no-left',saved.noLeft);
     if(typeof saved.noRight==='boolean') app.classList.toggle('no-right',saved.noRight);
@@ -3597,6 +3597,7 @@ function newSession(opts={}){
   }
   const id=createFreshAiDraft();
   switchAiSession(id,opts);
+  if(aiNoLeft) peekAiLeftDrawer();
   requestAnimationFrame(()=>{ const inp=$('#aiInput'); if(inp) inp.focus(); });
 }
 function toggleAiDrawer(){
@@ -4137,6 +4138,10 @@ function printChatMsg(sessId,idx){
   doc.close();
   setTimeout(()=>{ try{ frame.contentWindow.focus(); frame.contentWindow.print(); } finally{ setTimeout(()=>frame.remove(),1500); } },250);
 }
+function upgradeLegacyHeadings(html){
+  if(!html||!String(html).includes('####')) return html;
+  return String(html).replace(/<p>\s*(#{4,6})\s+([\s\S]*?)<\/p>/g,(_,hs,t)=>`<h${hs.length}>${t}</h${hs.length}>`);
+}
 function renderMsgRowHtml(sessId,x,i,isStudy){
   const sid=escAttr(sessId);
   const clsMe=isStudy?'sc-msg me':'msg me';
@@ -4146,7 +4151,7 @@ function renderMsgRowHtml(sessId,x,i,isStudy){
   if(x.w==='me'){
     return `<div class="${rowBase} me" data-sess="${sid}" data-idx="${i}"><div class="${clsMe}">${x.h}</div><div class="msg-act"><button type="button" class="mact" onclick="copyChatMsg('${sid}',${i},this)" title="İstem metnini kopyala">${MSG_ICONS.copy}</button><button type="button" class="mact" onclick="editChatMsg('${sid}',${i})" title="Düzenlemek için kutuya al">${MSG_ICONS.edit}</button><button type="button" class="mact" onclick="resendChatMsg('${sid}',${i})" title="Bu istemi tekrar gönder">${MSG_ICONS.retry}</button></div></div>`;
   }
-  return `<div class="${rowBase} a" data-sess="${sid}" data-idx="${i}"><div class="${clsAi}">${x.h}</div><div class="msg-act"><button type="button" class="mact" onclick="copyChatMsg('${sid}',${i},this)" title="Yanıtı kopyala">${MSG_ICONS.copy}</button><button type="button" class="mact" onclick="regenChatMsg('${sid}',${i})" title="Yanıtı yeniden üret">${MSG_ICONS.retry}</button><button type="button" class="mact" onclick="appendChatMsgToNote('${sid}',${i},this)" title="Açık olan nota ekle">${MSG_ICONS.note}</button><button type="button" class="mact" onclick="saveChatMsgToStudio('${sid}',${i},this)" title="Studio notlarına sabitle">${MSG_ICONS.pin}</button><button type="button" class="mact" onclick="saveChatMsgToNotebook('${sid}',${i},this)" title="Kayıtlara kaydet">${MSG_ICONS.bookmark}</button><button type="button" class="mact" onclick="speakChatMsg('${sid}',${i},this)" title="Sesli oku / durdur">${MSG_ICONS.speak}</button><button type="button" class="mact" onclick="printChatMsg('${sid}',${i})" title="A4 yazdır">${MSG_ICONS.print}</button></div></div>`;
+  return `<div class="${rowBase} a" data-sess="${sid}" data-idx="${i}"><div class="${clsAi}">${upgradeLegacyHeadings(x.h)}</div><div class="msg-act"><button type="button" class="mact" onclick="copyChatMsg('${sid}',${i},this)" title="Yanıtı kopyala">${MSG_ICONS.copy}</button><button type="button" class="mact" onclick="regenChatMsg('${sid}',${i})" title="Yanıtı yeniden üret">${MSG_ICONS.retry}</button><button type="button" class="mact" onclick="appendChatMsgToNote('${sid}',${i},this)" title="Açık olan nota ekle">${MSG_ICONS.note}</button><button type="button" class="mact" onclick="saveChatMsgToStudio('${sid}',${i},this)" title="Studio notlarına sabitle">${MSG_ICONS.pin}</button><button type="button" class="mact" onclick="saveChatMsgToNotebook('${sid}',${i},this)" title="Kayıtlara kaydet">${MSG_ICONS.bookmark}</button><button type="button" class="mact" onclick="speakChatMsg('${sid}',${i},this)" title="Sesli oku / durdur">${MSG_ICONS.speak}</button><button type="button" class="mact" onclick="printChatMsg('${sid}',${i})" title="A4 yazdır">${MSG_ICONS.print}</button></div></div>`;
 }
 function currentEffortLabel(){
   const found=EFFORTS.find(e=>e.id===curEffort);
@@ -11882,6 +11887,11 @@ function togglePane(side){
   if(side==='right'&&curMode==='write') writeNoRight=app.classList.contains('no-right');
   if(side==='left'&&curMode==='study') studyNoLeft=app.classList.contains('no-left');
   if(side==='right'&&curMode==='study') studyNoRight=app.classList.contains('no-right');
+  if(side==='left'&&curMode==='ai'){
+    cancelAiLeftPeek();
+    aiNoLeft=app.classList.contains('no-left');
+    try{ localStorage.setItem('agydesk_ai_no_left',aiNoLeft?'1':'0'); }catch(_){}
+  }
   applyPaneWidths();
   syncPaneBtns();
   syncPdfFocusMode();
@@ -12067,8 +12077,33 @@ let writeNoLeft=false;
 let writeNoRight=true;
 let studyNoLeft=false;
 let studyNoRight=false;
+let aiNoLeft=(()=>{ try{ return localStorage.getItem('agydesk_ai_no_left')==='1'; }catch(_){ return false; } })();
+let _aiFirstEntered=false;
+let _aiPeekTimer=null;
+function cancelAiLeftPeek(){
+  if(_aiPeekTimer){ clearTimeout(_aiPeekTimer); _aiPeekTimer=null; }
+}
+function peekAiLeftDrawer(ms=850){
+  cancelAiLeftPeek();
+  if(curMode!=='ai'||!aiNoLeft||!app) return;
+  requestAnimationFrame(()=>{
+    if(curMode!=='ai'||!aiNoLeft||!app) return;
+    app.classList.remove('no-left');
+    applyPaneWidths();
+    syncPaneBtns();
+    _aiPeekTimer=setTimeout(()=>{
+      _aiPeekTimer=null;
+      if(curMode==='ai'&&aiNoLeft&&app){
+        app.classList.add('no-left');
+        applyPaneWidths();
+        syncPaneBtns();
+      }
+    },ms);
+  });
+}
 function layoutMode(m){
   const prevMode=curMode;
+  if(m!=='ai') cancelAiLeftPeek();
   curMode=m;
   if(app){ app.dataset.mode=m; app.classList.toggle('mode-ai',m==='ai'); }
   $$('.rbtn[data-mode]').forEach(b=>b.classList.toggle('on',b.dataset.mode===m));
@@ -12090,7 +12125,18 @@ function layoutMode(m){
   if(m==='write'){app.classList.toggle('no-left',!!writeNoLeft);app.classList.toggle('no-right',!!writeNoRight);show(1,0,0,'Kasa Notları');}
   if(m==='study'){show(0,1,0,'Kaynaklar');renderStudio();const stEl=$('.rt[data-rt=studio]');if(stEl)stEl.click();app.classList.toggle('no-left',!!studyNoLeft);app.classList.toggle('no-right',!!studyNoRight);}
   if(m==='plan'){app.classList.add('no-left','no-right');show(1,0,0,'Kasa Notları');}
-  if(m==='ai'){app.classList.remove('no-left');app.classList.add('no-right');show(1,0,1,'AI Oturumları');renderAiSaved();const el=$('.rt[data-rt=saved]');if(el)el.click();renderSessions();}
+  if(m==='ai'){
+    app.classList.toggle('no-left',!!aiNoLeft);
+    app.classList.add('no-right');
+    show(1,0,1,'AI Oturumları');
+    renderAiSaved();
+    const el=$('.rt[data-rt=saved]');if(el)el.click();
+    renderSessions();
+    if(!_aiFirstEntered){
+      _aiFirstEntered=true;
+      if(aiNoLeft) peekAiLeftDrawer();
+    }
+  }
   applyPaneWidths();
   syncPaneBtns();
   saveSessionTabs();
@@ -14315,6 +14361,7 @@ function initNoteContextMenu(){
       app.classList.toggle('no-right',next);
       if(curMode==='write'){ writeNoLeft=next; writeNoRight=next; }
       if(curMode==='study'){ studyNoLeft=next; studyNoRight=next; }
+      if(curMode==='ai'){ cancelAiLeftPeek(); aiNoLeft=next; try{ localStorage.setItem('agydesk_ai_no_left',aiNoLeft?'1':'0'); }catch(_){} }
       if(typeof syncPaneBtns==='function') syncPaneBtns();
       if(typeof saveSessionTabs==='function') saveSessionTabs();
     }});
