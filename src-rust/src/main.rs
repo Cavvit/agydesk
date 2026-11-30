@@ -335,6 +335,21 @@ fn default_move_pos() -> String {
 }
 
 #[derive(Deserialize)]
+struct VaultRenameReq {
+    rel: String,
+    new_name: String,
+}
+
+#[derive(Deserialize)]
+struct TtsReq {
+    text: String,
+    #[serde(default)]
+    voice: Option<String>,
+    #[serde(default)]
+    rate: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct CalEventReq {
     day: i64,
     title: String,
@@ -620,6 +635,128 @@ async fn move_vault_item_ep(
             };
             err_resp(code, e)
         }
+    }
+}
+
+async fn rename_vault_item_ep(
+    State(st): State<AppState>,
+    Json(r): Json<VaultRenameReq>,
+) -> Response {
+    match vault::rename_item(&r.rel, &r.new_name) {
+        Ok(res) => {
+            let renamed = res.get("renamed").and_then(|v| v.as_bool()).unwrap_or(false);
+            if renamed {
+                let old_rel = res.get("old_rel").and_then(|v| v.as_str()).unwrap_or("");
+                let new_rel = res.get("new_rel").and_then(|v| v.as_str()).unwrap_or("");
+                store::add_log("vault", &format!("✏️ Yeniden adlandırıldı: {} → {}", old_rel, new_rel), "ok");
+                st.emit("log", json!({}));
+                if new_rel.to_lowercase().ends_with(".md") {
+                    let rel_idx = new_rel.to_string();
+                    std::thread::spawn(move || memory_graph::index_single_note(&rel_idx));
+                }
+            }
+            Json(res).into_response()
+        }
+        Err(e) => {
+            let code = if e.contains("bulunamadı") {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            err_resp(code, e)
+        }
+    }
+}
+
+async fn tts_ep(Json(r): Json<TtsReq>) -> Response {
+    let text = r.text.trim().to_string();
+    if text.is_empty() {
+        return err_resp(StatusCode::BAD_REQUEST, "Okunacak metin boş".to_string());
+    }
+    let text: String = text.chars().take(2500).collect();
+    let voice = match r.voice.as_deref().unwrap_or("tr-TR-EmelNeural").trim() {
+        "tr-TR-AhmetNeural" => "tr-TR-AhmetNeural",
+        "en-US-AriaNeural" => "en-US-AriaNeural",
+        "en-US-GuyNeural" => "en-US-GuyNeural",
+        _ => "tr-TR-EmelNeural",
+    }
+    .to_string();
+    let rate = r
+        .rate
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| {
+            (s.starts_with('+') || s.starts_with('-'))
+                && s.ends_with('%')
+                && s.len() >= 3
+                && s.len() <= 4
+                && s[1..s.len() - 1].chars().all(|c| c.is_ascii_digit())
+        })
+        .unwrap_or("+0%")
+        .to_string();
+
+    let payload = json!({ "text": text, "voice": voice, "rate": rate }).to_string();
+    let res = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        use std::io::Write;
+        use std::process::Stdio;
+        let py_script = r#"import sys, json, asyncio, edge_tts
+req = json.loads(sys.stdin.buffer.read().decode('utf-8'))
+async def main():
+    c = edge_tts.Communicate(req['text'], req['voice'], rate=req['rate'])
+    out = sys.stdout.buffer
+    async for ch in c.stream():
+        if ch['type'] == 'audio':
+            out.write(ch['data'])
+    out.flush()
+asyncio.run(main())
+"#;
+        let mut cmd = Command::new("python");
+        cmd.args(["-c", py_script])
+            .env("PYTHONUTF8", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("Python TTS başlatılamadı: {}", e))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(payload.as_bytes())
+                .map_err(|e| format!("TTS girdi hatası: {}", e))?;
+        }
+        let output = child
+            .wait_with_output()
+            .map_err(|e| format!("TTS bekleme hatası: {}", e))?;
+        if !output.status.success() || output.stdout.is_empty() {
+            let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(if err.is_empty() {
+                "edge-tts ses üretemedi".to_string()
+            } else {
+                err
+            });
+        }
+        Ok(output.stdout)
+    })
+    .await;
+
+    match res {
+        Ok(Ok(bytes)) => Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "audio/mpeg")
+            .header(header::CACHE_CONTROL, "no-store")
+            .body(axum::body::Body::from(bytes))
+            .unwrap_or_else(|_| {
+                err_resp(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Ses yanıtı oluşturulamadı".to_string(),
+                )
+            }),
+        Ok(Err(e)) => err_resp(StatusCode::SERVICE_UNAVAILABLE, e),
+        Err(e) => err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
@@ -2686,6 +2823,8 @@ fn build_router() -> Router {
         .route("/api/ui_state", get(get_ui_state_ep).post(set_ui_state_ep))
         .route("/api/vault", get(get_vault_ep))
         .route("/api/vault/move", post(move_vault_item_ep))
+        .route("/api/vault/rename", post(rename_vault_item_ep))
+        .route("/api/tts", post(tts_ep))
         .route("/api/kasa", post(create_kasa_ep))
         .route("/api/kasa/update", post(update_kasa_ep))
         .route("/api/space", post(save_space_ep).delete(delete_space_ep))
