@@ -149,6 +149,21 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .ti .tic{width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;opacity:.78;color:inherit;transition:.12s}
 .ti:hover .tic{opacity:1}
 .ti.on .tic{color:var(--cu);opacity:1}
+.fic{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;flex-shrink:0;color:inherit;line-height:1}
+.fic svg{display:block;width:14px;height:14px}
+.fic .fic-tag-txt{fill:var(--bg)}
+.fic.colored .fic-bg{fill:currentColor;fill-opacity:.14}
+.fic.colored.fic-ppt{color:#e25d38}
+.fic.colored.fic-doc{color:#3b8eea}
+.fic.colored.fic-xls{color:#2bb673}
+.fic.colored.fic-pdf{color:#e55353}
+.fic.colored.fic-img{color:#a77bfa}
+.fic.colored.fic-vid{color:#14b8a6}
+.fic.colored.fic-html{color:#e5a93c}
+.fic.colored.fic-md{color:var(--cu)}
+.fic.colored.fic-txt{color:var(--mut)}
+.src-lbl{display:inline-flex;align-items:center;gap:7px;min-width:0;flex:1;overflow:hidden}
+.src-nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
 .ti .car{width:14px;height:14px;display:inline-flex;align-items:center;justify-content:center;color:var(--mut);transition:transform .15s ease,color .12s,background .12s;flex-shrink:0;border-radius:4px}
 .ti.folder:hover .car{color:var(--txt);background:color-mix(in srgb,var(--txt) 8%,transparent)}
 .ti.open .car{transform:rotate(90deg)}
@@ -588,6 +603,7 @@ canvas{width:100%;background:var(--bg);border:1px solid var(--line);border-radiu
 .sc-hero{text-align:center;margin:8vh 0 4px}
 .sc-hero .big{font-size:30px;font-weight:600;letter-spacing:-.02em}
 .sc-hero .sub{color:var(--mut);margin-top:8px;font-size:14px}
+.sc-row{min-width:0}
 .sc-msg{font-size:14.5px;line-height:1.65;min-width:0;max-width:100%;overflow-wrap:break-word}
 .sc-msg.me{align-self:flex-end;max-width:82%;background:var(--bg3);border:1px solid var(--line);padding:10px 16px;border-radius:20px 20px 4px 20px}
 .sc-msg.a{padding:2px 2px 0;overflow-x:auto}
@@ -628,6 +644,13 @@ canvas{width:100%;background:var(--bg);border:1px solid var(--line);border-radiu
 .st-card .ft button{border:0;background:transparent;color:var(--mut);cursor:pointer;font-size:12px}
 .st-card .ft button:hover{color:var(--cu)}
 .st-empty{color:var(--mut);font-size:12.5px;text-align:center;padding:18px 8px;border:1px dashed var(--line);border-radius:14px}
+.sv-scope{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:3px;border:1px solid var(--line);background:var(--bg3);border-radius:10px}
+.sv-scope-btn{display:flex;align-items:center;justify-content:center;gap:5px;border:0;background:transparent;color:var(--mut);padding:5px 8px;border-radius:7px;font:500 11.5px var(--sans);cursor:pointer;transition:background .15s,color .15s}
+.sv-scope-btn:hover{color:var(--txt)}
+.sv-scope-btn.on{background:var(--bg);color:var(--txt);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.sv-scope-btn span{font:500 10px/1 var(--mono);padding:2px 5px;border-radius:99px;background:var(--bg2,var(--bg3));color:var(--mut)}
+.sv-scope-btn.on span{background:var(--cu-d);color:var(--cu)}
+.sv-link{border:0;background:none;color:var(--cu);font:600 inherit;padding:0;cursor:pointer;text-decoration:underline}
 .sv-search{width:100%;box-sizing:border-box;border:1px solid var(--line);background:var(--bg3);color:var(--txt);border-radius:10px;padding:7px 10px;font:12.5px var(--sans);outline:none}
 .sv-search:focus{border-color:var(--cu)}
 .sv-comp{border:1px solid var(--line);background:var(--bg3);border-radius:14px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
@@ -1106,6 +1129,8 @@ body.fw-full .doc{max-width:none}
 .img-studio img{max-width:100%;height:auto;border-radius:8px;box-shadow:0 16px 48px #000a;transition:transform .18s ease,filter .2s ease;background:#fff;border:1px solid var(--line);flex-shrink:0}
 .img-studio.night img{filter:invert(0.90) hue-rotate(180deg) contrast(0.96)}
 .img-studio.sepia img{filter:sepia(0.32) contrast(0.96) brightness(0.96)}
+.video-studio{flex:1;min-height:0;overflow:hidden;display:flex;align-items:center;justify-content:center;padding:24px;background:radial-gradient(circle at center,var(--bg3) 0%,var(--bg) 100%)}
+.video-studio video{max-width:100%;max-height:100%;width:auto;height:auto;border-radius:10px;box-shadow:0 16px 48px #000a;background:#000;border:1px solid var(--line);outline:none}
 
 /* ---------- Sunum (PPTX/PPSX) PDF-Tarzı Slayt Akışı ---------- */
 .pptx-stage{flex:1;min-height:0;overflow:auto;padding:24px 28px 64px;background:#26282e;display:flex;flex-direction:column;align-items:center;gap:20px;transition:filter .2s,background .2s}

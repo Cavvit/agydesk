@@ -731,8 +731,8 @@ function mdToHtml(md,base){
   };
   const docPh=(t,alt)=>{
     t=String(t).trim(); const rel=resolveRel(t);
-    const ext=rel.includes('.')?rel.slice(rel.lastIndexOf('.')).toLowerCase():'';
-    const ic=ext==='.pdf'?'📄':(ext.startsWith('.ppt')?'📊':(ext.startsWith('.xls')||ext==='.csv'?'📗':'📘'));
+    const ft=fileTypeKey(rel);
+    const ic=ft?fileTypeSvg(ft,false):fileTypeSvg('doc',false);
     const lbl=alt||rel.split('/').pop()||t.split('/').pop();
     const safeRel=escAttr(rel), safeLbl=escAttr(lbl), safeT=escAttr(t);
     const tag=`<span class="doc-chip" data-rel="${safeRel}" data-lbl="${safeLbl}" onclick="openRightViewer(this.dataset.rel,this.dataset.lbl)" onauxclick="return openExternalTarget(event,this.dataset.rel)" ondblclick="openDocInTab(this.dataset.rel,this.dataset.lbl)" title="Sol tık: Sağda önizle · Orta tık (scroll): Uygulamada aç · Çift tıkla: Sekmede tam ekran aç (${safeRel})">${ic} ${escHtml(lbl)} <small style="opacity:.65">👁 önizle</small><small style="opacity:.85;margin-left:3px;padding:1px 5px;border-radius:4px;background:var(--cu-d);border:1px solid color-mix(in srgb,var(--cu) 35%,transparent)" onclick="event.stopPropagation();openDocInTab(this.parentElement.dataset.rel,this.parentElement.dataset.lbl)" title="AgyDesk içinde yeni sekmede tam ekran aç">⤢ sekmede aç</small><button class="emb-x" data-raw="${safeT}" onclick="event.stopPropagation();removeEmbed(this.dataset.raw)" title="Bu eki nottan kaldır">✕ kaldır</button></span>`;
@@ -978,15 +978,18 @@ function persistNoteScrolls(immediate=false){
 const chatScrollMap=Object.create(null);
 function saveChatScroll(id){
   if(id==='studychat'){
+    if(active!=='studychat') return;
     const c=$('#scChat');
-    if(!c) return;
-    chatScrollMap['studychat:'+getStudySessId()]={
+    if(!c||!c.isConnected||c.clientHeight===0||c._restoringScroll) return;
+    const sid=c.dataset.rendered||getStudySessId();
+    chatScrollMap['studychat:'+sid]={
       top:Math.max(0,Math.round(c.scrollTop||0)),
       atBottom:(c.scrollHeight-c.clientHeight-c.scrollTop)<60
     };
   }else if(id&&isAI(id)){
+    if(active!==id) return;
     const c=$('#aichat');
-    if(!c) return;
+    if(!c||!c.isConnected||c.clientHeight===0||c._restoringScroll) return;
     chatScrollMap[id]={
       top:Math.max(0,Math.round(c.scrollTop||0)),
       atBottom:(c.scrollHeight-c.clientHeight-c.scrollTop)<60
@@ -1056,7 +1059,14 @@ function initMainScrollTracking(){
   },{passive:true});
 }
 
+let _sstTimer=null;
 function saveSessionTabs(isClosing=false){
+  if(_restoringSession) return;
+  if(!isClosing){ if(_sstTimer) return; _sstTimer=setTimeout(()=>{ _sstTimer=null; _saveSessionTabsNow(false); },300); return; }
+  if(_sstTimer){ clearTimeout(_sstTimer); _sstTimer=null; }
+  _saveSessionTabsNow(true);
+}
+function _saveSessionTabsNow(isClosing){
   if(_restoringSession) return;
   try{
     const curRt=document.querySelector('.rt.on');
@@ -1296,7 +1306,8 @@ function updateSideAiCtx(){
   const s1=$('#scSrc'); if(s1) s1.textContent=`📚 ${kName}`;
   const scSel=$('#scSrcSel');
   if(scSel){
-    scSel.innerHTML=renderKasaGroupOptions(currentKasa==='all'?'':currentKasa,`Tüm Kasalar (${kasalarData.length})`).replace('value=""','value="all"');
+    const optHtml=renderKasaGroupOptions(currentKasa==='all'?'':currentKasa,`Tüm Kasalar (${kasalarData.length})`).replace('value=""','value="all"');
+    if(scSel._lastOptHtml!==optHtml){ scSel._lastOptHtml=optHtml; scSel.innerHTML=optHtml; }
     scSel.value=(currentKasa!=='all'&&kasalarData.some(k=>k.key===currentKasa))?currentKasa:'all';
   }
   const s2=$('#scN'); if(s2) s2.textContent=n+' kaynak';
@@ -1507,6 +1518,8 @@ function rebuildTreeAndSources(){
     const chkCount=srcs.filter(s=>checkedSources.has(s.rel)).length;
     const allChk=srcs.length>0&&chkCount===srcs.length;
     const someChk=chkCount>0&&chkCount<srcs.length;
+    const MAX_SOURCES_RENDER=250;
+    const capped=srcs.length>MAX_SOURCES_RENDER?srcs.slice(0,MAX_SOURCES_RENDER):srcs;
     sh.innerHTML=`<div class="ph"><span>Kasadan Kaynaklar</span><span>${chkCount}/${srcs.length} seçili</span></div>`+
       `<div class="src-bar"><button class="hb" style="border-color:color-mix(in srgb,var(--cu) 45%,transparent);color:var(--cu)" onclick="triggerAssetUpload()">📎 Dosya Ekle</button><button class="hb" onclick="openNewNoteModal()">＋ Yeni Not</button><label class="src-all${srcs.length?'':' disabled'}" title="Tüm kaynakları seç / seçimleri kaldır"><span>Tümü</span><input type="checkbox" id="srcAllChk"></label></div>`;
     const masterChk=sh.querySelector('#srcAllChk');
@@ -1516,7 +1529,7 @@ function rebuildTreeAndSources(){
       masterChk.disabled=!srcs.length;
       masterChk.onchange=()=>toggleAllSources(masterChk.checked);
     }
-    srcs.forEach(s=>{
+    capped.forEach(s=>{
       const side=isSideDoc(s.rel||s.id);
       const isChk=checkedSources.has(s.rel);
       const lbl=currentKasa==='all'?s.title:(s.short_title||s.title);
@@ -1525,8 +1538,9 @@ function rebuildTreeAndSources(){
       row.style.cssText='cursor:pointer;gap:6px';
       row.title=`${s.title}${side?' (Tıkla: Sağda önizle · Orta tuş veya ⤢: Sekmede aç)':' (Tıkla: Aç · Orta tuş: Yeni sekmede aç)'}`;
       const span=document.createElement('span');
-      span.style.cssText='overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1';
-      span.textContent=`${s.icon} ${lbl}`;
+      span.className='src-lbl';
+      const sFt=fileTypeKey(s.rel||s.id);
+      span.innerHTML=`${sFt?fileTypeSvg(sFt,true):`<span class="fic">${svgIcon(s.icon)}</span>`}<span class="src-nm">${escHtml(lbl)}</span>`;
       row.appendChild(span);
       if(side){
         const tb=document.createElement('button');
@@ -1581,18 +1595,43 @@ function rebuildTreeAndSources(){
       };
       sh.appendChild(row);
     });
+    if(srcs.length>MAX_SOURCES_RENDER){
+      const more=document.createElement('div');
+      more.style.cssText='padding:6px 10px;font-size:11.5px;color:var(--mut);text-align:center';
+      more.textContent=`+${srcs.length-MAX_SOURCES_RENDER} kaynak daha (daraltmak için kasa seçin)`;
+      sh.appendChild(more);
+    }
     sh.scrollTop=prevScroll;
   }
   updateSideAiCtx();
 }
+function syncSourcesSelectionHeader(){
+  const sh=$('#sources');
+  if(!sh) return;
+  const srcs=scopedSources();
+  const chkCount=srcs.filter(s=>checkedSources.has(s.rel)).length;
+  const allChk=srcs.length>0&&chkCount===srcs.length;
+  const someChk=chkCount>0&&chkCount<srcs.length;
+  const phSpans=sh.querySelectorAll('.ph span');
+  if(phSpans&&phSpans[1]) phSpans[1].textContent=`${chkCount}/${srcs.length} seçili`;
+  const masterChk=sh.querySelector('#srcAllChk');
+  if(masterChk){
+    masterChk.checked=allChk;
+    masterChk.indeterminate=someChk;
+  }
+}
 function onSourceCheck(rel,chk){
   if(chk) checkedSources.add(rel); else checkedSources.delete(rel);
-  rebuildTreeAndSources();
+  syncSourcesSelectionHeader();
+  updateSideAiCtx();
 }
 function toggleAllSources(chk){
   const srcs=scopedSources();
   srcs.forEach(s=>{ if(chk) checkedSources.add(s.rel); else checkedSources.delete(s.rel); });
-  rebuildTreeAndSources();
+  const sh=$('#sources');
+  if(sh) sh.querySelectorAll('input[type="checkbox"][data-src]').forEach(el=>{ el.checked=!!chk; });
+  syncSourcesSelectionHeader();
+  updateSideAiCtx();
 }
 function renderKasaFilterSelect(){
   const sel=$('#kasaSelect');
@@ -1759,6 +1798,7 @@ async function loadVault(){
     if(v&&v.pages){
       Object.keys(pages).forEach(k=>{ if(k.startsWith('note:')&&!(pages[k]&&pages[k].isLocalAbs&&openTabs.includes(k))) delete pages[k]; });
       Object.assign(pages,v.pages);
+      Object.keys(pages).forEach(k=>{ if(k.startsWith('note:')&&VIDEO_EXT_RE.test((pages[k]&&pages[k].ext)||k)) pages[k].i='🎬'; });
       const valid=openTabs.filter(t=>!String(t).startsWith('note:')||Boolean(pages[t]));
       if(valid.length!==openTabs.length){
         openTabs=valid.length?valid:['kasalar'];
@@ -1827,11 +1867,52 @@ async function loadHealth(){
 
 /* ---------- İkonlar & Ağaç ---------- */
 const CHEV_SVG='<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l4 4-4 4"/></svg>';
+function fileTypeKey(pathOrId){
+  const raw=String(pathOrId||'').replace(/^note:/i,'').split(/[?#]/)[0].trim().toLowerCase();
+  const dot=raw.lastIndexOf('.');
+  if(dot===-1) return '';
+  const ext=raw.slice(dot);
+  if(/^\.(pptx?|ppsx)$/.test(ext)) return 'ppt';
+  if(/^\.(docx?|rtf)$/.test(ext)) return 'doc';
+  if(/^\.(xlsx?|xlsm|csv)$/.test(ext)) return 'xls';
+  if(ext==='.pdf') return 'pdf';
+  if(/^\.(png|jpe?g|gif|webp|bmp|svg|avif|jfif)$/.test(ext)) return 'img';
+  if(VIDEO_EXT_RE.test(ext)) return 'vid';
+  if(/^\.(html?|xhtml)$/.test(ext)) return 'html';
+  if(ext==='.txt') return 'txt';
+  if(ext==='.md') return 'md';
+  return '';
+}
+function fileTypeSvg(kind,colored=false){
+  const k=kind||'md';
+  let svg='';
+  if(k==='ppt'){
+    svg='<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect class="fic-bg" x="1.8" y="2.4" width="12.4" height="8.2" rx="1.4"/><path d="M1.2 2.4h13.6M8 10.6v2.8M5.4 13.4h5.2"/><circle cx="5.8" cy="6.5" r="1.7"/><path d="M5.8 4.8v1.7h1.7M9.3 5.4h2.7M9.3 7.6h2.1"/></svg>';
+  }else if(k==='doc'){
+    svg='<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path class="fic-bg" d="M3.2 1.8h6.2L12.8 5.2v8.8a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1V2.8a1 1 0 0 1 1-1Z"/><path d="M9.2 1.8v3.5h3.5"/><path d="M4.5 7.6l1.1 4.1 1.2-2.9 1.2 2.9 1.1-4.1" stroke-width="1.45"/></svg>';
+  }else if(k==='xls'){
+    svg='<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect class="fic-bg" x="2" y="2.2" width="12" height="11.6" rx="1.5"/><path class="fic-hdr" d="M2 5.6h12"/><path d="M2 9.4h12M6.1 5.6v8.2M10.1 5.6v8.2"/></svg>';
+  }else if(k==='pdf'){
+    svg='<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path class="fic-bg" d="M3.6 1.8h5.8L12.6 5v9a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1V2.8a1 1 0 0 1 1-1Z"/><path d="M9.2 1.8V5h3.3"/><rect class="fic-tag" x="1.6" y="7.3" width="12.8" height="4.9" rx="1.2" fill="currentColor" stroke="none"/><text x="8" y="11.1" text-anchor="middle" class="fic-tag-txt" font-size="4.4" font-weight="800" font-family="var(--mono)" stroke="none">PDF</text></svg>';
+  }else if(k==='img'){
+    svg='<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect class="fic-bg" x="2.2" y="2.6" width="11.6" height="10.8" rx="1.6"/><circle cx="5.7" cy="6" r="1.1"/><path d="m3.4 11.8 3.2-3.2 2.2 2.1 1.6-1.5 2.4 2.6"/></svg>';
+  }else if(k==='vid'){
+    svg='<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect class="fic-bg" x="2" y="2.8" width="12" height="10.4" rx="1.6"/><path d="M2 6h12M5.2 2.8 3.8 6M9.2 2.8 7.8 6M13 2.8 11.6 6"/><path d="M6.8 7.8 10.2 9.6 6.8 11.4Z" fill="currentColor" stroke="none"/></svg>';
+  }else if(k==='html'){
+    svg='<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.4 4.5 2 8l3.4 3.5M10.6 4.5 14 8l-3.4 3.5M9.1 3.6 6.9 12.4"/></svg>';
+  }else if(k==='txt'){
+    svg='<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect class="fic-bg" x="2.6" y="2" width="10.8" height="12" rx="1.4"/><path d="M5 5.4h6M5 8h6M5 10.6h4"/></svg>';
+  }else{
+    svg='<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path class="fic-bg" d="M3.8 2.1h5.6L12.6 5v8.9a1 1 0 0 1-1 1H3.8a1 1 0 0 1-1-1V3.1a1 1 0 0 1 1-1Z"/><path d="M9.2 2.1v3h3.3M5.4 8h5.2M5.4 10.6h3.6"/></svg>';
+  }
+  return `<span class="fic fic-${k}${colored?' colored':''}">${svg}</span>`;
+}
 function svgIcon(raw){
   if(raw==='❖') return '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>';
   if(raw==='📁') return '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.2A1.2 1.2 0 0 1 3.2 3h2.9l1.4 1.6h5.3A1.2 1.2 0 0 1 14 5.8v6A1.2 1.2 0 0 1 12.8 13H3.2A1.2 1.2 0 0 1 2 11.8Z"/></svg>';
   if(raw==='📘') return '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2.8A1.3 1.3 0 0 1 4.3 1.5h8.2v11.3H4.3A1.3 1.3 0 0 0 3 14.1V2.8Z"/><path d="M4.3 12.8h8.2v1.7H4.3a1.3 1.3 0 0 1-1.3-1.3"/><path d="M6 4.8h4.5"/></svg>';
   if(raw==='🖼') return '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="2.6" width="11.6" height="10.8" rx="1.6"/><circle cx="5.7" cy="6" r="1.1"/><path d="m3.4 11.8 3.2-3.2 2.2 2.1 1.6-1.5 2.4 2.6"/></svg>';
+  if(raw==='🎬') return '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.8" width="12" height="10.4" rx="1.6"/><path d="M2 6h12M5.2 2.8 3.8 6M9.2 2.8 7.8 6M13 2.8 11.6 6"/><path d="M6.8 7.8 10.2 9.6 6.8 11.4Z" fill="currentColor" stroke="none"/></svg>';
   if(raw==='⚡'||raw==='🌩') return '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8.8 2 3.5 9h4.1l-.4 5 5.3-7H8.4Z"/></svg>';
   if(raw==='🌐'||raw==='🛰') return '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.8"/><path d="M2.4 8h11.2M8 2.2c1.6 1.6 2.4 3.6 2.4 5.8S9.6 12.2 8 13.8c-1.6-1.6-2.4-3.6-2.4-5.8S6.4 3.8 8 2.2Z"/></svg>';
   if(raw==='∿') return '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1.8 8c1.5-4.5 3.1-4.5 4.6 0s3.1 4.5 4.6 0 2.2-2.2 3.2 0"/></svg>';
@@ -1987,7 +2068,10 @@ function scheduleTreeAutoExpand(el,node,tk){
     if(!el.isConnected||el.classList.contains('open')) return;
     el.classList.add('open');
     const kidsEl=el.nextElementSibling;
-    if(kidsEl&&kidsEl.classList.contains('kids')) kidsEl.classList.add('show');
+    if(kidsEl&&kidsEl.classList.contains('kids')){
+      if(typeof kidsEl._ensureBuilt==='function') kidsEl._ensureBuilt();
+      kidsEl.classList.add('show');
+    }
     node.open=true;
     TREE_OPEN[tk]=true;
     saveSessionTabs();
@@ -2269,7 +2353,9 @@ function renderTree(){
       }
     };
     d.title=side?`${x.n} (Tıkla: Sağda önizle · Çift tıkla: Sekmede aç · Sürükle: Taşı/Sırala)`:(isRootKasa?`${x.n} · Sürükleyerek sırala veya başka alana taşı`:(isDraggableItem?`${x.n} · Sürükleyerek taşı veya sırala`:x.n));
-    d.innerHTML=`<span class="car">${x.k?CHEV_SVG:''}</span><span class="tic">${svgIcon(x.i)}</span><span class="tn">${escHtml(x.n)}</span><span class="ti-act"></span>`;
+    const treeFt=!x.k?fileTypeKey(x.rel||x.id):'';
+    const treeIc=(x.id&&VIDEO_EXT_RE.test(x.id))?'🎬':x.i;
+    d.innerHTML=`<span class="car">${x.k?CHEV_SVG:''}</span><span class="tic">${treeFt?fileTypeSvg(treeFt,false):svgIcon(treeIc)}</span><span class="tn">${escHtml(x.n)}</span><span class="ti-act"></span>`;
     const act=d.querySelector('.ti-act');
     if(isSpace){
       const more=document.createElement('button');
@@ -2320,10 +2406,22 @@ function renderTree(){
     }
     host.appendChild(d);
     let kids;
-    if(x.k){kids=document.createElement('div');kids.className='kids'+(x.open?' show':'');host.appendChild(kids);build(x.k,kids);}
+    if(x.k){
+      kids=document.createElement('div');
+      kids.className='kids'+(x.open?' show':'');
+      host.appendChild(kids);
+      let kidsBuilt=false;
+      const ensureKidsBuilt=()=>{ if(kidsBuilt) return; kidsBuilt=true; build(x.k,kids); };
+      kids._ensureBuilt=ensureKidsBuilt;
+      if(x.open) ensureKidsBuilt();
+    }
     d.onclick=e=>{
       if(isTreeDragging) return;
-      if(x.k){d.classList.toggle('open');kids.classList.toggle('show');x.open=d.classList.contains('open');TREE_OPEN[tk]=x.open;saveSessionTabs();}
+      if(x.k){
+        const opening=!d.classList.contains('open');
+        if(opening&&kids&&typeof kids._ensureBuilt==='function') kids._ensureBuilt();
+        d.classList.toggle('open');kids.classList.toggle('show');x.open=d.classList.contains('open');TREE_OPEN[tk]=x.open;saveSessionTabs();
+      }
       if(x.id&&(e.ctrlKey||e.metaKey)){ openPage(x.id,true,{newTab:true}); return; }
       if(x.id&&!side)openPage(x.id,false,{replace:true});
       if(x.id&&side){
@@ -2342,7 +2440,8 @@ function renderTree(){
   });
   build(tree,root);
 }
-const SIDE_EXT=['.pdf','.docx','.doc','.pptx','.ppsx','.ppt','.xlsx','.xlsm','.xls','.csv','.png','.jpg','.jpeg','.gif','.webp','.bmp','.svg','.avif'];
+const VIDEO_EXT_RE=/\.(mp4|webm|mov|m4v|mkv|ogv|avi)$/i;
+const SIDE_EXT=['.pdf','.docx','.doc','.pptx','.ppsx','.ppt','.xlsx','.xlsm','.xls','.csv','.png','.jpg','.jpeg','.gif','.webp','.bmp','.svg','.avif','.mp4','.webm','.mov','.m4v','.mkv','.ogv','.avi'];
 function isSideDoc(relOrId){
   const s=String(relOrId||'').toLowerCase();
   if(SIDE_EXT.some(e=>s.endsWith(e)))return true;
@@ -2452,7 +2551,7 @@ function openDocInTab(relOrUrl,title){
   const id='note:'+keyRel;
   if(!pages[id]){
     const ext=(keyRel.includes('.')?keyRel.slice(keyRel.lastIndexOf('.')):'').toLowerCase();
-    const ic=ext==='.pdf'?'📄':(/\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(ext)?'🖼':(/\.(pptx?|ppsx)$/i.test(ext)?'📊':(/\.(xlsx?|xlsm|csv)$/i.test(ext)?'📗':(/\.(docx?)$/i.test(ext)?'📘':'📄'))));
+    const ic=ext==='.pdf'?'📄':(/\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(ext)?'🖼':(VIDEO_EXT_RE.test(ext)?'🎬':(/\.(pptx?|ppsx)$/i.test(ext)?'📊':(/\.(xlsx?|xlsm|csv)$/i.test(ext)?'📗':(/\.(docx?)$/i.test(ext)?'📘':'📄')))));
     const normSlash=keyRel.replace(/\\/g,'/');
     const fKey=(!useAbs&&normSlash.includes('/'))?normSlash.split('/')[0]:'';
     const kObj=fKey?kasalarData.find(k=>k.key===fKey):null;
@@ -2533,6 +2632,8 @@ async function openRightViewer(relOrUrl,title){
   if(/\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(low)){
     const safeRel=escAttr(apiTarget), safeName=escAttr(name);
     b.innerHTML=`<div style="padding:14px;display:flex;flex-direction:column;align-items:center;gap:10px"><img src="${url}" data-rel="${safeRel}" data-title="${safeName}" style="max-width:100%;height:auto;border-radius:8px;border:1px solid var(--line);background:#fff;cursor:zoom-in" onclick="if(!isLocalAbsPathOrUri(this.dataset.rel))openDocInTab(this.dataset.rel,this.dataset.title)" title="Önizleme"><div class="mono" style="font-size:11px;color:var(--mut)">${escHtml(apiTarget)}</div></div>`;
+  }else if(VIDEO_EXT_RE.test(low)){
+    b.innerHTML=`<div style="padding:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;flex:1;min-height:0;background:radial-gradient(circle at center,var(--bg3) 0%,var(--bg) 100%)"><video controls preload="metadata" playsinline src="${escAttr(url)}" style="max-width:100%;max-height:100%;border-radius:8px;border:1px solid var(--line);background:#000;outline:none"></video><div class="mono" style="font-size:11px;color:var(--mut);word-break:break-all">${escHtml(apiTarget)}</div></div>`;
   }else if(low.endsWith('.pdf')){
     const f=(RV_MODES[rvMode]||RV_MODES.normal).filt;
     const filt=f!=='none'?`filter:${f};`:'';
@@ -2638,6 +2739,7 @@ async function openRightViewer(relOrUrl,title){
   }
 }
 function closeRightViewer(){
+  $('#rvBody')?.querySelectorAll('video,audio').forEach(el=>{ try{ el.pause(); }catch(e){} });
   if(window._rvPptxRel){ evictPptxPdf(window._rvPptxRel); window._rvPptxRel=null; }
   $('#rtabsBar').style.display='';
   const prev=viewerPrev;
@@ -2720,7 +2822,8 @@ function openPage(id,forceTab=false,opts={}){
   syncPdfSlotsWithTabs();
   renderTabs();
   if(kasaChanged) renderTree(); else syncTreeActiveHighlight();
-  renderSessions(); renderMain(); updateSideAiCtx(); updateRightProps(); syncPdfFocusMode(); saveSessionTabs();
+  if(curMode==='ai') renderSessions();
+  renderMain(); updateSideAiCtx(); updateRightProps(); syncPdfFocusMode(); saveSessionTabs();
   scheduleRecordNavState();
 }
 let _tabWidthLocked=false, _lockedTabW=0, _tabUnlockTimer=null;
@@ -3028,7 +3131,9 @@ function renderTabs(){
     }
     const stateBadge=s?(s.running?'<span class="spin"></span>':(s.pending?'<span class="udot" style="background:var(--cu)"></span>':(s.unread?'<span class="udot"></span>':''))):'';
     const badge=s?(isAI(id)?`<span class="md ${s.mode}" title="${MODES[s.mode].n}"></span>`:'')+stateBadge:calBadge;
-    d.innerHTML=`<span class="tic">${svgIcon(info.i)}</span><span class="tt">${info.t}</span>${badge}<span class="x" data-x="${id}" title="Sekmeyi kapat (Ctrl+W)">✕</span>`;
+    const tabFt=String(id||'').startsWith('note:')?fileTypeKey((info&&info.rel)||id):'';
+    const tabIcHtml=tabFt?fileTypeSvg(tabFt,false):svgIcon(info.i);
+    d.innerHTML=`<span class="tic">${tabIcHtml}</span><span class="tt">${info.t}</span>${badge}<span class="x" data-x="${id}" title="Sekmeyi kapat (Ctrl+W)">✕</span>`;
     d.onpointerdown=e=>{
       if(e.button!==0||e.target.closest('.x')) return;
       const pointerId=e.pointerId;
@@ -3040,7 +3145,7 @@ function renderTabs(){
           previewEl=document.createElement('div');
           previewEl.id='tabTearPreview';
           previewEl.className='tab-tear-preview';
-          previewEl.innerHTML=`<div class="ttp-bar"><span class="tic">${svgIcon(info.i)}</span><span class="tt">${escHtml(info.t)}</span></div><div class="ttp-hint"><span class="ttp-msg">Yeni pencereye ayır</span><span class="ttp-ico">↗</span></div>`;
+          previewEl.innerHTML=`<div class="ttp-bar"><span class="tic">${tabIcHtml}</span><span class="tt">${escHtml(info.t)}</span></div><div class="ttp-hint"><span class="ttp-msg">Yeni pencereye ayır</span><span class="ttp-ico">↗</span></div>`;
           document.body.appendChild(previewEl);
         }
         previewEl.classList.toggle('dock-ready',Boolean(dockWinId));
@@ -3488,6 +3593,7 @@ function deleteAiSession(id,ev){
   delete aiMeta.items[id];
   if(aiMeta.lastActive===id) aiMeta.lastActive=null;
   saveAiMeta();
+  const removedSaved=aiSavedPurgeSession(id);
   const tabIdx=openTabs.indexOf(id);
   const wasActive=(active===id);
   if(tabIdx!==-1){
@@ -3502,8 +3608,8 @@ function deleteAiSession(id,ev){
       if(wasActive) active=openTabs[Math.min(Math.max(0,tabIdx),openTabs.length-1)];
     }
   }
-  toast(`🗑 "${title}" kalıcı olarak silindi`);
-  renderAiDrawer(); renderSessions(); renderTabs(); renderMain(); saveSessionTabs();
+  toast(removedSaved>0?`🗑 "${title}" ve ${removedSaved} kaydı silindi`:`🗑 "${title}" kalıcı olarak silindi`);
+  renderAiDrawer(); renderSessions(); renderTabs(); renderMain(); renderAiSaved(); saveSessionTabs();
 }
 function closeSession(id,ev){
   // Geriye dönük uyumluluk: sekme kapatma sohbeti silmez, kalıcı silme deleteAiSession ile yapılır
@@ -4573,7 +4679,7 @@ function renderAI(m){
   }else{
     c.scrollTop=c.scrollHeight;
   }
-  renderSessions(); renderTabs(); runMermaid('#aichat .mermaid');
+  renderSessions(); renderTabs(); renderAiSaved(); runMermaid('#aichat .mermaid');
 }
 async function triggerAgyLogin(){
   try{
@@ -4884,7 +4990,7 @@ function renderRootDocsHtml(docs){
         const relJs=escHtml(d.rel).replace(/'/g,"\\'");
         return `<div class="rdoc-chip" oncontextmenu="openRootDocScopeMenu(event,'${relJs}')">
           <button type="button" class="rdoc" onclick="openPage('${escHtml(d.id)}')" title="${escHtml(d.rel)} · ${escHtml(badge.title)}">
-            <span>${escHtml(d.icon||'📄')}</span>
+            ${fileTypeKey(d.rel||d.id)?fileTypeSvg(fileTypeKey(d.rel||d.id),false):`<span>${escHtml(d.icon||'📄')}</span>`}
             <span>${escHtml(d.title)}</span>
           </button>
           <button type="button" class="rdoc-sp-btn${badge.global?' global':''}" onclick="openRootDocScopeMenu(event,'${relJs}')" title="${escHtml(badge.title)} · Değiştirmek için tıkla">${escHtml(badge.text)}</button>
@@ -4911,7 +5017,7 @@ function renderKasaCardHtml(k,showSpaceBadge=false){
     <div class="kcard-previews">
       ${(k.previews||[]).slice(0,3).map(p=>`
         <div class="kprev" onclick="event.stopPropagation();currentKasa='${k.key}';${k.space?`currentSpace='${k.space}';`:''}rebuildTreeAndSources();openPage('${escHtml(p.id)}')" title="${escHtml(p.title)}">
-          <span>${escHtml(p.icon||'📄')}</span><span style="overflow:hidden;text-overflow:ellipsis">${escHtml(p.title)}</span>
+          ${fileTypeKey(p.rel||p.id)?fileTypeSvg(fileTypeKey(p.rel||p.id),false):`<span>${escHtml(p.icon||'📄')}</span>`}<span style="overflow:hidden;text-overflow:ellipsis">${escHtml(p.title)}</span>
         </div>
       `).join('')||'<div class="kprev" style="color:var(--mut)">Henüz not yok — tıklayıp ekle</div>'}
     </div>
@@ -5769,7 +5875,7 @@ const pdfState={};
 const pdfInfoCache={};
 const pdfSlotMap=new Map();
 const noteDomCache=new Map();
-const NOTE_DOM_CACHE_LIMIT=14;
+const NOTE_DOM_CACHE_LIMIT=6;
 let _pdfNavSeq=0;
 function invalidateNoteDomCache(id){
   if(id) noteDomCache.delete(id);
@@ -5779,6 +5885,7 @@ function getPdfSlot(id){
 }
 function disposePdfSlot(slot){
   if(!slot) return;
+  slot.querySelectorAll('video,audio').forEach(el=>{ try{ el.pause(); el.removeAttribute('src'); el.load(); }catch(e){} });
   if(slot.dataset&&slot.dataset.blobUrl){
     try{ URL.revokeObjectURL(slot.dataset.blobUrl); }catch(e){}
     delete slot.dataset.blobUrl;
@@ -5798,7 +5905,10 @@ function syncPdfSlotsWithTabs(){
     if(!keep.has(id)) noteDomCache.delete(id);
   }
 }
+const PDF_SLOT_LIMIT=4;
 function activatePdfCache(id){
+  if(pdfSlotMap.has(id)){ const s0=pdfSlotMap.get(id); pdfSlotMap.delete(id); pdfSlotMap.set(id,s0); }
+  while(pdfSlotMap.size>PDF_SLOT_LIMIT){ const k=pdfSlotMap.keys().next().value; if(k===id) break; const sl=pdfSlotMap.get(k); pdfSlotMap.delete(k); disposePdfSlot(sl); }
   const stage=$('#pdfCacheStage');
   const m=$('#main');
   if(stage) stage.classList.add('active');
@@ -6496,6 +6606,47 @@ async function renderVaultNote(m,id){
     </div>`;
     const imgEl=m.querySelector('.img-studio img');
     if(imgEl&&imgEl.complete) fitImgStudio(imgEl,st.imgRot||0);
+    updateRightProps();
+    return;
+  }
+
+  if(VIDEO_EXT_RE.test(ext)){
+    const stage=$('#pdfCacheStage');
+    let slot=getPdfSlot(id);
+    if(slot&&stage&&slot.parentElement===stage){
+      activatePdfCache(id);
+      updateRightProps();
+      return;
+    }
+    if(slot){ disposePdfSlot(slot); pdfSlotMap.delete(id); }
+    const videoUrl=rawUrlForRel(rel);
+    const safeRel=escAttr(rel);
+    const safeId=escAttr(id);
+    slot=document.createElement('div');
+    slot.className='pdf-tab-slot active';
+    slot.dataset.pdfId=id;
+    slot.innerHTML=`<div class="pdf-studio">
+      <div class="pdf-bar">
+        <div class="pdf-title-wrap" title="${escAttr((p.folder||'')+' · '+rel)}"><span style="display:inline-flex;align-items:center;color:var(--cu)">${svgIcon('🎬')}</span><b>${escHtml(p.t)}</b></div>
+        <span class="pdf-badge">${escHtml(p.folder||'Video')}</span>
+        <span style="flex:1"></span>
+        <button class="hb" onclick="openExternalTarget(null,'${safeRel}')" title="Varsayılan video oynatıcıda aç">↗ Uygulamada Aç</button>
+        <button class="hb" onclick="dockDocToRightAndReturn('${safeId}')" title="Videoyu sağ panele sabitleyip nota dön">📌 Sağ Panele Al</button>
+        <button class="hb" onclick="toggleZen()" title="Odak modu">◐ Odak</button>
+      </div>
+      <div class="video-studio">
+        <video controls preload="metadata" playsinline src="${escAttr(videoUrl)}"></video>
+      </div>
+    </div>`;
+    if(stage){
+      stage.appendChild(slot);
+      pdfSlotMap.set(id,slot);
+      activatePdfCache(id);
+    }else{
+      m.innerHTML='';
+      m.appendChild(slot);
+      pdfSlotMap.set(id,slot);
+    }
     updateRightProps();
     return;
   }
@@ -8587,12 +8738,24 @@ function stashActiveNoteDom(m){
     noteDomCache.delete(oldest);
   }
 }
+let _studyChatDomStash=null;
+function stashActiveStudyChatDom(m){
+  if(!m||active==='studychat') return;
+  const wrap=m.querySelector('.sc-wrap');
+  const chatEl=wrap&&wrap.querySelector('#scChat');
+  if(!wrap||!chatEl) return;
+  const prevSc=wrap.querySelector('#scIn');
+  if(prevSc&&prevSc.dataset&&prevSc.dataset.sessId&&prevSc.value) chatDrafts[prevSc.dataset.sessId]=prevSc.value;
+  wrap.remove();
+  _studyChatDomStash={node:wrap,sid:chatEl.dataset.rendered||''};
+}
 function renderMain(){
   const m=$('#main');
   const mm=$('#notionMinimap'); if(mm) mm.style.display='none';
   const fl=$('#notionFloatLock'); if(fl){ fl.style.display='none'; _floatLockSig='hide'; }
   saveMainScroll();
   stashActiveNoteDom(m);
+  stashActiveStudyChatDom(m);
   if(!active.startsWith('note:')){
     _mountedNoteScrollId=null;
     m.ondragover=null; m.ondragleave=null; m.ondrop=null;
@@ -11226,20 +11389,39 @@ function renderStudio(){
   const scoped=getScopedStudioNotes();
   const kObj=kasalarData.find(k=>k.key===currentKasa);
   const kName=kObj?kObj.title:'Tüm Kasalar';
-  b.innerHTML=`<div class="rview-head"><span>✦</span><b>Studio</b><span class="st-kasa-pill" title="${escAttr(kName)}">${escHtml(kName)}</span></div><div class="st-wrap">
+  const html=`<div class="rview-head"><span>✦</span><b>Studio</b><span class="st-kasa-pill" title="${escAttr(kName)}">${escHtml(kName)}</span></div><div class="st-wrap">
     <div class="st-h"><span>Oluştur</span></div>
     <div class="st-grid">${STUDIO_TILES.map(([k,ic])=>`<button class="st-tile" onclick="runSkill('${k}')"><span class="ic">${ic}</span>${SK[k].h}</button>`).join('')}</div>
     <div class="st-h"><span>Notlar</span><span>${scoped.length}</span></div>
     ${scoped.length?scoped.map(n=>`<div class="st-card"><div class="t" onclick="studioToggle('${n.id}')">${studioOpenId===n.id?'▾':'▸'} ${n.t.replace(/</g,'&lt;')}</div>${studioOpenId===n.id?`<div class="full">${n.h}</div>`:`<div class="pv">${(n.md||'').replace(/[<#*]/g,'').slice(0,220)}</div>`}<div class="ft"><span>${new Date(n.ts).toLocaleString('tr-TR',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})}</span><span style="flex:1"></span><button onclick="studioCopy('${n.id}')" title="Kopyala">⧉</button><button onclick="studioDel('${n.id}')" title="Sil">🗑</button></div></div>`).join(''):`<div class="st-empty"><b>${escHtml(kName)}</b> kasası için oluşturulan çıktılar ve 📌 ile kaydettiğin yanıtlar burada birikir.</div>`}
   </div>`;
+  if(b._lastHtml===html) return;
+  b._lastHtml=html;
+  b.innerHTML=html;
   runMermaid('#rb-studio .mermaid');
 }
 
 /* ---------- AgyAI Sağ Panel: Kayıtlar / Not Defteri ---------- */
 const AI_SAVED_KEY='agydesk_ai_saved';
 let aiSavedNotes=[]; try{ aiSavedNotes=JSON.parse(localStorage.getItem(AI_SAVED_KEY)||'[]'); }catch(e){}
-let aiSavedOpenId=null, aiSavedQuery='', aiSavedComposerOpen=false;
+let aiSavedOpenId=null, aiSavedQuery='', aiSavedComposerOpen=false, aiSavedScope='current';
 function saveAiSaved(){ try{ localStorage.setItem(AI_SAVED_KEY,JSON.stringify(aiSavedNotes.slice(0,150))); }catch(e){} }
+function getActiveAiSavedSessId(){ return isAI(active)?active:''; }
+function aiSavedSetScope(scope){
+  aiSavedScope=(scope==='all')?'all':'current';
+  renderAiSaved();
+}
+function aiSavedPurgeSession(sessId){
+  if(!sessId) return 0;
+  const before=aiSavedNotes.length;
+  aiSavedNotes=aiSavedNotes.filter(n=>n.sessId!==sessId);
+  const removed=before-aiSavedNotes.length;
+  if(removed>0){
+    if(aiSavedOpenId&&!aiSavedNotes.some(n=>n.id===aiSavedOpenId)) aiSavedOpenId=null;
+    saveAiSaved();
+  }
+  return removed;
+}
 function aiSavedAdd(title,md,html,sessId='',sessTitle=''){
   const id='sv'+Date.now();
   aiSavedNotes.unshift({id,t:title||'Kayıt',md:md||'',h:html||mdToHtml(md||''),sessId:sessId||'',sessTitle:sessTitle||'',ts:Date.now()});
@@ -11272,8 +11454,10 @@ function submitAiSavedNote(){
   if(!body&&!titleIn){ $('#svNewBody')?.focus(); return; }
   const firstLine=(body.split('\n').find(l=>l.trim())||body).replace(/^[#>*\-\s]+/,'').trim();
   const title=titleIn||firstLine.slice(0,56)||'Not';
+  const curSid=getActiveAiSavedSessId();
+  const curTitle=curSid?getAiSessionTitle(curSid):'Not';
   aiSavedComposerOpen=false;
-  aiSavedAdd(title,body,mdToHtml(body),'','Not');
+  aiSavedAdd(title,body,mdToHtml(body),curSid,curTitle);
   toast('📝 Kayıtlara not eklendi');
 }
 function aiSavedOpenSess(sessId){
@@ -11282,17 +11466,36 @@ function aiSavedOpenSess(sessId){
 }
 function renderAiSaved(){
   const b=$('#rb-saved'); if(!b) return;
+  const curSid=getActiveAiSavedSessId();
+  const effScope=(aiSavedScope==='all'||!curSid)?'all':'current';
+  const curCount=curSid?aiSavedNotes.filter(n=>n.sessId===curSid).length:0;
+  const allCount=aiSavedNotes.length;
+  const scoped=effScope==='current'?aiSavedNotes.filter(n=>n.sessId===curSid):aiSavedNotes;
   const q=aiSavedQuery.trim().toLowerCase();
-  const list=q?aiSavedNotes.filter(n=>((n.t||'')+' '+(n.md||'')+' '+(n.sessTitle||'')).toLowerCase().includes(q)):aiSavedNotes;
+  const list=q?scoped.filter(n=>{
+    const st=(n.sessId&&ai[n.sessId])?getAiSessionTitle(n.sessId):(n.sessTitle||'');
+    return ((n.t||'')+' '+(n.md||'')+' '+st).toLowerCase().includes(q);
+  }):scoped;
   const searchFocused=document.activeElement&&document.activeElement.id==='svSearchIn';
   const selStart=searchFocused?document.activeElement.selectionStart:null;
-  b.innerHTML=`<div class="rview-head"><span>🔖</span><b>Kayıtlar</b><span class="st-kasa-pill">${aiSavedNotes.length}</span><button class="hb" style="padding:2px 7px;font-size:11px" onclick="toggleAiSavedComposer()" title="Hızlı not ekle">${aiSavedComposerOpen?'✕ Kapat':'＋ Not'}</button></div><div class="st-wrap">
+  const scopeBarHtml=curSid?`<div class="sv-scope" role="tablist" aria-label="Kayıt kapsamı">
+      <button type="button" class="sv-scope-btn${effScope==='current'?' on':''}" onclick="aiSavedSetScope('current')">Bu Sohbet <span>${curCount}</span></button>
+      <button type="button" class="sv-scope-btn${effScope==='all'?' on':''}" onclick="aiSavedSetScope('all')">Tümü <span>${allCount}</span></button>
+    </div>`:'';
+  const emptyHtml=q
+    ?'Aramanla eşleşen kayıt bulunamadı.'
+    :(effScope==='current'&&allCount>0
+      ?`Bu sohbette kayıtlı çıktı yok. Yanıtların altındaki <b>🔖</b> ile ekleyebilir veya <button type="button" class="sv-link" onclick="aiSavedSetScope('all')">Tümü (${allCount})</button> görünümüne geçebilirsin.`
+      :'AI yanıtlarının altındaki <b>🔖 Kayıtlara kaydet</b> butonuyla veya yukarıdaki <b>＋ Not</b> ile eklediklerin burada birikir.');
+  b.innerHTML=`<div class="rview-head"><span>🔖</span><b>Kayıtlar</b><span class="st-kasa-pill">${scoped.length}</span><button class="hb" style="padding:2px 7px;font-size:11px" onclick="toggleAiSavedComposer()" title="Hızlı not ekle">${aiSavedComposerOpen?'✕ Kapat':'＋ Not'}</button></div><div class="st-wrap">
+    ${scopeBarHtml}
     ${aiSavedComposerOpen?`<div class="sv-comp"><input id="svNewTitle" placeholder="Başlık (isteğe bağlı)…"><textarea id="svNewBody" rows="4" placeholder="Notunu veya özetini yaz (Markdown destekler)…"></textarea><div class="sv-comp-act"><button class="hb" style="padding:3px 9px;font-size:11.5px" onclick="toggleAiSavedComposer()">İptal</button><button class="btn" style="padding:4px 11px;font-size:11.5px" onclick="submitAiSavedNote()">Kaydet</button></div></div>`:''}
-    ${aiSavedNotes.length?`<input class="sv-search" id="svSearchIn" value="${escAttr(aiSavedQuery)}" placeholder="Kayıtlarda ara…" oninput="aiSavedQuery=this.value;renderAiSaved()">`:''}
+    ${scoped.length?`<input class="sv-search" id="svSearchIn" value="${escAttr(aiSavedQuery)}" placeholder="${effScope==='current'?'Bu sohbette ara…':'Tüm kayıtlarda ara…'}" oninput="aiSavedQuery=this.value;renderAiSaved()">`:''}
     ${list.length?list.map(n=>{
-      const srcHtml=n.sessTitle?(n.sessId&&ai[n.sessId]?`<button class="sv-src" onclick="aiSavedOpenSess('${escAttr(n.sessId)}')" title="Kaynak sohbete git: ${escAttr(n.sessTitle)}">${escHtml(n.sessTitle)}</button>`:`<span class="sv-src static" title="${escAttr(n.sessTitle)}">${escHtml(n.sessTitle)}</span>`):'';
+      const liveTitle=(n.sessId&&ai[n.sessId])?getAiSessionTitle(n.sessId):(n.sessTitle||'');
+      const srcHtml=(effScope==='all'&&liveTitle)?(n.sessId&&ai[n.sessId]?`<button class="sv-src" onclick="aiSavedOpenSess('${escAttr(n.sessId)}')" title="Kaynak sohbete git: ${escAttr(liveTitle)}">${escHtml(liveTitle)}</button>`:`<span class="sv-src static" title="${escAttr(liveTitle)}">${escHtml(liveTitle)}</span>`):'';
       return `<div class="st-card"><div class="t" onclick="aiSavedToggle('${n.id}')">${aiSavedOpenId===n.id?'▾':'▸'} ${escHtml(n.t||'Kayıt')}</div>${aiSavedOpenId===n.id?`<div class="full">${n.h}</div>`:`<div class="pv">${escHtml((n.md||'').replace(/[#*`>]/g,'').slice(0,220))}</div>`}<div class="ft"><span>${new Date(n.ts).toLocaleString('tr-TR',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})}</span>${srcHtml}<span style="flex:1"></span><button onclick="aiSavedToNote('${n.id}')" title="Kasa notuna ekle">📝</button><button onclick="aiSavedCopy('${n.id}')" title="Kopyala">⧉</button><button onclick="aiSavedDel('${n.id}')" title="Sil">🗑</button></div></div>`;
-    }).join(''):`<div class="st-empty">${q?'Aramanla eşleşen kayıt bulunamadı.':'AI yanıtlarının altındaki <b>🔖 Kayıtlara kaydet</b> butonuyla veya yukarıdaki <b>＋ Not</b> ile eklediklerin burada birikir.'}</div>`}
+    }).join(''):`<div class="st-empty">${emptyHtml}</div>`}
   </div>`;
   if(searchFocused){
     const inp=$('#svSearchIn');
@@ -11314,6 +11517,26 @@ function renderStudyChat(m){
   const prevSc=$('#scIn');
   if(prevSc&&prevSc.dataset&&prevSc.dataset.sessId&&prevSc.value) chatDrafts[prevSc.dataset.sessId]=prevSc.value;
   m.scrollTop=0;
+  if(_studyChatDomStash&&_studyChatDomStash.node){
+    const wrap=_studyChatDomStash.node;
+    _studyChatDomStash=null;
+    const stashedChat=wrap.querySelector('#scChat');
+    const saved=chatScrollMap['studychat:'+sid]||{top:0,atBottom:true};
+    if(stashedChat) stashedChat._restoringScroll=true;
+    m.innerHTML='';
+    m.appendChild(wrap);
+    const i=$('#scIn');
+    if(i){
+      i.dataset.sessId=sid;
+      const draft=chatDrafts[sid]||'';
+      if(i.value!==draft){ i.value=draft; autoGrow(i); syncGemBoxState(i); }
+    }
+    renderChatAttachments(sid);
+    updateSideAiCtx();
+    renderStudyChatBody(saved);
+    if(i) i.focus({preventScroll:true});
+    return;
+  }
   m.innerHTML=`<div class="sc-wrap"><div class="sc-head"><b>Sohbet</b><label class="sc-src-wrap" title="Kasa değiştir (her kasa kendi sohbetine ve Studio notlarına sahiptir)">📚 <select class="sc-src-sel" id="scSrcSel" onchange="selectKasaFilter(this.value)"></select><svg class="sc-src-chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></label><span style="flex:1"></span><button class="hb" onclick="clearSrcAi()" title="Bu kasanın sohbetini sıfırla">🧹 Temizle</button><button class="hb stop" id="scStop" style="display:none" onclick="aiStop(getStudySessId())">■ Dur</button></div>
     <div class="sc-body" id="scChat"></div>
     <div class="sc-foot"><div class="sc-chips" id="scChips"></div><div class="sc-foot-in">${gemComposerHtml({sessId:sid,inputId:'scIn',sendId:'scGo',attachId:'scAttach',placeholder:"Kaynaklarınıza ve AgyDesk'e sorun…",compact:false,showDisclaimer:true})}</div></div></div>`;
@@ -11334,24 +11557,53 @@ function renderStudyChat(m){
   wireChatDrop(m.querySelector('.sc-wrap'),()=>getStudySessId());
   renderChatAttachments(sid);
   syncAllGemBoxes();
-  updateSideAiCtx(); renderStudyChatBody(); i.focus();
+  updateSideAiCtx(); renderStudyChatBody(); i.focus({preventScroll:true});
 }
-function renderStudyChatBody(){
+function applyStudyChatScroll(c,sid,saved,forceBottom=false){
+  if(!c) return;
+  const goBottom=forceBottom||!saved||saved.atBottom||!Number.isFinite(saved.top);
+  const apply=()=>{
+    if(active!=='studychat'||$('#scChat')!==c||getStudySessId()!==sid) return;
+    if(goBottom){
+      c.scrollTop=c.scrollHeight;
+    }else{
+      c.scrollTop=Math.min(saved.top,Math.max(0,c.scrollHeight-c.clientHeight));
+    }
+  };
+  c._restoringScroll=true;
+  apply();
+  requestAnimationFrame(()=>{
+    apply();
+    requestAnimationFrame(()=>{
+      apply();
+      c._restoringScroll=false;
+      saveChatScroll('studychat');
+    });
+  });
+}
+function renderStudyChatBody(restoredScroll=null){
   const c=$('#scChat'); if(!c||active!=='studychat') return;
   const sid=getStudySessId();
   const s=ensureStudySession(sid);
   const msgs=s.msgs.map((x,i)=>({x,i})).filter(o=>!(o.i===0&&o.x.w==='a'&&s.msgs.length===1&&!isCompactMsg(o.x)));
-  const prevLen=c.dataset.msgCount?+c.dataset.msgCount:-1;
-  const prevScroll=c.scrollTop;
   const isInitialMount=c.dataset.rendered!==sid;
-  const nearBottom=!isInitialMount&&(c.scrollHeight-c.clientHeight-c.scrollTop)<80;
+  const n=getCheckedSources().length;
+  const kObj=kasalarData.find(k=>k.key===currentKasa);
+  const kName=kObj?kObj.title:'Tüm Kasalar';
+  const lastMsg=s.msgs.length?s.msgs[s.msgs.length-1]:null;
+  const fastSig=`${sid}|${s.msgs.length}|${lastMsg?((lastMsg.h||'').length+':'+(lastMsg.w||'')):''}|${s.running?1:0}|${(s.streamText||'').length}|${s.step||''}|${msgs.length?0:kName+':'+n}`;
+  if(!isInitialMount&&c._lastSig===fastSig){
+    const st0=$('#scStop'); if(st0) st0.style.display=(s.running||s.pending)?'inline-flex':'none';
+    if(restoredScroll) applyStudyChatScroll(c,sid,restoredScroll,false);
+    return;
+  }
+  const prevLen=c.dataset.msgCount?+c.dataset.msgCount:-1;
+  const prevScroll=restoredScroll&&Number.isFinite(restoredScroll.top)?restoredScroll.top:c.scrollTop;
+  const nearBottom=restoredScroll?Boolean(restoredScroll.atBottom):(!isInitialMount&&(c.scrollHeight-c.clientHeight-c.scrollTop)<80);
   if(!c.dataset.scrollHooked){
     c.dataset.scrollHooked='1';
     c.addEventListener('scroll',()=>saveChatScroll('studychat'),{passive:true});
   }
-  const n=getCheckedSources().length;
-  const kObj=kasalarData.find(k=>k.key===currentKasa);
-  const kName=kObj?kObj.title:'Tüm Kasalar';
   let h='';
   if(!msgs.length&&!s.running){
     h=`<div class="sc-hero"><div class="big">${escHtml(kName)}</div><div class="sub">${n} kaynak seçili · soru sor ya da sağdaki Studio'dan çıktı oluştur</div></div>`;
@@ -11360,26 +11612,35 @@ function renderStudyChatBody(){
     if(s.running&&s.streamText) h+=`<div class="sc-msg a live-stream" data-sid="${escAttr(sid)}">${escHtml(s.streamText)}</div>`;
     if(s.running) h+=`<div class="sc-msg a" data-run-sid="${escAttr(sid)}"><span class="spin"></span> <span data-step-sid="${escAttr(sid)}">${escHtml(s.step||'Çalışıyor…')}</span></div>`;
   }
-  c.innerHTML=`<div class="sc-col">${h}</div>`;
+  const _newInner=`<div class="sc-col">${h}</div>`;
+  if(!isInitialMount&&c._lastInner===_newInner){
+    c._lastSig=fastSig;
+    const st0=$('#scStop'); if(st0) st0.style.display=(s.running||s.pending)?'inline-flex':'none';
+    if(restoredScroll) applyStudyChatScroll(c,sid,restoredScroll,false);
+    return;
+  }
+  c._lastSig=fastSig;
+  c._lastInner=_newInner;
+  c.innerHTML=_newInner;
   c.dataset.rendered=sid;
   c.dataset.msgCount=String(msgs.length);
   let pinBottom=false;
   if(scrollChatToLastReply(c,s)){
+    c._restoringScroll=false;
     saveChatScroll('studychat');
   }else if(isInitialMount){
-    const saved=chatScrollMap['studychat:'+sid];
+    const saved=restoredScroll||chatScrollMap['studychat:'+sid];
     if(saved&&!saved.atBottom){
-      c.scrollTop=saved.top;
-      requestAnimationFrame(()=>{ if(active==='studychat'&&$('#scChat')&&getStudySessId()===sid) $('#scChat').scrollTop=saved.top; });
+      applyStudyChatScroll(c,sid,saved,false);
     }else{
-      c.scrollTop=c.scrollHeight;
+      applyStudyChatScroll(c,sid,saved,true);
       pinBottom=true;
     }
   }else if(msgs.length!==prevLen||nearBottom){
-    c.scrollTop=c.scrollHeight;
+    applyStudyChatScroll(c,sid,null,true);
     pinBottom=true;
   }else{
-    c.scrollTop=prevScroll;
+    applyStudyChatScroll(c,sid,{top:prevScroll,atBottom:false},false);
   }
   const st=$('#scStop'); if(st) st.style.display=(s.running||s.pending)?'inline-flex':'none';
   const ch=$('#scChips');
@@ -11674,8 +11935,14 @@ function isPptxTab(id){
   const ext=(p&&p.ext?p.ext:String(id).slice(String(id).lastIndexOf('.'))).toLowerCase();
   return /\.(pptx?|ppsx)$/i.test(ext);
 }
+function isVideoTab(id){
+  if(!String(id||'').startsWith('note:')) return false;
+  const p=pages[id];
+  const ext=(p&&p.ext?p.ext:String(id).slice(String(id).lastIndexOf('.'))).toLowerCase();
+  return VIDEO_EXT_RE.test(ext);
+}
 function isCachedFrameTab(id){
-  return isPdfTab(id)||isHtmlTab(id)||isPptxTab(id);
+  return isPdfTab(id)||isHtmlTab(id)||isPptxTab(id)||isVideoTab(id);
 }
 function syncPdfFocusMode(){
   if(!app) return;
@@ -12402,6 +12669,8 @@ function renderSettingsPop(){
     <div class="tgrid">${lights.map(tBtn).join('')}</div>`;
 }
 function _agyIsScrollable(el,axis){
+  if(el.clientHeight<12||el.clientWidth<12) return false;
+  if(el.classList&&(el.classList.contains('katex-mathml')||el.classList.contains('katex'))) return false;
   const cs=getComputedStyle(el);
   const ov=axis==='y'?cs.overflowY:cs.overflowX;
   if(ov!=='auto'&&ov!=='scroll') return false;
