@@ -908,6 +908,21 @@ const WIN_ID=(()=>{
 const TAB_STORE_KEY='agydesk_tabs_v1';
 const LAST_CLOSED_WIN_KEY='agydesk_last_closed_tabs_v1';
 const CLOSED_WINS_KEY='agydesk_closed_wins_v1';
+const TAB_GROUPS_KEY='agydesk_tab_groups_v1';
+const TAB_GROUP_COLORS=[
+  {id:'blue',  name:'Mavi',    hex:'#4b8df8'},
+  {id:'purple',name:'Mor',     hex:'#a78bfa'},
+  {id:'green', name:'Yeşil',   hex:'#34d399'},
+  {id:'amber', name:'Bakır',   hex:'#e0a458'},
+  {id:'red',   name:'Kırmızı', hex:'#f87171'},
+  {id:'pink',  name:'Pembe',   hex:'#f472b6'},
+  {id:'cyan',  name:'Turkuaz', hex:'#22d3ee'},
+  {id:'grey',  name:'Gri',     hex:'#94a3b8'}
+];
+let tabGroups=[];
+let tabGroupMap={};
+let _tabGroupsDirty=false;
+let _bootNeedServerGroups=false;
 const NOTE_SCROLL_KEY='agydesk_note_scrolls_v1';
 const IMG_ROT_KEY='agydesk_img_rot_v1';
 const AI_META_KEY='agydesk_ai_meta_v1';
@@ -917,6 +932,7 @@ const UI_SYNC_KEYS=[
   TAB_STORE_KEY,
   LAST_CLOSED_WIN_KEY,
   CLOSED_WINS_KEY,
+  TAB_GROUPS_KEY,
   CLOSED_TABS_KEY,
   NOTE_SCROLL_KEY,
   IMG_ROT_KEY,
@@ -1086,6 +1102,520 @@ function initMainScrollTracking(){
   },{passive:true});
 }
 
+/* ---------- Chrome Tarzı Sekme Grupları (Paylaşımlı Kalıcı Depo + ⊞ Hub + Yeni Pencere) ---------- */
+function tabGroupColorHex(cid){
+  const c=TAB_GROUP_COLORS.find(x=>x.id===cid);
+  return c?c.hex:TAB_GROUP_COLORS[0].hex;
+}
+function isPersistableGroupTab(id,forUserGroup=false){
+  if(typeof id!=='string'||!id) return false;
+  if(id==='kasalar'||id.startsWith('blank:')) return false;
+  if(id.startsWith('ai')&&id!=='side_ai'){
+    if(forUserGroup) return true;
+    const s=(typeof ai!=='undefined'&&ai)?ai[id]:null;
+    if(s&&typeof hasChatActivity==='function'&&hasChatActivity(s)) return true;
+    if(typeof aiMeta!=='undefined'&&aiMeta&&aiMeta.items&&aiMeta.items[id]) return true;
+    return false;
+  }
+  return true;
+}
+function normTabIdForGroup(id){
+  if(typeof id!=='string'||!id) return '';
+  return id.startsWith('note:')?('note:'+normalizeVaultAssetRel(id.slice(5),'')):id;
+}
+function getTabGroup(gid){
+  return tabGroups.find(g=>g&&g.id===gid)||null;
+}
+function getGroupOfTab(tabId){
+  const gid=tabGroupMap[tabId];
+  return gid?getTabGroup(gid):null;
+}
+function getGroupTabs(gid){
+  return openTabs.filter(t=>tabGroupMap[t]===gid);
+}
+function isTabCollapsed(tabId){
+  const g=getGroupOfTab(tabId);
+  return !!(g&&g.collapsed);
+}
+function getVisibleTabs(){
+  return openTabs.filter(t=>!isTabCollapsed(t));
+}
+function pickFallbackActiveTab(preferIdx=0){
+  const vis=getVisibleTabs();
+  if(vis.length){
+    let best=vis[0], bestDist=Infinity;
+    vis.forEach(t=>{
+      const dist=Math.abs(openTabs.indexOf(t)-preferIdx);
+      if(dist<bestDist){ bestDist=dist; best=t; }
+    });
+    return best;
+  }
+  if(!openTabs.includes('kasalar')) openTabs.unshift('kasalar');
+  else delete tabGroupMap['kasalar'];
+  return 'kasalar';
+}
+function normalizeTabGroupsOrder(){
+  const tabSet=new Set(openTabs);
+  Object.keys(tabGroupMap).forEach(k=>{
+    if(!tabSet.has(k)||k==='kasalar'||!getTabGroup(tabGroupMap[k])) delete tabGroupMap[k];
+  });
+  const usedGids=new Set(Object.values(tabGroupMap));
+  tabGroups=tabGroups.filter(g=>g&&usedGids.has(g.id));
+  if(!tabGroups.length) return;
+  const seenGids=new Set();
+  const reordered=[];
+  openTabs.forEach(t=>{
+    const gid=tabGroupMap[t];
+    if(!gid){ reordered.push(t); return; }
+    if(seenGids.has(gid)) return;
+    seenGids.add(gid);
+    openTabs.forEach(x=>{ if(tabGroupMap[x]===gid) reordered.push(x); });
+  });
+  openTabs=reordered;
+}
+function ensureAiPlaceholderForTab(t){
+  if(!t||!t.startsWith('ai')||t==='side_ai') return;
+  if(typeof ai==='undefined'||!ai) return;
+  if(!ai[t]){
+    const num=parseInt(t.slice(2),10);
+    if(Number.isFinite(num)&&num>aiN) aiN=num;
+    const savedTitle=(typeof aiMeta!=='undefined'&&aiMeta&&aiMeta.items&&aiMeta.items[t]&&aiMeta.items[t].title)||'AI Sohbet';
+    ai[t]={title:savedTitle,msgs:[],sources:[],running:false,unread:false,step:'',mode:'y',allow:{},checkpoints:0,timers:[],pending:null,attachments:[]};
+  }
+}
+function readSavedGroupsStore(){
+  try{
+    const raw=localStorage.getItem(TAB_GROUPS_KEY);
+    if(!raw) return [];
+    const arr=JSON.parse(raw);
+    if(!Array.isArray(arr)) return [];
+    const out=[];
+    const seenIds=new Set();
+    arr.forEach((g,idx)=>{
+      if(!g||typeof g!=='object') return;
+      const gid=typeof g.id==='string'&&g.id?g.id:('grp_'+idx);
+      if(seenIds.has(gid)) return;
+      seenIds.add(gid);
+      const cleanTabs=[];
+      (Array.isArray(g.tabs)?g.tabs:[]).forEach(rt=>{
+        const t=normTabIdForGroup(rt);
+        if(!t||t==='kasalar'||t.startsWith('blank:')||cleanTabs.includes(t)) return;
+        cleanTabs.push(t);
+      });
+      if(!cleanTabs.length) return;
+      out.push({
+        id:gid,
+        title:String(g.title||'').trim()||(g.autoSession?'Önceki Oturum':'Grup'),
+        color:TAB_GROUP_COLORS.some(c=>c.id===g.color)?g.color:(g.autoSession?'grey':'blue'),
+        autoSession:!!g.autoSession,
+        tabs:cleanTabs
+      });
+    });
+    return out;
+  }catch(e){ return []; }
+}
+function writeSavedGroupsStore(arr,immediate=false){
+  try{
+    const raw=JSON.stringify(Array.isArray(arr)?arr:[]);
+    localStorage.setItem(TAB_GROUPS_KEY,raw);
+    _tabGroupsDirty=true;
+    persistUiState({[TAB_GROUPS_KEY]:raw},immediate);
+    if(typeof tabDockBC!=='undefined'&&tabDockBC){
+      try{ tabDockBC.postMessage({type:'tab-groups-sync',from:typeof TAB_DOCK_WIN_ID!=='undefined'?TAB_DOCK_WIN_ID:''}); }catch(e){}
+    }
+  }catch(e){}
+}
+function syncTabGroupsStore(opts={}){
+  if(_restoringSession) return readSavedGroupsStore();
+  const includeUngroupedAsPrev=!!opts.includeUngroupedAsPrev;
+  const removeSet=new Set(Array.isArray(opts.removeIds)?opts.removeIds:[]);
+  const immediate=!!opts.immediate;
+  normalizeTabGroupsOrder();
+  // Mevcut paylaşımlı depoyu oku ki diğer pencerelerdeki veya ⊞ içinde gizli gruplar ASLA silinmesin
+  const store=readSavedGroupsStore().filter(g=>!removeSet.has(g.id));
+  const byId=new Map(store.map(g=>[g.id,g]));
+  tabGroups.forEach(g=>{
+    if(removeSet.has(g.id)) return;
+    const isUser=!g.autoSession;
+    const tabs=openTabs.filter(t=>tabGroupMap[t]===g.id&&isPersistableGroupTab(t,isUser));
+    if(!tabs.length) return;
+    const item={
+      id:g.id,
+      title:String(g.title||'').trim()||(g.autoSession?'Önceki Oturum':'Grup'),
+      color:TAB_GROUP_COLORS.some(c=>c.id===g.color)?g.color:(g.autoSession?'grey':'blue'),
+      autoSession:!!g.autoSession,
+      tabs:[...new Set(tabs)]
+    };
+    if(byId.has(g.id)){
+      const idx=store.findIndex(x=>x.id===g.id);
+      if(idx!==-1) store[idx]=item;
+      byId.set(g.id,item);
+    }else{
+      store.push(item);
+      byId.set(g.id,item);
+    }
+  });
+  if(includeUngroupedAsPrev){
+    const userGroupTabSet=new Set();
+    store.forEach(g=>{ if(!g.autoSession) g.tabs.forEach(t=>userGroupTabSet.add(t)); });
+    const ungrouped=openTabs.filter(t=>!tabGroupMap[t]&&isPersistableGroupTab(t,false)&&!userGroupTabSet.has(t));
+    if(ungrouped.length){
+      let prevGrp=store.find(g=>g.autoSession);
+      if(prevGrp){
+        ungrouped.forEach(t=>{ if(!prevGrp.tabs.includes(t)) prevGrp.tabs.push(t); });
+      }else{
+        prevGrp={id:'grp_prev_session',title:'Önceki Oturum',color:'grey',autoSession:true,tabs:[...new Set(ungrouped)]};
+        store.unshift(prevGrp);
+      }
+    }
+  }
+  writeSavedGroupsStore(store,immediate);
+  return store;
+}
+function persistTabGroupsSnapshot(includeUngroupedAsPrev=false,immediate=false){
+  return syncTabGroupsStore({includeUngroupedAsPrev,immediate});
+}
+function mergeExtraTabsIntoSavedStore(groupsArr,extraUngroupedTabs=[]){
+  const store=readSavedGroupsStore();
+  const byId=new Map(store.map(g=>[g.id,g]));
+  let changed=false;
+  (Array.isArray(groupsArr)?groupsArr:[]).forEach((g,idx)=>{
+    if(!g||!Array.isArray(g.tabs)) return;
+    const gid=typeof g.id==='string'&&g.id?g.id:('grp_'+Date.now().toString(36)+'_'+idx);
+    const cleanTabs=[];
+    g.tabs.forEach(rt=>{
+      const t=normTabIdForGroup(rt);
+      if(!t||t==='kasalar'||t.startsWith('blank:')||cleanTabs.includes(t)) return;
+      cleanTabs.push(t);
+    });
+    if(!cleanTabs.length) return;
+    if(!byId.has(gid)){
+      const item={
+        id:gid,
+        title:String(g.title||'').trim()||(g.autoSession?'Önceki Oturum':'Grup'),
+        color:TAB_GROUP_COLORS.some(c=>c.id===g.color)?g.color:(g.autoSession?'grey':'blue'),
+        autoSession:!!g.autoSession,
+        tabs:cleanTabs
+      };
+      store.push(item);
+      byId.set(gid,item);
+      changed=true;
+    }
+  });
+  const usedInUser=new Set();
+  store.forEach(g=>{ if(!g.autoSession) g.tabs.forEach(t=>usedInUser.add(t)); });
+  const extras=[];
+  (extraUngroupedTabs||[]).forEach(rt=>{
+    const t=normTabIdForGroup(rt);
+    if(!t||t==='kasalar'||t.startsWith('blank:')||(t.startsWith('ai')&&t!=='side_ai')||usedInUser.has(t)||extras.includes(t)) return;
+    extras.push(t);
+  });
+  if(extras.length){
+    let prevGrp=store.find(g=>g.autoSession);
+    if(!prevGrp){
+      prevGrp={id:'grp_prev_session',title:'Önceki Oturum',color:'grey',autoSession:true,tabs:[]};
+      store.unshift(prevGrp);
+    }
+    extras.forEach(t=>{ if(!prevGrp.tabs.includes(t)){ prevGrp.tabs.push(t); changed=true; } });
+  }
+  if(changed) writeSavedGroupsStore(store,false);
+  return store;
+}
+function loadFreshTabGroupsFromStorage(){
+  // Yeni açılışta kayıtlı gruplar & Önceki Oturum sekme çubuğunu doldurmaz; sol üstteki kompakt ⊞ Gruplar butonunda saklanır
+  try{
+    const rawGroups=localStorage.getItem(TAB_GROUPS_KEY);
+    let crashGroups=[];
+    let crashExtras=[];
+    try{
+      const lastStore=JSON.parse(localStorage.getItem(TAB_STORE_KEY)||'null');
+      if(lastStore&&lastStore.cleanClosed===false&&Array.isArray(lastStore.openTabs)){
+        const prevMap=(lastStore.tabGroupMap&&typeof lastStore.tabGroupMap==='object')?lastStore.tabGroupMap:{};
+        if(Array.isArray(lastStore.tabGroups)&&lastStore.tabGroups.length){
+          crashGroups=lastStore.tabGroups.map(g=>({
+            id:g.id,title:g.title,color:g.color,autoSession:!!g.autoSession,
+            tabs:lastStore.openTabs.filter(t=>prevMap[t]===g.id)
+          }));
+        }
+        crashExtras=lastStore.openTabs.filter(t=>!prevMap[t]&&isPersistableGroupTab(t,false));
+      }
+    }catch(e){}
+    if(rawGroups===null){
+      const rawClosed=localStorage.getItem(CLOSED_WINS_KEY);
+      if(rawClosed===null&&!crashGroups.length&&!crashExtras.length){
+        _bootNeedServerGroups=true;
+        return false;
+      }
+      let migTabs=[];
+      try{
+        const lst=JSON.parse(rawClosed||'[]');
+        if(Array.isArray(lst)&&lst[0]&&lst[0].p&&Array.isArray(lst[0].p.openTabs)){
+          migTabs=lst[0].p.openTabs.filter(t=>isPersistableGroupTab(t,false));
+        }
+      }catch(e){}
+      crashExtras=[...migTabs,...crashExtras];
+    }
+    if(crashGroups.length||crashExtras.length){
+      mergeExtraTabsIntoSavedStore(crashGroups,crashExtras);
+    }
+    return readSavedGroupsStore().length>0;
+  }catch(e){ return false; }
+}
+function getAllKnownGroups(){
+  normalizeTabGroupsOrder();
+  const map=new Map();
+  readSavedGroupsStore().forEach(sg=>{
+    map.set(sg.id,{...sg,tabs:[...sg.tabs],isOpen:false});
+  });
+  tabGroups.forEach(g=>{
+    const tabs=getGroupTabs(g.id);
+    if(!tabs.length) return;
+    map.set(g.id,{
+      id:g.id,
+      title:String(g.title||'').trim()||(g.autoSession?'Önceki Oturum':'Grup'),
+      color:g.color,
+      collapsed:!!g.collapsed,
+      autoSession:!!g.autoSession,
+      tabs:[...tabs],
+      isOpen:true
+    });
+  });
+  return [...map.values()];
+}
+function openSavedGroupInCurrentWindow(gid){
+  const openG=getTabGroup(gid);
+  if(openG){
+    openG.collapsed=false;
+    const gTabs=getGroupTabs(gid);
+    if(gTabs.length) openPage(gTabs[0],true);
+    else renderTabs();
+    return;
+  }
+  const sg=readSavedGroupsStore().find(x=>x.id===gid);
+  if(!sg||!sg.tabs.length) return;
+  const added=[];
+  sg.tabs.forEach(rawT=>{
+    const t=normTabIdForGroup(rawT);
+    if(!t||t==='kasalar') return;
+    ensureAiPlaceholderForTab(t);
+    if(!openTabs.includes(t)) openTabs.push(t);
+    tabGroupMap[t]=sg.id;
+    added.push(t);
+  });
+  if(!added.length) return;
+  tabGroups.push({
+    id:sg.id,
+    title:sg.title,
+    color:sg.color,
+    collapsed:false,
+    autoSession:!!sg.autoSession
+  });
+  normalizeTabGroupsOrder();
+  openPage(added[0],true);
+}
+function hideTabGroupToHub(gid){
+  const g=getTabGroup(gid);
+  if(!g) return;
+  syncTabGroupsStore({immediate:true});
+  const members=getGroupTabs(gid);
+  if(members.includes(active)) saveMainScroll();
+  members.forEach(id=>{
+    delete tabGroupMap[id];
+    unlockedNotes.delete(id);
+    noteDomCache.delete(id);
+    removePdfSlot(id);
+    if(id.startsWith('note:')&&/\.(pptx?|ppsx)$/i.test(id)) evictPptxPdf(id.slice(5));
+  });
+  const mSet=new Set(members);
+  openTabs=openTabs.filter(t=>!mSet.has(t));
+  tabGroups=tabGroups.filter(x=>x.id!==gid);
+  pruneUnlockedNotes();
+  if(!openTabs.length) openTabs=['kasalar'];
+  if(mSet.has(active)||!openTabs.includes(active)||isTabCollapsed(active)){
+    active=pickFallbackActiveTab(0);
+  }
+  if(active==='kasalar') layoutMode('kasalar');
+  else if(isAI(active)) layoutMode('ai');
+  else if(active==='cal') layoutMode('plan');
+  else if(active==='studychat') layoutMode('study');
+  else if(curMode==='ai') layoutMode('write');
+  renderTabs();
+  syncTreeActiveHighlight();
+  renderSessions();
+  if(typeof renderAiDrawer==='function') renderAiDrawer();
+  renderMain();
+  updateSideAiCtx();
+  updateRightProps();
+  syncPdfFocusMode();
+  saveSessionTabs();
+  scheduleRecordNavState();
+}
+function openGroupInNewWindow(gid,screenX,screenY){
+  const openG=getTabGroup(gid);
+  const savedG=readSavedGroupsStore().find(x=>x.id===gid);
+  const grp=openG||savedG;
+  if(!grp) return;
+  const tabs=(openG?getGroupTabs(gid):(savedG?savedG.tabs:[])).filter(t=>t&&t!=='kasalar');
+  if(!tabs.length) return;
+  syncTabGroupsStore({immediate:true});
+  if(openG&&tabs.includes(active)){
+    saveMainScroll();
+    if(typeof flushNotionSave==='function') flushNotionSave();
+  }
+  const token=Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+  const aiDataMap={};
+  tabs.forEach(t=>{ if(isAI(t)&&ai[t]) aiDataMap[t]=ai[t]; });
+  const handoff={
+    tabId:tabs[0],
+    currentSpace,
+    currentKasa,
+    aiData:(isAI(tabs[0])&&ai[tabs[0]])?ai[tabs[0]]:null,
+    aiDataMap,
+    restore:{
+      openTabs:[...tabs],
+      active:tabs[0],
+      tabGroups:[{id:grp.id,title:grp.title||'',color:grp.color||'blue',collapsed:false,autoSession:!!grp.autoSession}],
+      tabGroupMap:Object.fromEntries(tabs.map(t=>[t,grp.id])),
+      currentSpace,
+      currentKasa,
+      theme:curTheme
+    }
+  };
+  try{ localStorage.setItem('agy_detach_'+token,JSON.stringify(handoff)); }catch(e){}
+  if(openG){
+    hideTabGroupToHub(gid);
+  }
+  const winW=Math.min(window.outerWidth||1180,1240);
+  const winH=Math.min(window.outerHeight||780,820);
+  const winX=Math.max(0,Math.round((Number.isFinite(screenX)?screenX:240)-180));
+  const winY=Math.max(0,Math.round((Number.isFinite(screenY)?screenY:140)-24));
+  if(window.ipc&&typeof window.ipc.postMessage==='function'){
+    window.ipc.postMessage('detach:'+JSON.stringify({tab:tabs[0],token,x:winX,y:winY,w:winW,h:winH}));
+  }else{
+    const u=`${window.location.pathname}?detach_tab=${encodeURIComponent(tabs[0])}&detach_token=${encodeURIComponent(token)}`;
+    window.open(u,'_blank',`width=${winW},height=${winH},left=${winX},top=${winY}`);
+  }
+}
+function createTabGroup(tabIds,opts={}){
+  const clean=(Array.isArray(tabIds)?tabIds:[tabIds]).filter(t=>t&&t!=='kasalar'&&openTabs.includes(t));
+  if(!clean.length) return null;
+  const allExisting=getAllKnownGroups();
+  const usedCols=new Set(allExisting.map(g=>g.color));
+  const pickCol=opts.color||(TAB_GROUP_COLORS.find(c=>!usedCols.has(c.id))||TAB_GROUP_COLORS[allExisting.length%TAB_GROUP_COLORS.length]).id;
+  const gid='grp_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,6);
+  const grp={id:gid,title:typeof opts.title==='string'?opts.title:'',color:pickCol,collapsed:!!opts.collapsed,autoSession:!!opts.autoSession};
+  tabGroups.push(grp);
+  clean.forEach(t=>{ tabGroupMap[t]=gid; });
+  normalizeTabGroupsOrder();
+  renderTabs();
+  syncTabGroupsStore({immediate:true});
+  saveSessionTabs();
+  return grp;
+}
+function addTabToGroup(tabId,gid){
+  let g=getTabGroup(gid);
+  if(!g){
+    const sg=readSavedGroupsStore().find(x=>x.id===gid);
+    if(!sg||!tabId||tabId==='kasalar'||!openTabs.includes(tabId)) return;
+    if(!sg.tabs.includes(tabId)) sg.tabs.push(tabId);
+    const store=readSavedGroupsStore().map(x=>x.id===gid?sg:x);
+    writeSavedGroupsStore(store,true);
+    closeTab(tabId,{silentUndo:true});
+    return;
+  }
+  if(!tabId||tabId==='kasalar'||!openTabs.includes(tabId)) return;
+  const oldGid=tabGroupMap[tabId];
+  tabGroupMap[tabId]=gid;
+  if(active===tabId&&g.collapsed) g.collapsed=false;
+  const removeIds=(oldGid&&oldGid!==gid&&!getGroupTabs(oldGid).length)?[oldGid]:[];
+  normalizeTabGroupsOrder();
+  renderTabs();
+  syncTabGroupsStore({removeIds,immediate:true});
+  saveSessionTabs();
+}
+function removeTabFromGroup(tabId){
+  if(!tabId||!tabGroupMap[tabId]) return;
+  const oldGid=tabGroupMap[tabId];
+  delete tabGroupMap[tabId];
+  const gTabs=getGroupTabs(oldGid);
+  if(gTabs.length){
+    const lastGIdx=openTabs.lastIndexOf(gTabs[gTabs.length-1]);
+    const curIdx=openTabs.indexOf(tabId);
+    if(curIdx!==-1&&lastGIdx!==-1&&curIdx<lastGIdx){
+      openTabs.splice(curIdx,1);
+      openTabs.splice(openTabs.lastIndexOf(gTabs[gTabs.length-1])+1,0,tabId);
+    }
+  }
+  const removeIds=gTabs.length?[]:[oldGid];
+  normalizeTabGroupsOrder();
+  renderTabs();
+  syncTabGroupsStore({removeIds,immediate:true});
+  saveSessionTabs();
+}
+function toggleTabGroupCollapse(gid){
+  const g=getTabGroup(gid);
+  if(!g) return;
+  g.collapsed=!g.collapsed;
+  if(g.collapsed&&tabGroupMap[active]===gid){
+    saveMainScroll();
+    const next=pickFallbackActiveTab(openTabs.indexOf(active));
+    openPage(next,true);
+    return;
+  }
+  renderTabs();
+  saveSessionTabs();
+}
+function ungroupTabGroup(gid){
+  const g=getTabGroup(gid);
+  if(!g) return;
+  Object.keys(tabGroupMap).forEach(k=>{ if(tabGroupMap[k]===gid) delete tabGroupMap[k]; });
+  tabGroups=tabGroups.filter(x=>x.id!==gid);
+  renderTabs();
+  syncTabGroupsStore({removeIds:[gid],immediate:true});
+  saveSessionTabs();
+}
+function closeTabGroup(gid){
+  const g=getTabGroup(gid);
+  if(!g){
+    syncTabGroupsStore({removeIds:[gid],immediate:true});
+    renderTabs();
+    return;
+  }
+  const members=getGroupTabs(gid);
+  if(members.includes(active)) saveMainScroll();
+  members.forEach(id=>{
+    delete tabGroupMap[id];
+    unlockedNotes.delete(id);
+    noteDomCache.delete(id);
+    removePdfSlot(id);
+    if(id.startsWith('note:')&&/\.(pptx?|ppsx)$/i.test(id)) evictPptxPdf(id.slice(5));
+  });
+  const mSet=new Set(members);
+  openTabs=openTabs.filter(t=>!mSet.has(t));
+  tabGroups=tabGroups.filter(x=>x.id!==gid);
+  pruneUnlockedNotes();
+  if(!openTabs.length) openTabs=['kasalar'];
+  if(mSet.has(active)||!openTabs.includes(active)||isTabCollapsed(active)){
+    active=pickFallbackActiveTab(0);
+  }
+  if(active==='kasalar') layoutMode('kasalar');
+  else if(isAI(active)) layoutMode('ai');
+  else if(active==='cal') layoutMode('plan');
+  else if(active==='studychat') layoutMode('study');
+  else if(curMode==='ai') layoutMode('write');
+  renderTabs();
+  syncTreeActiveHighlight();
+  renderSessions();
+  if(typeof renderAiDrawer==='function') renderAiDrawer();
+  renderMain();
+  updateSideAiCtx();
+  updateRightProps();
+  syncPdfFocusMode();
+  syncTabGroupsStore({removeIds:[gid],immediate:true});
+  saveSessionTabs();
+  scheduleRecordNavState();
+}
+
 let _sstTimer=null;
 function saveSessionTabs(isClosing=false){
   if(_restoringSession) return;
@@ -1096,10 +1626,14 @@ function saveSessionTabs(isClosing=false){
 function _saveSessionTabsNow(isClosing){
   if(_restoringSession) return;
   try{
+    normalizeTabGroupsOrder();
     const curRt=document.querySelector('.rt.on');
     const payload={
       openTabs:[...openTabs],
       active,
+      tabGroups:tabGroups.map(g=>({...g})),
+      tabGroupMap:{...tabGroupMap},
+      cleanClosed:!!isClosing,
       curMode:typeof curMode!=='undefined'?curMode:'kasalar',
       currentSpace,
       currentKasa,
@@ -1121,18 +1655,11 @@ function _saveSessionTabsNow(isClosing){
     const raw=JSON.stringify(payload);
     try{ sessionStorage.setItem(TAB_STORE_KEY,raw); }catch(e){}
     if(isClosing){
+      // Ctrl+R durumunda geri alabilmek için kapanış öncesi grup deposunu sakla
+      try{ sessionStorage.setItem('agy_pre_reload_groups',localStorage.getItem(TAB_GROUPS_KEY)||''); }catch(e){}
+      syncTabGroupsStore({includeUngroupedAsPrev:!window.__IS_DETACHED_WIN,immediate:false});
       try{ localStorage.setItem(LAST_CLOSED_WIN_KEY,raw); }catch(e){}
       persistUiState({[LAST_CLOSED_WIN_KEY]:raw},false);
-      try{
-        let lst=[]; try{ lst=JSON.parse(localStorage.getItem(CLOSED_WINS_KEY)||'[]'); }catch(e){}
-        if(!Array.isArray(lst)) lst=[];
-        lst=lst.filter(x=>x&&x.id!==WIN_ID&&x.id!==TAB_DOCK_WIN_ID);
-        if(payload.openTabs.length) lst.unshift({id:WIN_ID,ts:Date.now(),p:payload});
-        const out=JSON.stringify(lst.slice(0,3));
-        localStorage.setItem(CLOSED_WINS_KEY,out);
-        _closedWinsDirty=true;
-        persistUiState({[CLOSED_WINS_KEY]:out},false);
-      }catch(e){}
     }
     if(!window.__IS_DETACHED_WIN){
       localStorage.setItem(TAB_STORE_KEY,raw);
@@ -1167,28 +1694,56 @@ function restoreSessionTabs(){
           if(Number.isFinite(num)&&num>aiN) aiN=num;
           ai[detachTab]=handoff.aiData;
         }
+        if(handoff.aiDataMap&&typeof handoff.aiDataMap==='object'){
+          Object.entries(handoff.aiDataMap).forEach(([k,v])=>{
+            if(k&&k.startsWith('ai')&&v){
+              const num=parseInt(k.slice(2),10);
+              if(Number.isFinite(num)&&num>aiN) aiN=num;
+              ai[k]=v;
+            }
+          });
+        }
       }
       if(detachTab.startsWith('blank:')){
         const num=parseInt(detachTab.slice(6),10);
         if(Number.isFinite(num)&&num>blankN) blankN=num;
       }else if(detachTab.startsWith('ai')&&detachTab!=='side_ai'&&!ai[detachTab]){
-        const num=parseInt(detachTab.slice(2),10);
-        if(Number.isFinite(num)&&num>aiN) aiN=num;
-        ai[detachTab]={title:'Yeni Sohbet',msgs:[],running:false,unread:false,step:'',mode:'y',allow:{},checkpoints:0,timers:[],pending:null,attachments:[]};
+        ensureAiPlaceholderForTab(detachTab);
       }
       openTabs=[detachTab];
       active=detachTab;
+      tabGroups=[];
+      tabGroupMap={};
       const rs=handoff&&handoff.restore;
       if(rs&&Array.isArray(rs.openTabs)){
         const cl=[];
         rs.openTabs.forEach(t=>{
           if(typeof t!=='string'||!t||cl.includes(t)) return;
+          if(t.startsWith('note:')) t='note:'+normalizeVaultAssetRel(t.slice(5),'');
+          if(cl.includes(t)) return;
           if(t.startsWith('blank:')){ const n=parseInt(t.slice(6),10); if(Number.isFinite(n)&&n>blankN) blankN=n; }
-          else if(t.startsWith('ai')&&t!=='side_ai'){ const n=parseInt(t.slice(2),10); if(Number.isFinite(n)&&n>aiN) aiN=n; if(!ai[t]) ai[t]={title:'Yeni Sohbet',msgs:[],sources:[],running:false,unread:false,step:'',mode:'y',allow:{},checkpoints:0,timers:[],pending:null,attachments:[]}; }
+          else if(t.startsWith('ai')&&t!=='side_ai'){ ensureAiPlaceholderForTab(t); }
           cl.push(t);
         });
         if(typeof rs.theme==='string'&&rs.theme){ try{ sessionStorage.setItem('agydesk_win_theme',rs.theme); }catch(e){} applyTheme(rs.theme,false); }
-        if(cl.length){ openTabs=cl; active=(typeof rs.active==='string'&&cl.includes(rs.active))?rs.active:cl[0]; if(typeof rs.currentSpace==='string'&&rs.currentSpace) currentSpace=rs.currentSpace; if(typeof rs.currentKasa==='string'&&rs.currentKasa) currentKasa=rs.currentKasa; }
+        if(cl.length){
+          openTabs=cl;
+          active=(typeof rs.active==='string'&&cl.includes(rs.active))?rs.active:cl[0];
+          if(typeof rs.currentSpace==='string'&&rs.currentSpace) currentSpace=rs.currentSpace;
+          if(typeof rs.currentKasa==='string'&&rs.currentKasa) currentKasa=rs.currentKasa;
+          if(Array.isArray(rs.tabGroups)){
+            tabGroups=rs.tabGroups.filter(g=>g&&typeof g.id==='string').map(g=>({
+              id:g.id,title:String(g.title||''),color:TAB_GROUP_COLORS.some(c=>c.id===g.color)?g.color:'blue',collapsed:!!g.collapsed,autoSession:!!g.autoSession
+            }));
+          }
+          if(rs.tabGroupMap&&typeof rs.tabGroupMap==='object'){
+            Object.entries(rs.tabGroupMap).forEach(([k,gid])=>{
+              const nk=normTabIdForGroup(k);
+              if(nk&&nk!=='kasalar'&&openTabs.includes(nk)&&getTabGroup(gid)) tabGroupMap[nk]=gid;
+            });
+          }
+          normalizeTabGroupsOrder();
+        }
       }
       const targetMode=active==='kasalar'?'kasalar':(isAI(active)?'ai':(active==='cal'?'plan':(active==='studychat'?'study':'write')));
       layoutMode(targetMode);
@@ -1208,42 +1763,42 @@ function restoreSessionTabs(){
     let winRaw=null;
     try{ winRaw=sessionStorage.getItem(TAB_STORE_KEY); }catch(e){}
     const isFreshWindow=!winRaw;
-    let saved=null;
-    if(!isFreshWindow){
-      // Ctrl+R reload: remove any entry pushed by our own beforeunload so we don't duplicate an open window
-      try{
-        let lst=JSON.parse(localStorage.getItem(CLOSED_WINS_KEY)||'[]');
-        if(Array.isArray(lst)&&lst.some(x=>x&&x.id===WIN_ID)){
-          const out=JSON.stringify(lst.filter(x=>x&&x.id!==WIN_ID).slice(0,3));
-          localStorage.setItem(CLOSED_WINS_KEY,out);
-          _closedWinsDirty=true;
-          persistUiState({[CLOSED_WINS_KEY]:out},true);
-        }
-      }catch(e){}
-      saved=JSON.parse(winRaw);
-    }else{
-      // Fresh window launch (double-click AgyDesk.exe): pop 1 closed window (LIFO, max 3); if empty -> blank Çalışma Alanları
-      const rawList=localStorage.getItem(CLOSED_WINS_KEY);
-      if(rawList===null){
-        _bootNeedServerClosedWin=true;
-        return false;
+    if(isFreshWindow){
+      // Yeni pencere açılışı: her zaman sade Çalışma Alanları ekranıyla başla; kayıtlı gruplar & Önceki Oturum üst çubukta daraltılmış olarak bekler
+      _restoringSession=true;
+      let prefs=null;
+      try{ prefs=JSON.parse(localStorage.getItem(TAB_STORE_KEY)||'null'); }catch(e){}
+      if(prefs&&typeof prefs==='object'){
+        if(prefs.treeOpen&&typeof prefs.treeOpen==='object') Object.assign(TREE_OPEN,prefs.treeOpen);
+        if(typeof prefs.writeNoLeft==='boolean') writeNoLeft=prefs.writeNoLeft;
+        if(typeof prefs.writeNoRight==='boolean') writeNoRight=prefs.writeNoRight;
+        if(typeof prefs.studyNoLeft==='boolean') studyNoLeft=prefs.studyNoLeft;
+        if(typeof prefs.studyNoRight==='boolean') studyNoRight=prefs.studyNoRight;
+        if(typeof prefs.aiNoLeft==='boolean') aiNoLeft=prefs.aiNoLeft;
+        const avail=paneAvailW();
+        if(typeof prefs.leftPct==='number'&&Number.isFinite(prefs.leftPct)&&prefs.leftPct>0) leftPct=clampLeftPct(prefs.leftPct);
+        else if(typeof prefs.leftW==='number'&&Number.isFinite(prefs.leftW)) leftPct=clampLeftPct(prefs.leftW/avail);
+        if(typeof prefs.rightPct==='number'&&Number.isFinite(prefs.rightPct)&&prefs.rightPct>0) rightPct=clampRightPct(prefs.rightPct);
+        else if(typeof prefs.rightW==='number'&&Number.isFinite(prefs.rightW)) rightPct=clampRightPct(prefs.rightW/avail);
       }
-      let lst=[]; try{ lst=JSON.parse(rawList||'[]'); }catch(e){}
-      if(!Array.isArray(lst)) lst=[];
-      while(lst.length){
-        const entry=lst.shift();
-        if(entry&&entry.p&&Array.isArray(entry.p.openTabs)&&entry.p.openTabs.length){
-          saved=entry.p;
-          break;
-        }
-      }
-      if(saved){
-        const out=JSON.stringify(lst.slice(0,3));
-        localStorage.setItem(CLOSED_WINS_KEY,out);
-        _closedWinsDirty=true;
-        persistUiState({[CLOSED_WINS_KEY]:out},true);
-      }
+      currentSpace='all';
+      currentKasa='all';
+      openTabs=['kasalar'];
+      active='kasalar';
+      tabGroups=[];
+      tabGroupMap={};
+      loadFreshTabGroupsFromStorage();
+      layoutMode('kasalar');
+      applyPaneWidths();
+      syncPaneBtns();
+      renderTabs();
+      renderMain();
+      syncPdfFocusMode();
+      _restoringSession=false;
+      saveSessionTabs(false);
+      return true;
     }
+    let saved=JSON.parse(winRaw);
     if(!saved||!Array.isArray(saved.openTabs)||!saved.openTabs.length) return false;
     _restoringSession=true;
     if(saved.treeOpen&&typeof saved.treeOpen==='object'){
@@ -1260,23 +1815,34 @@ function restoreSessionTabs(){
         const num=parseInt(t.slice(6),10);
         if(Number.isFinite(num)&&num>blankN) blankN=num;
       }else if(t.startsWith('ai')&&t!=='side_ai'){
-        if(isFreshWindow) return; // Yeni pencere diger pencerenin AI oturumunu devralmasin
         const num=parseInt(t.slice(2),10);
         if(Number.isFinite(num)&&num>aiN) aiN=num;
         if(!ai[t]) ai[t]={title:'Yeni Sohbet',msgs:[],sources:[],running:false,unread:false,step:'',mode:'y',allow:{},checkpoints:0,timers:[],pending:null,attachments:[]};
       }
       cleaned.push(t);
     });
-    if(isFreshWindow&&saved.curMode==='ai'){
-      const freshId=ensureWindowAiSession();
-      if(!cleaned.includes(freshId)) cleaned.push(freshId);
-      saved.active=freshId;
-    }
     if(!cleaned.length){ _restoringSession=false; return false; }
     if(typeof saved.theme==='string'&&saved.theme){ try{ sessionStorage.setItem('agydesk_win_theme',saved.theme); }catch(e){} applyTheme(saved.theme,false); }
     openTabs=cleaned;
+    tabGroups=Array.isArray(saved.tabGroups)?saved.tabGroups.filter(g=>g&&typeof g.id==='string').map(g=>({
+      id:g.id,
+      title:String(g.title||''),
+      color:TAB_GROUP_COLORS.some(c=>c.id===g.color)?g.color:'blue',
+      collapsed:!!g.collapsed,
+      autoSession:!!g.autoSession
+    })):[];
+    tabGroupMap={};
+    if(saved.tabGroupMap&&typeof saved.tabGroupMap==='object'){
+      Object.entries(saved.tabGroupMap).forEach(([k,gid])=>{
+        const nk=normTabIdForGroup(k);
+        if(nk&&nk!=='kasalar'&&openTabs.includes(nk)&&getTabGroup(gid)) tabGroupMap[nk]=gid;
+      });
+    }
+    normalizeTabGroupsOrder();
     if(typeof saved.active==='string'&&saved.active.startsWith('note:')) saved.active='note:'+normalizeVaultAssetRel(saved.active.slice(5),'');
-    active=(typeof saved.active==='string'&&openTabs.includes(saved.active))?saved.active:openTabs[0];
+    active=(typeof saved.active==='string'&&openTabs.includes(saved.active))?saved.active:pickFallbackActiveTab(0);
+    const actGrp=getGroupOfTab(active);
+    if(actGrp&&actGrp.collapsed) actGrp.collapsed=false;
     const targetMode=saved.curMode||(active==='kasalar'?'kasalar':(isAI(active)?'ai':(active==='cal'?'plan':(active==='studychat'?'study':'write'))));
     writeNoLeft=typeof saved.writeNoLeft==='boolean'?saved.writeNoLeft:(targetMode==='write'&&typeof saved.noLeft==='boolean'?saved.noLeft:false);
     writeNoRight=typeof saved.writeNoRight==='boolean'?saved.writeNoRight:(targetMode==='write'&&typeof saved.noRight==='boolean'?saved.noRight:true);
@@ -1304,7 +1870,14 @@ function restoreSessionTabs(){
     renderMain();
     syncPdfFocusMode();
     _restoringSession=false;
-    if(isFreshWindow) saveSessionTabs(false);
+    // Ctrl+R öncesi beforeunload'un geçici Önceki Oturum katlamasını geri al
+    try{
+      const preRaw=sessionStorage.getItem('agy_pre_reload_groups');
+      if(preRaw!==null){
+        sessionStorage.removeItem('agy_pre_reload_groups');
+        if(preRaw) writeSavedGroupsStore(JSON.parse(preRaw),true);
+      }
+    }catch(e){}
     return true;
   }catch(e){
     _restoringSession=false;
@@ -1831,7 +2404,8 @@ async function loadVault(){
       const valid=openTabs.filter(t=>!String(t).startsWith('note:')||Boolean(pages[t]));
       if(valid.length!==openTabs.length){
         openTabs=valid.length?valid:['kasalar'];
-        if(!openTabs.includes(active)) active=openTabs[0];
+        normalizeTabGroupsOrder();
+        if(!openTabs.includes(active)||isTabCollapsed(active)) active=pickFallbackActiveTab(0);
         syncPdfSlotsWithTabs();
       }
     }
@@ -2119,6 +2693,9 @@ function remapMovedState(oldRel,newRel){
   };
   openTabs=openTabs.map(remapId);
   active=remapId(active);
+  const nextGrpMap={};
+  Object.entries(tabGroupMap).forEach(([k,v])=>{ nextGrpMap[remapId(k)]=v; });
+  tabGroupMap=nextGrpMap;
   Object.keys(noteCache).forEach(k=>{
     const nk=remapId(k);
     if(nk!==k){
@@ -2895,15 +3472,36 @@ function openPage(id,forceTab=false,opts={}){
   }
   if(!openTabs.includes(id)){
     const ai_=openTabs.indexOf(active);
+    const activeGrp=tabGroupMap[active]||null;
     const canReplace=(opts.replace||isBlank(active))&&(!opts.newTab||isBlank(active))&&ai_!==-1&&!isAI(active)&&active!=='kasalar'&&!isAI(id);
-    if(canReplace) openTabs[ai_]=id;
-    else if(opts.newTab&&ai_!==-1) openTabs.splice(ai_+1,0,id);
-    else openTabs.push(id);
+    if(canReplace){
+      const oldActive=openTabs[ai_];
+      openTabs[ai_]=id;
+      if(activeGrp&&id!=='kasalar'){ delete tabGroupMap[oldActive]; tabGroupMap[id]=activeGrp; }
+      else if(oldActive) delete tabGroupMap[oldActive];
+    }else if(opts.newTab&&ai_!==-1){
+      openTabs.splice(ai_+1,0,id);
+      if(activeGrp&&id!=='kasalar') tabGroupMap[id]=activeGrp;
+    }else{
+      openTabs.push(id);
+    }
+    if(opts.groupId&&id!=='kasalar'&&getTabGroup(opts.groupId)) tabGroupMap[id]=opts.groupId;
     pruneUnlockedNotes();
   }else if(isBlank(active)&&!isBlank(id)&&active!==id){
     const bi=openTabs.indexOf(active);
-    if(bi!==-1) openTabs.splice(bi,1);
+    const blankGrp=tabGroupMap[active]||null;
+    if(bi!==-1){
+      delete tabGroupMap[active];
+      openTabs.splice(bi,1);
+    }
+    if(blankGrp&&id!=='kasalar'&&getTabGroup(blankGrp)){
+      tabGroupMap[id]=blankGrp;
+      normalizeTabGroupsOrder();
+      syncTabGroupsStore({immediate:true});
+    }
   }
+  const targetGrp=getGroupOfTab(id);
+  if(targetGrp&&targetGrp.collapsed) targetGrp.collapsed=false;
   active=id;
   let kasaChanged=false;
   if(p&&p.kasa&&currentKasa!=='all'&&currentKasa!==p.kasa){
@@ -3022,7 +3620,7 @@ function acceptDockedTab(payload){
     const els=[...t.querySelectorAll('.tab')];
     for(let i=0;i<els.length;i++){
       const r=els[i].getBoundingClientRect();
-      if(localX<r.left+r.width/2){ insertIdx=i; break; }
+      if(localX<r.left+r.width/2){ const oi=openTabs.indexOf(els[i].dataset.tabId); insertIdx=oi!==-1?oi:i; break; }
     }
   }
   const existingIdx=openTabs.indexOf(id);
@@ -3043,6 +3641,8 @@ function dockTabToWindow(id,targetWinId,dropScreenX){
   if(isAI(id)&&ai[id]) payload.aiData=ai[id];
   tabDockBC.postMessage({type:'dock-drop',target:targetWinId,payload});
   openTabs=openTabs.filter(t=>t!==id);
+  delete tabGroupMap[id];
+  normalizeTabGroupsOrder();
   removePdfSlot(id);
   if(id.startsWith('note:')&&/\.(pptx?|ppsx)$/i.test(id)) evictPptxPdf(id.slice(5));
   if(!openTabs.length){
@@ -3050,7 +3650,7 @@ function dockTabToWindow(id,targetWinId,dropScreenX){
     winAct('close',true);
     return true;
   }
-  if(active===id) active=openTabs[Math.min(Math.max(0,idx),openTabs.length-1)];
+  if(active===id) active=pickFallbackActiveTab(idx);
   if(active==='kasalar') layoutMode('kasalar');
   else if(isAI(active)) layoutMode('ai');
   else if(active==='cal') layoutMode('plan');
@@ -3087,6 +3687,8 @@ if(tabDockBC){
       acceptDockedTab(msg.payload);
     }else if(msg.type==='win-closed'&&msg.winId){
       otherWinRects.delete(msg.winId);
+    }else if(msg.type==='tab-groups-sync'&&msg.from!==TAB_DOCK_WIN_ID){
+      renderTabs();
     }
   };
   window.addEventListener('beforeunload',()=>{
@@ -3106,8 +3708,10 @@ function detachTabToWindow(id,screenX,screenY){
     localStorage.setItem('agy_detach_'+token,JSON.stringify(handoff));
   }catch(e){}
   openTabs=openTabs.filter(t=>t!==id);
+  delete tabGroupMap[id];
+  normalizeTabGroupsOrder();
   if(!openTabs.length) openTabs=['kasalar'];
-  if(active===id) active=openTabs[Math.min(Math.max(0,idx),openTabs.length-1)];
+  if(active===id) active=pickFallbackActiveTab(idx);
   if(active==='kasalar') layoutMode('kasalar');
   else if(isAI(active)) layoutMode('ai');
   else if(active==='cal') layoutMode('plan');
@@ -3139,10 +3743,13 @@ function closeTab(id,opts={}){
   if(!opts.skipWidthLock) maybeLockTabWidthsBeforeClose();
   if(active===id) saveMainScroll();
   const idx=openTabs.indexOf(id);
+  const closedGroupId=tabGroupMap[id]||null;
   const pgTitle=(typeof pg==='function'?pg(id).t:id);
   const closingAi=isAI(id);
   const aiSnap=closingAi&&ai[id]?{...ai[id],running:false}:null;
   openTabs=openTabs.filter(t=>t!==id);
+  delete tabGroupMap[id];
+  normalizeTabGroupsOrder();
   unlockedNotes.delete(id);
   pruneUnlockedNotes();
   noteDomCache.delete(id);
@@ -3151,7 +3758,7 @@ function closeTab(id,opts={}){
     delete ai[id];
   }
   if(!openTabs.length)openTabs=['kasalar'];
-  if(active===id)active=openTabs[Math.min(Math.max(0,idx),openTabs.length-1)];
+  if(active===id)active=pickFallbackActiveTab(idx);
   if(active==='kasalar') layoutMode('kasalar');
   else if(isAI(active)) layoutMode('ai');
   else if(active==='cal') layoutMode('plan');
@@ -3170,12 +3777,13 @@ function closeTab(id,opts={}){
         if(ci!==-1){ CLOSED_TABS.splice(ci,1); saveClosedTabs(); }
         if(closingAi&&!ai[id]&&aiSnap) ai[id]=aiSnap;
         if(!openTabs.includes(id)) openTabs.splice(Math.min(idx,openTabs.length),0,id);
+        if(closedGroupId&&getTabGroup(closedGroupId)) tabGroupMap[id]=closedGroupId;
         openPage(id,true);
       },
       redo:async()=>{ closeTab(id,{silentUndo:true}); }
     });
   }
-  renderTabs();syncTreeActiveHighlight();renderSessions();if(typeof renderAiDrawer==='function')renderAiDrawer();renderMain();updateSideAiCtx();updateRightProps();syncPdfFocusMode();saveSessionTabs();
+  renderTabs();syncTreeActiveHighlight();renderSessions();if(typeof renderAiDrawer==='function')renderAiDrawer();renderMain();updateSideAiCtx();updateRightProps();syncPdfFocusMode();if(closedGroupId){ const emptyClosed=!getGroupTabs(closedGroupId).length; syncTabGroupsStore({removeIds:emptyClosed?[closedGroupId]:[],immediate:true}); }saveSessionTabs();
   scheduleRecordNavState();
 }
 const isAI=id=>id.startsWith('ai');
@@ -3204,9 +3812,328 @@ function syncWindowTitle(){
   }
 }
 
+function closeTabGroupPopovers(){
+  let closed=false;
+  ['#tabCtxMenu','#tabGrpPop','#tabGrpHub'].forEach(sel=>{
+    const el=$(sel);
+    if(el&&el.classList.contains('show')){ el.classList.remove('show'); closed=true; }
+  });
+  return closed;
+}
+function ensureTabPopoverDismiss(){
+  if(window.__tabPopDismissHooked) return;
+  window.__tabPopDismissHooked=true;
+  document.addEventListener('mousedown',e=>{
+    const cm=$('#tabCtxMenu'), gp=$('#tabGrpPop'), gh=$('#tabGrpHub');
+    if(cm&&cm.classList.contains('show')&&!cm.contains(e.target)) cm.classList.remove('show');
+    if(gp&&gp.classList.contains('show')&&!gp.contains(e.target)&&!e.target.closest('.tab-grp-chip')) gp.classList.remove('show');
+    if(gh&&gh.classList.contains('show')&&!gh.contains(e.target)&&!e.target.closest('.tab-grp-hub-btn')) gh.classList.remove('show');
+  });
+  window.addEventListener('blur',()=>closeTabGroupPopovers());
+}
+function tabGroupPreviewNames(tabs){
+  const list=(tabs||[]).slice(0,3).map(t=>{
+    try{
+      const info=pg(t);
+      let lbl=(info&&info.t)?String(info.t):t;
+      if(lbl===t&&t.startsWith('note:')) lbl=t.slice(5).split('/').pop().replace(/\.md$/i,'');
+      return lbl;
+    }catch(e){ return t; }
+  });
+  const extra=(tabs||[]).length-list.length;
+  return list.join(', ')+(extra>0?` +${extra}`:'');
+}
+function openTabGroupsHub(anchorEl){
+  ensureTabPopoverDismiss();
+  const prevHub=$('#tabGrpHub');
+  if(prevHub&&prevHub.classList.contains('show')){ prevHub.classList.remove('show'); return; }
+  closeTabGroupPopovers();
+  let hub=prevHub;
+  if(!hub){
+    hub=document.createElement('div');
+    hub.id='tabGrpHub';
+    hub.className='tab-grp-hub';
+    document.body.appendChild(hub);
+  }
+  const allGrps=getAllKnownGroups();
+  const canCreateNew=openTabs.some(t=>t!=='kasalar'&&!tabGroupMap[t]);
+  const rowsHtml=allGrps.length?allGrps.map(g=>{
+    const hex=tabGroupColorHex(g.color);
+    const preview=tabGroupPreviewNames(g.tabs);
+    return `<div class="tgh-row ${g.isOpen?'is-open':''}" data-gid="${escAttr(g.id)}">
+      <button type="button" class="tgh-main" data-hact="open" title="Bu pencerede aç / odakla">
+        <span class="tgh-dot" style="background:${hex}"></span>
+        <span class="tgh-info">
+          <span class="tgh-top"><span class="tgh-name">${escHtml(g.title||'Grup')}</span><span class="tgh-cnt">${g.tabs.length}</span>${g.isOpen?'<span class="tgh-tag">Açık</span>':''}</span>
+          <span class="tgh-sub">${escHtml(preview)}</span>
+        </span>
+      </button>
+      <div class="tgh-btns">
+        <button type="button" class="tgh-ib" data-hact="newwin" title="Grubu yeni pencerede aç">↗</button>
+        ${g.isOpen?`<button type="button" class="tgh-ib" data-hact="hide" title="Grubu kapat (kayıtlı kalır)">⊟</button>`:''}
+        <button type="button" class="tgh-ib danger" data-hact="del" title="Grubu sil">✕</button>
+      </div>
+    </div>`;
+  }).join(''):`<div class="tgh-empty">Henüz sekme grubun yok.<br>Bir sekmeye sağ tıklayıp <b>Yeni gruba ekle</b> diyebilirsin.</div>`;
+  hub.innerHTML=`
+    <div class="tgh-head">
+      <span class="tgh-htitle">Sekme Grupları</span>
+      ${canCreateNew?`<button type="button" class="tgh-new" id="tghNewBtn">＋ Yeni Grup</button>`:''}
+    </div>
+    <div class="tgh-list">${rowsHtml}</div>`;
+  const newBtn=hub.querySelector('#tghNewBtn');
+  if(newBtn){
+    newBtn.onclick=e=>{
+      e.stopPropagation();
+      closeTabGroupPopovers();
+      const seed=(active&&active!=='kasalar'&&!tabGroupMap[active])?active:openTabs.find(t=>t!=='kasalar'&&!tabGroupMap[t]);
+      if(!seed) return;
+      const g=createTabGroup([seed],{title:''});
+      if(g){
+        const chip=document.querySelector(`.tab-grp-chip[data-group-id="${g.id}"]`);
+        if(chip) openTabGroupEditor(g.id,chip);
+      }
+    };
+  }
+  hub.querySelectorAll('.tgh-row').forEach(row=>{
+    const gid=row.dataset.gid;
+    row.querySelectorAll('[data-hact]').forEach(btn=>{
+      btn.onclick=e=>{
+        e.stopPropagation();
+        const act=btn.dataset.hact;
+        closeTabGroupPopovers();
+        if(act==='open') openSavedGroupInCurrentWindow(gid);
+        else if(act==='newwin') openGroupInNewWindow(gid,e.screenX,e.screenY);
+        else if(act==='hide') hideTabGroupToHub(gid);
+        else if(act==='del') closeTabGroup(gid);
+      };
+    });
+  });
+  hub.classList.add('show');
+  const ar=anchorEl?anchorEl.getBoundingClientRect():{left:12,bottom:40};
+  const hw=hub.offsetWidth||286, hh=hub.offsetHeight||220;
+  const x=Math.max(8,Math.min(ar.left,window.innerWidth-hw-8));
+  const y=Math.max(8,Math.min(ar.bottom+6,window.innerHeight-hh-8));
+  hub.style.left=x+'px';
+  hub.style.top=y+'px';
+}
+function openTabContextMenu(ev,tabId){
+  ensureTabPopoverDismiss();
+  closeTabGroupPopovers();
+  let menu=$('#tabCtxMenu');
+  if(!menu){
+    menu=document.createElement('div');
+    menu.id='tabCtxMenu';
+    menu.className='tab-ctx-menu';
+    document.body.appendChild(menu);
+  }
+  const curGrp=getGroupOfTab(tabId);
+  const canGroup=tabId!=='kasalar';
+  const otherGroups=getAllKnownGroups().filter(g=>!curGrp||g.id!==curGrp.id);
+  const visTabs=getVisibleTabs();
+  const rows=[];
+  if(canGroup){
+    rows.push(`<button type="button" class="tcm-it" data-act="new-grp"><span class="tcm-ic">＋</span><span>Yeni gruba ekle</span></button>`);
+    if(otherGroups.length){
+      rows.push(`<div class="tcm-lbl">Gruba ekle</div>`);
+      otherGroups.forEach(g=>{
+        const hex=tabGroupColorHex(g.color);
+        rows.push(`<button type="button" class="tcm-it" data-act="add-grp" data-gid="${escAttr(g.id)}"><span class="tcm-dot" style="background:${hex}"></span><span class="tcm-txt">${escHtml(g.title||'Grup')}</span><span class="tcm-cnt">${g.tabs.length}</span></button>`);
+      });
+    }
+    if(curGrp){
+      rows.push(`<button type="button" class="tcm-it" data-act="edit-grp" data-gid="${escAttr(curGrp.id)}"><span class="tcm-ic">✎</span><span>Grubu düzenle…</span></button>`);
+      rows.push(`<button type="button" class="tcm-it" data-act="grp-newwin" data-gid="${escAttr(curGrp.id)}"><span class="tcm-ic">↗</span><span>Grubu yeni pencerede aç</span></button>`);
+      rows.push(`<button type="button" class="tcm-it" data-act="rm-grp"><span class="tcm-ic">⊖</span><span>Gruptan çıkar</span></button>`);
+    }
+    rows.push(`<div class="tcm-sep"></div>`);
+  }
+  if(openTabs.length>1){
+    rows.push(`<button type="button" class="tcm-it" data-act="detach"><span class="tcm-ic">↗</span><span>Sekmeyi yeni pencereye ayır</span></button>`);
+  }
+  rows.push(`<button type="button" class="tcm-it" data-act="close"><span class="tcm-ic">✕</span><span>Sekmeyi kapat</span><span class="tcm-k">Ctrl+W</span></button>`);
+  if(visTabs.filter(t=>t!==tabId&&t!=='kasalar').length>0){
+    rows.push(`<button type="button" class="tcm-it" data-act="close-others"><span class="tcm-ic">⊘</span><span>Diğer sekmeleri kapat</span></button>`);
+  }
+  menu.innerHTML=rows.join('');
+  menu.querySelectorAll('.tcm-it').forEach(btn=>{
+    btn.onclick=e=>{
+      e.stopPropagation();
+      const act=btn.dataset.act;
+      const gid=btn.dataset.gid;
+      closeTabGroupPopovers();
+      if(act==='new-grp'){
+        const g=createTabGroup([tabId],{title:''});
+        if(g){
+          const chip=document.querySelector(`.tab-grp-chip[data-group-id="${g.id}"]`);
+          if(chip) openTabGroupEditor(g.id,chip);
+        }
+      }else if(act==='add-grp'&&gid){
+        addTabToGroup(tabId,gid);
+      }else if(act==='edit-grp'&&gid){
+        const chip=document.querySelector(`.tab-grp-chip[data-group-id="${gid}"]`);
+        if(chip) openTabGroupEditor(gid,chip);
+      }else if(act==='grp-newwin'&&gid){
+        openGroupInNewWindow(gid,ev.screenX,ev.screenY);
+      }else if(act==='rm-grp'){
+        removeTabFromGroup(tabId);
+      }else if(act==='detach'){
+        detachTabToWindow(tabId,ev.screenX,ev.screenY);
+      }else if(act==='close'){
+        closeTab(tabId);
+      }else if(act==='close-others'){
+        const toClose=getVisibleTabs().filter(t=>t!==tabId&&t!=='kasalar');
+        toClose.forEach(t=>closeTab(t,{skipWidthLock:true}));
+      }
+    };
+  });
+  menu.classList.add('show');
+  menu.style.left='-9999px';
+  menu.style.top='-9999px';
+  const mw=menu.offsetWidth||228, mh=menu.offsetHeight||220;
+  const x=Math.max(8,Math.min(ev.clientX,window.innerWidth-mw-8));
+  const y=Math.max(8,Math.min(ev.clientY,window.innerHeight-mh-8));
+  menu.style.left=x+'px';
+  menu.style.top=y+'px';
+}
+function openTabGroupEditor(gid,anchorEl){
+  const g=getTabGroup(gid);
+  if(!g) return;
+  ensureTabPopoverDismiss();
+  closeTabGroupPopovers();
+  let pop=$('#tabGrpPop');
+  if(!pop){
+    pop=document.createElement('div');
+    pop.id='tabGrpPop';
+    pop.className='tab-grp-pop';
+    document.body.appendChild(pop);
+  }
+  const colorBtns=TAB_GROUP_COLORS.map(c=>`
+    <button type="button" class="tgp-col ${g.color===c.id?'on':''}" data-col="${c.id}" title="${c.name}" style="--c:${c.hex}"></button>
+  `).join('');
+  const buildTabPickerHtml=()=>{
+    const candidates=openTabs.filter(t=>t!=='kasalar');
+    if(candidates.length<=1) return '';
+    const items=candidates.map(t=>{
+      const inG=tabGroupMap[t]===gid;
+      const otherG=(!inG&&tabGroupMap[t])?getTabGroup(tabGroupMap[t]):null;
+      const info=pg(t);
+      return `<label class="tgp-pick-it ${inG?'on':''}" data-tid="${escAttr(t)}">
+        <input type="checkbox" ${inG?'checked':''}>
+        <span class="tgp-pick-t">${escHtml(info.t||t)}</span>
+        ${otherG?`<span class="tgp-pick-dot" style="background:${tabGroupColorHex(otherG.color)}" title="${escAttr(otherG.title||'Grup')}"></span>`:''}
+      </label>`;
+    }).join('');
+    return `<div class="tgp-sep"></div><div class="tgp-plbl">Gruptaki sekmeler</div><div class="tgp-pick">${items}</div>`;
+  };
+  pop.innerHTML=`
+    <input type="text" class="tgp-in" id="tgpNameIn" placeholder="Bu gruba ad ver…" value="${escAttr(g.title||'')}" maxlength="40">
+    <div class="tgp-colors">${colorBtns}</div>
+    ${buildTabPickerHtml()}
+    <div class="tgp-sep"></div>
+    <button type="button" class="tgp-act" data-gact="newwin"><span class="tgp-ic">↗</span><span>Yeni pencerede aç</span></button>
+    <button type="button" class="tgp-act" data-gact="hide"><span class="tgp-ic">⊟</span><span>Grubu kapat</span></button>
+    <button type="button" class="tgp-act" data-gact="toggle"><span class="tgp-ic">${g.collapsed?'▸':'▾'}</span><span>${g.collapsed?'Grubu genişlet':'Grubu daralt'}</span></button>
+    <button type="button" class="tgp-act" data-gact="new-tab"><span class="tgp-ic">＋</span><span>Gruba yeni boş sekme ekle</span></button>
+    <button type="button" class="tgp-act" data-gact="ungroup"><span class="tgp-ic">⊘</span><span>Grubu çöz</span></button>
+    <button type="button" class="tgp-act danger" data-gact="close"><span class="tgp-ic">✕</span><span>Grubu sil</span></button>`;
+  const inp=pop.querySelector('#tgpNameIn');
+  let nameTimer=null;
+  const commitName=()=>{
+    g.title=inp.value;
+    g.autoSession=false;
+    syncTabGroupsStore({immediate:true});
+    saveSessionTabs();
+  };
+  inp.oninput=()=>{
+    g.title=inp.value;
+    g.autoSession=false;
+    const chip=document.querySelector(`.tab-grp-chip[data-group-id="${gid}"]`);
+    if(chip){
+      const lbl=chip.querySelector('.tgc-lbl');
+      const hasTxt=Boolean((g.title||'').trim());
+      if(lbl) lbl.textContent=hasTxt?g.title.trim():'';
+      chip.classList.toggle('no-title',!hasTxt);
+    }
+    clearTimeout(nameTimer);
+    nameTimer=setTimeout(commitName,200);
+  };
+  inp.onblur=()=>{ clearTimeout(nameTimer); commitName(); };
+  inp.onkeydown=e=>{
+    if(e.key==='Enter'){ e.preventDefault(); clearTimeout(nameTimer); commitName(); closeTabGroupPopovers(); }
+    else if(e.key==='Escape'){ e.preventDefault(); clearTimeout(nameTimer); commitName(); closeTabGroupPopovers(); }
+  };
+  pop.querySelectorAll('.tgp-col').forEach(btn=>{
+    btn.onclick=e=>{
+      e.stopPropagation();
+      const cid=btn.dataset.col;
+      g.color=cid;
+      g.autoSession=false;
+      pop.querySelectorAll('.tgp-col').forEach(x=>x.classList.toggle('on',x===btn));
+      const hex=tabGroupColorHex(cid);
+      const chip=document.querySelector(`.tab-grp-chip[data-group-id="${gid}"]`);
+      if(chip) chip.style.setProperty('--grp-c',hex);
+      document.querySelectorAll(`.tab[data-group-id="${gid}"]`).forEach(el=>el.style.setProperty('--grp-c',hex));
+      syncTabGroupsStore({immediate:true});
+      saveSessionTabs();
+    };
+  });
+  pop.querySelectorAll('.tgp-pick-it input').forEach(cb=>{
+    cb.onchange=e=>{
+      e.stopPropagation();
+      const row=cb.closest('.tgp-pick-it');
+      const tid=row?row.dataset.tid:'';
+      if(!tid) return;
+      if(cb.checked){
+        addTabToGroup(tid,gid);
+        row.classList.add('on');
+        const dot=row.querySelector('.tgp-pick-dot'); if(dot) dot.remove();
+      }else{
+        const curMembers=getGroupTabs(gid);
+        if(curMembers.length<=1){
+          cb.checked=true;
+          return;
+        }
+        removeTabFromGroup(tid);
+        row.classList.remove('on');
+      }
+    };
+  });
+  pop.querySelectorAll('.tgp-act').forEach(btn=>{
+    btn.onclick=e=>{
+      e.stopPropagation();
+      const act=btn.dataset.gact;
+      clearTimeout(nameTimer);
+      closeTabGroupPopovers();
+      if(act==='newwin') openGroupInNewWindow(gid,e.screenX,e.screenY);
+      else if(act==='hide') hideTabGroupToHub(gid);
+      else if(act==='toggle') toggleTabGroupCollapse(gid);
+      else if(act==='new-tab'){
+        if(g.collapsed) g.collapsed=false;
+        blankN++;
+        const bid='blank:'+blankN;
+        openTabs.push(bid);
+        tabGroupMap[bid]=gid;
+        normalizeTabGroupsOrder();
+        openPage(bid,true);
+      }else if(act==='ungroup') ungroupTabGroup(gid);
+      else if(act==='close') closeTabGroup(gid);
+    };
+  });
+  pop.classList.add('show');
+  const ar=anchorEl?anchorEl.getBoundingClientRect():{left:80,bottom:40};
+  const pw=pop.offsetWidth||252, ph=pop.offsetHeight||280;
+  const x=Math.max(8,Math.min(ar.left,window.innerWidth-pw-8));
+  const y=Math.max(8,Math.min(ar.bottom+6,window.innerHeight-ph-8));
+  pop.style.left=x+'px';
+  pop.style.top=y+'px';
+  setTimeout(()=>{ inp.focus(); inp.select(); },20);
+}
+
 function renderTabs(){
   syncWindowTitle();
   ensureTabBarHoverListeners();
+  normalizeTabGroupsOrder();
   const t=$('#tabs'); t.innerHTML='';
   if(_tabWidthLocked&&_lockedTabW>0){
     t.classList.add('width-locked');
@@ -3217,14 +4144,113 @@ function renderTabs(){
   }
   t.ondragover=null;
   t.ondrop=null;
-  openTabs.forEach((id,idx)=>{
-    const d=document.createElement('div'); d.className='tab'+(id===active?' on':'');
+  // Sol üstte kompakt ⊞ Sekme Grupları butonu (kayıtlı tüm gruplar + Önceki Oturum üst barı kaplamadan burada durur)
+  const allGrps=getAllKnownGroups();
+  if(allGrps.length||openTabs.some(x=>x!=='kasalar')){
+    const hubBtn=document.createElement('button');
+    hubBtn.type='button';
+    hubBtn.className='tab-grp-hub-btn'+(allGrps.length?' has-grps':'');
+    hubBtn.title=allGrps.length?`Sekme Grupları (${allGrps.length}) · Tıkla: Aç / Yeni Pencerede Aç / Düzenle`:'Sekme Grupları · Yeni grup oluştur';
+    const dotPreview=allGrps.slice(0,3).map(g=>`<span class="tghb-d" style="background:${tabGroupColorHex(g.color)}"></span>`).join('');
+    hubBtn.innerHTML=`<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="5" height="5" rx="1.2"/><rect x="9" y="2" width="5" height="5" rx="1.2"/><rect x="2" y="9" width="5" height="5" rx="1.2"/><rect x="9" y="9" width="5" height="5" rx="1.2"/></svg>${allGrps.length?`<span class="tghb-dots">${dotPreview}</span><span class="tghb-cnt">${allGrps.length}</span>`:''}`;
+    hubBtn.onclick=e=>{
+      e.stopPropagation();
+      openTabGroupsHub(hubBtn);
+    };
+    t.appendChild(hubBtn);
+  }
+  const visTabs=getVisibleTabs();
+  const renderedGroups=new Set();
+  openTabs.forEach((id)=>{
+    const gid=tabGroupMap[id]||null;
+    const grp=gid?getTabGroup(gid):null;
+    if(grp&&!renderedGroups.has(grp.id)){
+      renderedGroups.add(grp.id);
+      const gTabs=getGroupTabs(grp.id);
+      const hex=tabGroupColorHex(grp.color);
+      const chip=document.createElement('div');
+      const titleStr=String(grp.title||'').trim();
+      chip.className='tab-grp-chip'+(grp.collapsed?' collapsed':'')+(gTabs.includes(active)?' has-active':'')+(!titleStr?' no-title':'');
+      chip.dataset.groupId=grp.id;
+      chip.style.setProperty('--grp-c',hex);
+      chip.title=`${titleStr||'Sekme Grubu'} (${gTabs.length} sekme) · Tıkla: ${grp.collapsed?'Genişlet':'Daralt'} · Sağ tık: Düzenle · Aşağı çek: Yeni pencere`;
+      chip.innerHTML=`<span class="tgc-dot"></span><span class="tgc-lbl">${escHtml(titleStr)}</span>${grp.collapsed?`<span class="tgc-cnt">${gTabs.length}</span>`:''}`;
+      let chipDragged=false;
+      chip.onpointerdown=e=>{
+        if(e.button!==0) return;
+        const pid=e.pointerId, sx=e.clientX, sy=e.clientY;
+        let tearing=false, prevEl=null;
+        chipDragged=false;
+        const hidePrev=()=>{ if(prevEl){ prevEl.remove(); prevEl=null; } };
+        const onCMove=ev=>{
+          if(ev.pointerId!==pid) return;
+          const dy=ev.clientY-sy, dx=ev.clientX-sx;
+          if(!chipDragged&&Math.abs(dy)<8&&Math.abs(dx)<8) return;
+          const tabsRect=t.getBoundingClientRect();
+          const out=ev.clientY>tabsRect.bottom+32||ev.clientY<tabsRect.top-32;
+          if(out){
+            chipDragged=true;
+            tearing=true;
+            document.body.classList.add('tab-drag-no-select');
+            chip.classList.add('tab-tearing');
+            if(!prevEl){
+              prevEl=document.createElement('div');
+              prevEl.className='tab-tear-preview';
+              prevEl.innerHTML=`<div class="ttp-bar"><span class="tgc-dot" style="width:9px;height:9px;border-radius:50%;background:${hex};flex-shrink:0"></span><span class="tt">${escHtml(titleStr||'Sekme Grubu')} (${gTabs.length} sekme)</span></div><div class="ttp-hint"><span class="ttp-msg">Grubu yeni pencereye ayır</span><span class="ttp-ico">↗</span></div>`;
+              document.body.appendChild(prevEl);
+            }
+            prevEl.style.left=ev.clientX+'px';
+            prevEl.style.top=ev.clientY+'px';
+          }else if(tearing){
+            tearing=false;
+            chip.classList.remove('tab-tearing');
+            hidePrev();
+          }
+        };
+        const onCUp=ev=>{
+          if(ev.pointerId!==undefined&&ev.pointerId!==pid) return;
+          window.removeEventListener('pointermove',onCMove);
+          window.removeEventListener('pointerup',onCUp);
+          window.removeEventListener('pointercancel',onCUp);
+          hidePrev();
+          document.body.classList.remove('tab-drag-no-select');
+          chip.classList.remove('tab-tearing');
+          if(tearing){
+            openGroupInNewWindow(grp.id,ev.screenX,ev.screenY);
+            setTimeout(()=>{ chipDragged=false; },80);
+          }
+        };
+        window.addEventListener('pointermove',onCMove);
+        window.addEventListener('pointerup',onCUp);
+        window.addEventListener('pointercancel',onCUp);
+      };
+      chip.onclick=e=>{
+        e.stopPropagation();
+        if(chipDragged) return;
+        closeTabGroupPopovers();
+        toggleTabGroupCollapse(grp.id);
+      };
+      chip.oncontextmenu=e=>{
+        e.preventDefault();
+        e.stopPropagation();
+        openTabGroupEditor(grp.id,chip);
+      };
+      t.appendChild(chip);
+    }
+    if(grp&&grp.collapsed) return;
+    const visIdx=visTabs.indexOf(id);
+    const d=document.createElement('div');
+    d.className='tab'+(id===active?' on':'')+(grp?' in-group':'');
     d.draggable=false;
     d.dataset.tabId=id;
+    if(grp){
+      d.dataset.groupId=grp.id;
+      d.style.setProperty('--grp-c',tabGroupColorHex(grp.color));
+    }
     const s=isAI(id)?ai[id]:(id==='studychat'?getStudySess():null);
     const info=pg(id);
-    const shortcutHint=idx<8?` (Ctrl+${idx+1})`:(idx===openTabs.length-1?' (Ctrl+9)':'');
-    d.title=info.t+shortcutHint+' · Sürükleyerek sırasını değiştir, aşağı çekerek yeni pencereye ayır';
+    const shortcutHint=visIdx>=0?(visIdx<8?` (Ctrl+${visIdx+1})`:(visIdx===visTabs.length-1?' (Ctrl+9)':'')):'';
+    d.title=info.t+shortcutHint+' · Sağ tık: Grupla · Sürükle: Sırala / Yeni pencereye ayır';
     let calBadge='';
     if(id==='cal'&&typeof GCAL!=='undefined'){
       if(GCAL.pomo&&GCAL.pomo.running){
@@ -3240,12 +4266,21 @@ function renderTabs(){
     const tabFt=String(id||'').startsWith('note:')?fileTypeKey((info&&info.rel)||id):'';
     const tabIcHtml=tabFt?fileTypeSvg(tabFt,false):svgIcon(info.i);
     d.innerHTML=`<span class="tic">${tabIcHtml}</span><span class="tt">${info.t}</span>${badge}<span class="x" data-x="${id}" title="Sekmeyi kapat (Ctrl+W)">✕</span>`;
+    d.oncontextmenu=e=>{
+      e.preventDefault();
+      e.stopPropagation();
+      openTabContextMenu(e,id);
+    };
     d.onpointerdown=e=>{
       if(e.button!==0||e.target.closest('.x')) return;
       const pointerId=e.pointerId;
       const startX=e.clientX, startY=e.clientY;
       let dragBaseX=e.clientX;
-      let dragging=false, tearOut=false, dockTargetWinId=null, previewEl=null;
+      let dragging=false, tearOut=false, dockTargetWinId=null, previewEl=null, hoverChipGid=null;
+      const clearChipHover=()=>{
+        t.querySelectorAll('.tab-grp-chip.drop-hot').forEach(el=>el.classList.remove('drop-hot'));
+        hoverChipGid=null;
+      };
       const showPreview=(cx,cy,dockWinId)=>{
         if(!previewEl){
           previewEl=document.createElement('div');
@@ -3297,6 +4332,7 @@ function renderTabs(){
           dragging=true;
           isTabDragging=true;
           draggedTabId=id;
+          closeTabGroupPopovers();
           document.body.classList.add('tab-drag-no-select');
           d.classList.add('tab-dragging-el');
           try{ d.setPointerCapture(pointerId); }catch(err){}
@@ -3310,6 +4346,7 @@ function renderTabs(){
         const hitDockWin=outsideOwnTabBar?findDockTarget(ev.screenX,ev.screenY):null;
         const nextTear=outsideOwnTabBar;
         if(nextTear){
+          clearChipHover();
           tearOut=true;
           d.classList.add('tab-tearing');
           d.style.transform='';
@@ -3325,6 +4362,23 @@ function renderTabs(){
         }
         const curDx=ev.clientX-dragBaseX;
         d.style.transform=`translateX(${curDx}px)`;
+        // Grup hapı üzerine sürükleme (tüm sekme çubuğu yüksekliğinde toleranslı)
+        if(id!=='kasalar'&&ev.clientY>=tabsRect.top-12&&ev.clientY<=tabsRect.bottom+12){
+          let hitChip=null;
+          t.querySelectorAll('.tab-grp-chip').forEach(ch=>{
+            const cr=ch.getBoundingClientRect();
+            if(ev.clientX>=cr.left-10&&ev.clientX<=cr.right+10){
+              if(ch.dataset.groupId!==tabGroupMap[id]) hitChip=ch;
+            }
+          });
+          t.querySelectorAll('.tab-grp-chip.drop-hot').forEach(ch=>{ if(ch!==hitChip) ch.classList.remove('drop-hot'); });
+          if(hitChip){
+            hitChip.classList.add('drop-hot');
+            hoverChipGid=hitChip.dataset.groupId;
+            return;
+          }
+          hoverChipGid=null;
+        }
         const dRect=d.getBoundingClientRect();
         const dCenter=dRect.left+dRect.width/2;
         const tabEls=[...t.querySelectorAll('.tab')];
@@ -3351,6 +4405,19 @@ function renderTabs(){
           if(srcIdx!==-1&&tgtIdx!==-1){
             const [moved]=openTabs.splice(srcIdx,1);
             openTabs.splice(tgtIdx,0,moved);
+            if(id!=='kasalar'){
+              const tgtGid=tabGroupMap[tgtId]||null;
+              if(tgtGid){
+                tabGroupMap[id]=tgtGid;
+                const tg=getTabGroup(tgtGid);
+                if(tg){ d.classList.add('in-group'); d.dataset.groupId=tgtGid; d.style.setProperty('--grp-c',tabGroupColorHex(tg.color)); }
+              }else if(tabGroupMap[id]){
+                delete tabGroupMap[id];
+                d.classList.remove('in-group');
+                delete d.dataset.groupId;
+                d.style.removeProperty('--grp-c');
+              }
+            }
           }
           if(swapDir>0){
             t.insertBefore(d,swapTarget.nextSibling);
@@ -3382,6 +4449,8 @@ function renderTabs(){
         window.removeEventListener('blur',onUp);
         try{ if(d.hasPointerCapture(pointerId)) d.releasePointerCapture(pointerId); }catch(err){}
         hidePreview();
+        const dropGroupId=hoverChipGid;
+        clearChipHover();
         const finalDockWin=tearOut?(dockTargetWinId||findDockTarget(ev.screenX,ev.screenY)):null;
         setDockHover(null);
         document.body.classList.remove('tab-drag-no-select');
@@ -3403,11 +4472,18 @@ function renderTabs(){
           detachTabToWindow(id,ev.screenX,ev.screenY);
           return;
         }
+        if(dropGroupId&&id!=='kasalar'){
+          d.classList.remove('tab-dragging-el');
+          addTabToGroup(id,dropGroupId);
+          return;
+        }
         d.style.transition='transform 140ms cubic-bezier(.2,0,0,1)';
         d.style.transform='translateX(0)';
         setTimeout(()=>{
           d.classList.remove('tab-dragging-el');
+          normalizeTabGroupsOrder();
           renderTabs();
+          syncTabGroupsStore({immediate:true});
           saveSessionTabs();
         },145);
       };
@@ -12397,7 +13473,7 @@ function winAct(cmd,skipSessionSave=false){
 (function initWindowBarDrag(){
   const tb=$('#topbar');
   if(!tb) return;
-  const isInteractive=(el)=>Boolean(el&&el.closest('button,.tab,.tab-add,.win-btn,.win-ctrls,input,select,textarea,a'));
+  const isInteractive=(el)=>Boolean(el&&el.closest('button,.tab,.tab-add,.tab-grp-chip,.tab-grp-hub-btn,.win-btn,.win-ctrls,input,select,textarea,a'));
   tb.addEventListener('mousedown',(e)=>{
     if(e.button!==0 || isInteractive(e.target)) return;
     const sx=e.screenX, sy=e.screenY;
@@ -12554,10 +13630,11 @@ $('#zenBtn').onclick=toggleZen;
 
 /* ---------- Kısayollar ---------- */
 function cycleTab(dir){
-  if(openTabs.length<2)return;
-  const i=openTabs.indexOf(active);
-  const next=(i+dir+openTabs.length)%openTabs.length;
-  openPage(openTabs[next]);
+  const vis=getVisibleTabs();
+  if(vis.length<2)return;
+  const i=vis.indexOf(active);
+  const next=(i===-1?0:(i+dir+vis.length)%vis.length);
+  openPage(vis[next]);
 }
 document.addEventListener('keydown',e=>{
   if(e.key==='BrowserBack'||(e.altKey&&!e.ctrlKey&&!e.metaKey&&e.key==='ArrowLeft')){
@@ -12592,6 +13669,7 @@ document.addEventListener('keydown',e=>{
   }
   if(e.key==='Tab'&&e.shiftKey&&!e.ctrlKey&&isAI(active)){e.preventDefault();cycleMode(active);return;}
   if(e.key==='Escape'){
+    if(typeof closeTabGroupPopovers==='function'&&closeTabGroupPopovers()) return;
     if($('#notionTreeMenu')?.classList.contains('show')){ closeNotionTreeMenu(); return; }
     if(notionState.slashOpen){ closeNotionSlash(); return; }
     if(notionState.activeMathChip){ closeInlineMathPop(); return; }
@@ -12616,8 +13694,9 @@ document.addEventListener('keydown',e=>{
   if(e.altKey&&!e.ctrlKey&&!e.shiftKey&&(e.key==='n'||e.key==='N')){e.preventDefault();openNewNoteModal();return;}
   if((e.ctrlKey||e.altKey)&&!e.shiftKey&&/^[1-9]$/.test(e.key)){
     e.preventDefault();
+    const vis=getVisibleTabs();
     const n=+e.key;
-    const target=(n===9&&openTabs.length>9)?openTabs[openTabs.length-1]:openTabs[n-1];
+    const target=(n===9&&vis.length>9)?vis[vis.length-1]:vis[n-1];
     if(target)openPage(target);
     return;
   }
@@ -14472,6 +15551,7 @@ async function hydrateUiState(){
     });
     UI_SYNC_KEYS.forEach(k=>{
       if(k===CLOSED_WINS_KEY&&_closedWinsDirty) return;
+      if(k===TAB_GROUPS_KEY&&_tabGroupsDirty) return;
       if(typeof srv[k]==='string') localStorage.setItem(k,srv[k]);
     });
     let _hasWinTheme=false; try{ _hasWinTheme=!!sessionStorage.getItem('agydesk_win_theme'); }catch(e){}
@@ -14527,11 +15607,24 @@ async function hydrateUiState(){
         }
       }catch(e){}
     }
-    if(_bootNeedServerClosedWin&&typeof srv[CLOSED_WINS_KEY]==='string'){
-      _bootNeedServerClosedWin=false;
-      try{ sessionStorage.removeItem(TAB_STORE_KEY); }catch(e){}
-      if(restoreSessionTabs()) initNavHistory();
-      else saveSessionTabs(false);
+    if(_bootNeedServerGroups&&!_tabGroupsDirty){
+      _bootNeedServerGroups=false;
+      let srvGroups=[];
+      let srvExtras=[];
+      if(typeof srv[TAB_GROUPS_KEY]==='string'){
+        try{ const p=JSON.parse(srv[TAB_GROUPS_KEY]); if(Array.isArray(p)) srvGroups=p; }catch(e){}
+      }else if(typeof srv[CLOSED_WINS_KEY]==='string'){
+        try{
+          const lst=JSON.parse(srv[CLOSED_WINS_KEY]);
+          if(Array.isArray(lst)&&lst[0]&&lst[0].p&&Array.isArray(lst[0].p.openTabs)){
+            srvExtras=lst[0].p.openTabs.filter(t=>isPersistableGroupTab(t,false));
+          }
+        }catch(e){}
+      }
+      if(srvGroups.length||srvExtras.length){
+        mergeExtraTabsIntoSavedStore(srvGroups,srvExtras);
+        renderTabs();
+      }
     }else if(String(active).startsWith('note:')&&$('#doc')){
       restoreMainScroll(active);
     }
