@@ -2730,6 +2730,132 @@ fn perform_vault_move(
     Ok(new_rel)
 }
 
+pub fn rename_item(rel: &str, new_name_raw: &str) -> Result<Value, String> {
+    let clean_src = strip_alanlar_prefix(strip_split_prefix(&clean_rel_str(rel)));
+    if clean_src.is_empty() {
+        return Err("Yeniden adlandırılacak dosya belirtilmedi".to_string());
+    }
+    let src = safe_path(&clean_src)?;
+    if !src.exists() {
+        return Err(format!("Dosya bulunamadı: {}", clean_src));
+    }
+    if src.is_dir() {
+        return Err("Klasör yeniden adlandırma bu uçtan desteklenmiyor".to_string());
+    }
+    let old_name = src
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "Geçersiz dosya adı".to_string())?
+        .to_string();
+    let old_ext = src
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| format!(".{}", e))
+        .unwrap_or_default();
+
+    let trimmed = new_name_raw.trim().trim_end_matches('.');
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        return Err("Dosya adı boş olamaz".to_string());
+    }
+    if trimmed
+        .chars()
+        .any(|c| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control())
+    {
+        return Err("Dosya adında geçersiz karakter var ( / \\ : * ? \" < > | )".to_string());
+    }
+
+    let final_name = if !old_ext.is_empty()
+        && !trimmed.to_lowercase().ends_with(&old_ext.to_lowercase())
+    {
+        format!("{}{}", trimmed, old_ext)
+    } else {
+        trimmed.to_string()
+    };
+
+    let new_stem = Path::new(&final_name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(&final_name)
+        .to_string();
+
+    if final_name == old_name {
+        return Ok(json!({
+            "old_rel": clean_src,
+            "new_rel": clean_src,
+            "old_name": old_name,
+            "new_name": final_name,
+            "title": new_stem,
+            "renamed": false,
+            "unchanged": true
+        }));
+    }
+
+    let parent_dir = src
+        .parent()
+        .ok_or_else(|| "Üst klasör çözülemedi".to_string())?;
+    let dst = parent_dir.join(&final_name);
+    let same_ci = old_name.to_lowercase() == final_name.to_lowercase();
+    if !same_ci && dst.exists() {
+        return Err(format!("Bu klasörde '{}' zaten mevcut", final_name));
+    }
+
+    if same_ci {
+        let tmp = parent_dir.join(format!(
+            ".agydesk_ren_{}_{}",
+            std::process::id(),
+            final_name
+        ));
+        fs::rename(&src, &tmp).map_err(|e| format!("Yeniden adlandırma hatası: {}", e))?;
+        if let Err(e) = fs::rename(&tmp, &dst) {
+            let _ = fs::rename(&tmp, &src);
+            return Err(format!("Yeniden adlandırma hatası: {}", e));
+        }
+    } else {
+        fs::rename(&src, &dst).map_err(|e| format!("Yeniden adlandırma hatası: {}", e))?;
+    }
+
+    let parent_rel = clean_src
+        .rsplit_once('/')
+        .map(|(p, _)| p.to_string())
+        .unwrap_or_default();
+    let new_rel = if parent_rel.is_empty() {
+        final_name.clone()
+    } else {
+        format!("{}/{}", parent_rel, final_name)
+    };
+
+    mirror_move_path(&clean_src, &new_rel);
+
+    let mut cfg = load_spaces_cfg();
+    let parent_key = if parent_rel.is_empty() {
+        "__root_docs__".to_string()
+    } else {
+        parent_rel.clone()
+    };
+    if let Some(list) = cfg.tree_order.get_mut(&parent_key) {
+        for item in list.iter_mut() {
+            if item == &old_name {
+                *item = final_name.clone();
+            }
+        }
+    }
+    if parent_rel.is_empty() {
+        if let Some(scope) = cfg.root_doc_spaces.remove(&old_name) {
+            cfg.root_doc_spaces.insert(final_name.clone(), scope);
+        }
+    }
+    let _ = save_spaces_cfg(&cfg);
+
+    Ok(json!({
+        "old_rel": clean_src,
+        "new_rel": new_rel,
+        "old_name": old_name,
+        "new_name": final_name,
+        "title": new_stem,
+        "renamed": true
+    }))
+}
+
 pub fn move_item(src_rel: &str, target_rel: &str, position: &str) -> Result<Value, String> {
     let clean_src = strip_split_prefix(&clean_rel_str(src_rel)).to_string();
     let clean_target = strip_split_prefix(&clean_rel_str(target_rel)).to_string();

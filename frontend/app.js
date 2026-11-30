@@ -2137,7 +2137,13 @@ function remapMovedState(oldRel,newRel){
   if(typeof pdfSlotMap!=='undefined'){
     for(const [k,slot] of [...pdfSlotMap.entries()]){
       const nk=remapId(k);
-      if(nk!==k){ slot.remove(); pdfSlotMap.delete(k); }
+      if(nk!==k){ disposePdfSlot(slot); pdfSlotMap.delete(k); }
+    }
+  }
+  if(typeof noteDomCache!=='undefined'){
+    for(const k of [...noteDomCache.keys()]){
+      const nk=remapId(k);
+      if(nk!==k) noteDomCache.delete(k);
     }
   }
 }
@@ -2206,6 +2212,76 @@ async function moveTreeItem(srcRel,targetRel,position='into',opts={}){
   }catch(e){
     toast('⚠️ '+(e.message||'Taşıma başarısız'));
   }
+}
+async function renameVaultFile(rel,newName,opts={}){
+  const res=await api('/api/vault/rename',{rel,new_name:newName});
+  if(res.unchanged) return res;
+  if(res.renamed&&res.old_rel&&res.new_rel&&res.old_rel!==res.new_rel){
+    remapMovedState(res.old_rel,res.new_rel);
+    if(!opts.skipUndo){
+      const oldName=res.old_name||res.old_rel.split('/').pop();
+      pushAppUndo({
+        label:`"${res.new_name}" yeniden adlandırma`,
+        undo:async()=>{ await renameVaultFile(res.new_rel,oldName,{skipUndo:true}); },
+        redo:async()=>{ await renameVaultFile(res.old_rel,res.new_name,{skipUndo:true}); }
+      });
+    }
+    await loadVault();
+    renderTabs();
+    renderMain();
+    toast(`✏️ "${res.title||res.new_name}" olarak yeniden adlandırıldı${opts.skipUndo?'':' (Ctrl+Z: Geri al)'}`);
+  }
+  return res;
+}
+function startInlineFileRename(el,rel){
+  if(!el||!rel||el.dataset.renaming==='1') return;
+  const origText=el.textContent||'';
+  el.dataset.renaming='1';
+  const inp=document.createElement('input');
+  inp.type='text';
+  inp.className='inline-rename-inp';
+  inp.value=origText;
+  inp.spellcheck=false;
+  const w=Math.max(140,Math.min(340,(el.offsetWidth||160)+48));
+  inp.style.width=w+'px';
+  el.style.display='none';
+  el.parentNode.insertBefore(inp,el.nextSibling);
+  inp.focus();
+  inp.select();
+  let done=false;
+  const restore=()=>{
+    if(inp.parentNode) inp.remove();
+    el.style.display='';
+    delete el.dataset.renaming;
+  };
+  const cancel=()=>{
+    if(done) return;
+    done=true;
+    restore();
+  };
+  const commit=async()=>{
+    if(done) return;
+    done=true;
+    const val=inp.value.trim();
+    if(!val||val===origText){
+      restore();
+      return;
+    }
+    inp.disabled=true;
+    try{
+      await renameVaultFile(rel,val);
+    }catch(e){
+      toast('⚠️ '+(e.message||'Yeniden adlandırma başarısız'));
+      restore();
+    }
+  };
+  inp.addEventListener('keydown',e=>{
+    e.stopPropagation();
+    if(e.key==='Enter'){ e.preventDefault(); commit(); }
+    else if(e.key==='Escape'){ e.preventDefault(); cancel(); }
+  });
+  inp.addEventListener('blur',()=>{ commit(); });
+  inp.addEventListener('click',e=>e.stopPropagation());
 }
 function renderTree(){
   const root=$('#tree'); root.innerHTML='';
@@ -3913,19 +3989,137 @@ function saveChatMsgToNotebook(sessId,idx,btn){
   toast('🔖 Kayıtlara kaydedildi');
 }
 let _speakingBtn=null;
-function speakChatMsg(sessId,idx,btn){
-  if(!('speechSynthesis' in window)){ toast('Sesli okuma bu tarayıcıda desteklenmiyor'); return; }
-  const wasOn=btn&&btn.classList.contains('on');
-  window.speechSynthesis.cancel();
+let _ttsAudio=null;
+let _ttsAbort=null;
+let _ttsRunId=0;
+function stopChatSpeech(){
+  _ttsRunId++;
+  if(_ttsAbort){ try{ _ttsAbort.abort(); }catch(_){} _ttsAbort=null; }
+  if(_ttsAudio){
+    try{ _ttsAudio.pause(); }catch(_){}
+    if(_ttsAudio._blobUrl){ try{ URL.revokeObjectURL(_ttsAudio._blobUrl); }catch(_){} }
+    _ttsAudio=null;
+  }
+  if('speechSynthesis' in window){ try{ window.speechSynthesis.cancel(); }catch(_){} }
   if(_speakingBtn){ _speakingBtn.classList.remove('on'); _speakingBtn=null; }
+}
+function cleanTextForSpeech(raw){
+  return String(raw||'')
+    .replace(/```[\s\S]*?```/g,'. ')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g,'$1')
+    .replace(/https?:\/\/\S+/g,' ')
+    .replace(/file:\/\/\/\S+/g,' ')
+    .replace(/[A-Za-z]:\\[^\s,.;:)]+/g,' ')
+    .replace(/\$\$[\s\S]*?\$\$/g,' ')
+    .replace(/\$[^$\n]+\$/g,' ')
+    .replace(/^\s*\|?[\s:-]+\|[\s|:-]*$/gm,' ')
+    .replace(/\|/g,', ')
+    .replace(/^[ \t]*#{1,6}\s+/gm,'')
+    .replace(/^[ \t]*[-*+•▪▸►]\s+/gm,'')
+    .replace(/[*_`~>#]/g,' ')
+    .replace(/[→←↔⇒⇐✓✗✕✔✦✨📌📋📎📄📊📘📗🖼🎬🔍✎⚡↗◐🔒🔓🗑🔖🖨]/g,' ')
+    .replace(/\r?\n+/g,'. ')
+    .replace(/\.{2,}/g,'.')
+    .replace(/\s+([,.;:!?])/g,'$1')
+    .replace(/\s{2,}/g,' ')
+    .trim();
+}
+function splitTtsChunks(text,maxLen=460){
+  const sents=text.split(/(?<=[.!?…])\s+/).map(s=>s.trim()).filter(Boolean);
+  const chunks=[];
+  let cur='';
+  for(const s of sents){
+    if(s.length>maxLen){
+      if(cur){ chunks.push(cur); cur=''; }
+      const parts=s.split(/(?<=[,;:])\s+/);
+      let sub='';
+      for(const p of parts){
+        if((sub+' '+p).trim().length>maxLen){
+          if(sub) chunks.push(sub.trim());
+          sub=p;
+        }else sub=(sub?sub+' ':'')+p;
+      }
+      if(sub) chunks.push(sub.trim());
+      continue;
+    }
+    if((cur+' '+s).trim().length>maxLen){
+      if(cur) chunks.push(cur);
+      cur=s;
+    }else{
+      cur=cur?(cur+' '+s):s;
+    }
+  }
+  if(cur) chunks.push(cur);
+  return chunks;
+}
+async function fetchTtsBlobUrl(text,signal){
+  const r=await fetch(BASE+'/api/tts',{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({text,voice:'tr-TR-EmelNeural',rate:'+0%'}),
+    signal
+  });
+  if(!r.ok) throw new Error('TTS HTTP '+r.status);
+  const blob=await r.blob();
+  return URL.createObjectURL(blob);
+}
+async function speakChatMsg(sessId,idx,btn){
+  const wasOn=btn&&btn.classList.contains('on');
+  stopChatSpeech();
   if(wasOn) return;
-  const raw=extractMsgText(sessId,idx).replace(/```[\s\S]*?```/g,' kod bloğu ').replace(/[#*`>_~]/g,' ').trim();
-  if(!raw) return;
-  const u=new SpeechSynthesisUtterance(raw);
-  u.lang='tr-TR';
-  u.onend=u.onerror=()=>{ if(_speakingBtn){ _speakingBtn.classList.remove('on'); _speakingBtn=null; } };
+  const clean=cleanTextForSpeech(extractMsgText(sessId,idx));
+  if(!clean){ toast('Okunacak metin bulunamadı'); return; }
+  const chunks=splitTtsChunks(clean,460);
+  if(!chunks.length) return;
+  const runId=_ttsRunId;
+  const ac=new AbortController();
+  _ttsAbort=ac;
   if(btn){ btn.classList.add('on'); _speakingBtn=btn; }
-  window.speechSynthesis.speak(u);
+
+  const playUrl=(url)=>new Promise((resolve,reject)=>{
+    if(runId!==_ttsRunId){ URL.revokeObjectURL(url); resolve(false); return; }
+    const a=new Audio(url);
+    a._blobUrl=url;
+    _ttsAudio=a;
+    const cleanup=()=>{
+      if(a._blobUrl){ try{ URL.revokeObjectURL(a._blobUrl); }catch(_){} a._blobUrl=null; }
+      if(_ttsAudio===a) _ttsAudio=null;
+    };
+    a.onended=()=>{ cleanup(); resolve(true); };
+    a.onerror=()=>{ cleanup(); reject(new Error('Ses oynatılamadı')); };
+    a.play().catch(err=>{ cleanup(); reject(err); });
+  });
+
+  try{
+    let nextPromise=fetchTtsBlobUrl(chunks[0],ac.signal);
+    for(let i=0;i<chunks.length;i++){
+      if(runId!==_ttsRunId) return;
+      const url=await nextPromise;
+      if(runId!==_ttsRunId){ URL.revokeObjectURL(url); return; }
+      nextPromise=(i+1<chunks.length)?fetchTtsBlobUrl(chunks[i+1],ac.signal):null;
+      const ok=await playUrl(url);
+      if(!ok) return;
+    }
+    if(runId===_ttsRunId) stopChatSpeech();
+  }catch(e){
+    if(runId!==_ttsRunId||e?.name==='AbortError') return;
+    stopChatSpeech();
+    if('speechSynthesis' in window){
+      const voices=window.speechSynthesis.getVoices()||[];
+      const trVoice=voices.find(v=>/^tr/i.test(v.lang||''));
+      if(!trVoice){
+        toast('⚠️ Türkçe nöral ses şu an erişilemiyor (çevrimdışı veya sunucu yeniden başlatılmadı)');
+        return;
+      }
+      const u=new SpeechSynthesisUtterance(clean);
+      u.voice=trVoice; u.lang='tr-TR'; u.rate=0.95;
+      u.onend=u.onerror=()=>stopChatSpeech();
+      if(btn){ btn.classList.add('on'); _speakingBtn=btn; }
+      window.speechSynthesis.speak(u);
+    }else{
+      toast('⚠️ Sesli okuma başlatılamadı');
+    }
+  }
 }
 function printChatMsg(sessId,idx){
   const s=ai[sessId], m=s&&s.msgs&&s.msgs[idx];
@@ -6403,8 +6597,8 @@ async function renderVaultNote(m,id){
     slot.dataset.pdfId=id;
     slot.innerHTML=`<div class="pdf-studio">
       <div class="pdf-bar">
-        <div class="pdf-title-wrap" title="${p.folder||''} · ${rel}">
-          <span>📄</span><b>${p.t}</b>
+        <div class="pdf-title-wrap" title="${escAttr((p.folder||'')+' · '+rel)}">
+          <span>📄</span><b class="doc-title-edit" title="İsmi değiştirmek için tıkla" onclick="startInlineFileRename(this,'${escAttr(rel)}')">${escHtml(p.t)}</b>
         </div>
         <span class="pdf-badge pdf-meta-badge">${st.totalPages?`${st.totalPages} sayfa`:'PDF Stüdyosu'}</span>
 
@@ -6496,7 +6690,7 @@ async function renderVaultNote(m,id){
     slot.dataset.pdfId=id;
     slot.innerHTML=`<div class="pdf-studio">
       <div class="pdf-bar">
-        <div class="pdf-title-wrap" title="${p.folder||''} · ${rel}"><span>📊</span><b>${p.t}</b></div>
+        <div class="pdf-title-wrap" title="${escAttr((p.folder||'')+' · '+rel)}"><span>📊</span><b class="doc-title-edit" title="İsmi değiştirmek için tıkla" onclick="startInlineFileRename(this,'${escAttr(rel)}')">${escHtml(p.t)}</b></div>
         <span class="pdf-badge pptx-meta-badge">Sunum · PDF Görünümü</span>
         <span style="flex:1"></span>
         <div class="pdf-dd" title="Okuma Modu">
@@ -6576,7 +6770,7 @@ async function renderVaultNote(m,id){
     const filtCls=st.filter==='night'?'night':(st.filter==='sepia'?'sepia':'');
     m.innerHTML=`<div class="pdf-studio">
       <div class="pdf-bar">
-        <div class="pdf-title-wrap"><span>🖼</span><b>${p.t}</b></div>
+        <div class="pdf-title-wrap" title="${escAttr((p.folder||'')+' · '+rel)}"><span>🖼</span><b class="doc-title-edit" title="İsmi değiştirmek için tıkla" onclick="startInlineFileRename(this,'${escAttr(rel)}')">${escHtml(p.t)}</b></div>
         <span class="pdf-badge">${p.folder||''}</span>
         <div class="pdf-grp">
           <button onclick="const s=getPdfState('${id}');s.imgZoom=Math.max(25,(s.imgZoom||100)-25);renderMain()">−</button>
@@ -6627,7 +6821,7 @@ async function renderVaultNote(m,id){
     slot.dataset.pdfId=id;
     slot.innerHTML=`<div class="pdf-studio">
       <div class="pdf-bar">
-        <div class="pdf-title-wrap" title="${escAttr((p.folder||'')+' · '+rel)}"><span style="display:inline-flex;align-items:center;color:var(--cu)">${svgIcon('🎬')}</span><b>${escHtml(p.t)}</b></div>
+        <div class="pdf-title-wrap" title="${escAttr((p.folder||'')+' · '+rel)}"><span style="display:inline-flex;align-items:center;color:var(--cu)">${svgIcon('🎬')}</span><b class="doc-title-edit" title="İsmi değiştirmek için tıkla" onclick="startInlineFileRename(this,'${safeRel}')">${escHtml(p.t)}</b></div>
         <span class="pdf-badge">${escHtml(p.folder||'Video')}</span>
         <span style="flex:1"></span>
         <button class="hb" onclick="openExternalTarget(null,'${safeRel}')" title="Varsayılan video oynatıcıda aç">↗ Uygulamada Aç</button>
@@ -6658,7 +6852,7 @@ async function renderVaultNote(m,id){
     const modeMeta={normal:{ic:'☀',lbl:'Orijinal'},night:{ic:'🌙',lbl:'Gece'},sepia:{ic:'📜',lbl:'Sepya'}}[st.filter||'normal']||{ic:'☀',lbl:'Orijinal'};
     m.innerHTML=`<div class="pdf-studio">
       <div class="pdf-bar">
-        <div class="pdf-title-wrap" title="${p.folder||''} · ${rel}"><span>📗</span><b>${p.t}</b></div>
+        <div class="pdf-title-wrap" title="${escAttr((p.folder||'')+' · '+rel)}"><span>📗</span><b class="doc-title-edit" title="İsmi değiştirmek için tıkla" onclick="startInlineFileRename(this,'${escAttr(rel)}')">${escHtml(p.t)}</b></div>
         <span class="pdf-badge" id="xlsxMetaBadge">Excel · Tablo Görünümü</span>
         <span style="flex:1"></span>
         <div class="pdf-dd" title="Okuma Modu">
@@ -6722,7 +6916,7 @@ async function renderVaultNote(m,id){
   if(/\.(docx?)$/i.test(ext)){
     m.innerHTML=`<div class="pdf-studio">
       <div class="pdf-bar">
-        <div class="pdf-title-wrap"><span>📘</span><b>${p.t}</b></div>
+        <div class="pdf-title-wrap" title="${escAttr((p.folder||'')+' · '+rel)}"><span>📘</span><b class="doc-title-edit" title="İsmi değiştirmek için tıkla" onclick="startInlineFileRename(this,'${escAttr(rel)}')">${escHtml(p.t)}</b></div>
         <span class="pdf-badge" id="docxMetaBadge">Word Belgesi · ${p.folder||''}</span>
         <span style="flex:1"></span>
         <button class="hb" id="docxRamPdfBtn" style="border-color:var(--cu);color:var(--cu)" title="Word belgesini RAM üzerinde birebir PDF görünümünde aç">📄 Tam Görünüm (RAM PDF)</button>
@@ -6782,7 +6976,7 @@ async function renderVaultNote(m,id){
     slot.dataset.pdfId=id;
     slot.innerHTML=`<div class="pdf-studio">
       <div class="pdf-bar">
-        <div class="pdf-title-wrap" title="${p.folder||''} · ${rel}"><span>${p.i||'🌐'}</span><b>${p.t}</b></div>
+        <div class="pdf-title-wrap" title="${escAttr((p.folder||'')+' · '+rel)}"><span>${p.i||'🌐'}</span><b class="doc-title-edit" title="İsmi değiştirmek için tıkla" onclick="startInlineFileRename(this,'${escAttr(rel)}')">${escHtml(p.t)}</b></div>
         <span class="pdf-badge">${p.folder||''} · ${rel}</span>
         <span style="flex:1"></span>
         <button class="hb" onclick="const s=getPdfSlot('${id}');const f=s&&s.querySelector('iframe.html-main-frame');if(f){f.src=rawUrlForRel('${escAttr(rel)}','_t='+Date.now());}" title="HTML sayfasını baştan yükle (sıfırla)">↻ Yenile</button>
@@ -6864,7 +7058,7 @@ async function renderVaultNote(m,id){
           ?`<span class="nc-item" onclick="enterKasa('${n.kasa||p.kasa||''}','write')">📘 ${n.folder}</span>`
           :`<span class="nc-item" onclick="${(!isRootDocGlobal(n)&&n.space)?`enterSpace('${escHtml(n.space)}')`:'openKasalarHome(true)'}" title="Ortak Kök Belge çalışma alanına git">📌 ${n.folder}</span>`}
         <span>/</span>
-        <span class="nc-cur">${p.t||n.rel.split('/').pop()}</span>
+        <span class="nc-cur doc-title-edit" title="İsmi değiştirmek için tıkla" onclick="startInlineFileRename(this,'${escAttr(n.rel)}')">${escHtml(p.t||n.rel.split('/').pop())}</span>
       </div>
       <span class="notion-lock-pill ${notionState.locked?'locked':''}" id="notionLockPill" onclick="toggleNotionLock('${id}')" title="Notion tarzı kilitle / düzenlemeyi aç">
         ${notionState.locked?'🔒 Kilitli (Salt Okunur)':'🔓 Doğrudan Düzenleme Açık'}
@@ -12458,15 +12652,18 @@ const TZ_MIN=0.8, TZ_MAX=1.8;
 let curFont=localStorage.getItem('agydesk_font')||'sans';
 let curTz=parseFloat(localStorage.getItem('agydesk_tz'))||1;
 let appliedTz=null;
+let appliedFont=null;
+let appliedFullW=null;
 let fullW=localStorage.getItem('agydesk_fullw')==='1';
-const TZ_SCROLL_SEL='.main,.main .aichat,.main .sc-body,.main .pptx-stage,.main .img-studio';
-const TZ_BLK_SEL='p,h1,h2,h3,h4,h5,h6,li,tr,pre,blockquote,hr,.msg-row,.sc-msg,.out,.callout,.katex-display';
+const TZ_SCROLL_SEL='.main,.main .aichat,.main .sc-body,#chat,.main .pptx-stage,.main .img-studio';
+const TZ_BLK_SEL='p,h1,h2,h3,h4,h5,h6,li,tr,pre,blockquote,hr,.msg-row,.sc-row,.sc-msg,.out,.callout,.katex-display';
 let _tzSaveTimer=null;
 let _mainAnchor=null;
 let _mainAnchorTimer=null;
 function probeCenterAnchor(el){
   const sh=el.scrollHeight, ch=el.clientHeight;
   if(sh<=ch+4||el.scrollTop<=2) return null;
+  const atBottom=(sh-el.scrollTop-ch)<=36;
   const r=el.getBoundingClientRect();
   if(r.width<40||r.height<40) return null;
   const midY=r.top+r.height*0.5;
@@ -12479,17 +12676,21 @@ function probeCenterAnchor(el){
       offVp=cand.getBoundingClientRect().top-midY;
     }
   }
-  return {el,blk,offVp,ratio:(el.scrollTop+ch*0.5)/sh};
+  return {el,blk,offVp,atBottom,ratio:(el.scrollTop+ch*0.5)/sh};
 }
 function applyCenterAnchor(s){
   if(!s||!s.el||!s.el.isConnected) return;
   const el=s.el, sh=el.scrollHeight, ch=el.clientHeight;
   if(sh<=ch) return;
+  if(s.atBottom){
+    el.scrollTop=sh-ch;
+    return;
+  }
   if(s.blk&&s.blk.isConnected&&el.contains(s.blk)){
     const r=el.getBoundingClientRect();
     const midY=r.top+r.height*0.5;
     const newOffVp=s.blk.getBoundingClientRect().top-midY;
-    const scale=(el.classList.contains('main')||+curTz===1)?1:curTz;
+    const scale=(el.classList.contains('main')||el.id==='chat'||+curTz===1)?1:curTz;
     const dy=(newOffVp-s.offVp)/scale;
     if(Number.isFinite(dy)){
       el.scrollTop=Math.max(0,Math.min(sh-ch,el.scrollTop+dy));
@@ -12536,16 +12737,27 @@ function initMainResizeAnchor(){
 function applyTextPrefs(persist=true){
   curTz=Math.min(TZ_MAX,Math.max(TZ_MIN,Math.round(curTz*20)/20));
   const tzChanged=appliedTz!==null&&Math.abs(curTz-appliedTz)>1e-6;
-  const snaps=tzChanged?captureTzCenters():[];
+  const fontChanged=appliedFont!==null&&curFont!==appliedFont;
+  const fullWChanged=appliedFullW!==null&&fullW!==appliedFullW;
+  const layoutChanged=tzChanged||fontChanged||fullWChanged;
+  const snaps=layoutChanged?captureTzCenters():[];
   const f=FONTS.find(x=>x.id===curFont)||FONTS[0];
   document.documentElement.style.setProperty('--cfont',f.v);
   document.documentElement.style.setProperty('--tz',curTz);document.documentElement.classList.toggle('tz-on',+curTz!==1);
   document.body.classList.toggle('fw-full',fullW);
   appliedTz=curTz;
+  appliedFont=curFont;
+  appliedFullW=fullW;
   if(snaps.length){
     restoreTzCenters(snaps);
     const main=document.querySelector('.main');
     if(main) _mainAnchor=probeCenterAnchor(main);
+    if(fontChanged&&document.fonts&&document.fonts.ready){
+      const targetFont=curFont;
+      document.fonts.ready.then(()=>{
+        if(curFont===targetFont) restoreTzCenters(snaps);
+      });
+    }
   }
   if(persist){
     clearTimeout(_tzSaveTimer);
@@ -14013,20 +14225,21 @@ function initNoteContextMenu(){
     // 2. Üst hızlı düzenleme şeridi (Kes / Kopyala / Yapıştır / Tümünü Seç)
     const quickBar=document.createElement('div');
     quickBar.className='agy-ctx-quick';
+    const qSvg=(paths)=>`<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="display:block;margin:auto">${paths}</svg>`;
     const quickActs=[
-      {icon:'✂',title:'Kes (Ctrl+X)',disabled:!(editable&&hasSel),fn:()=>document.execCommand('cut')},
-      {icon:'📋',title:'Kopyala (Ctrl+C)',disabled:!hasSel,fn:()=>{ copyTxt(sel); toast('✓ Kopyalandı'); }},
-      {icon:'📌',title:'Yapıştır (Ctrl+V)',disabled:!editable,fn:()=>{
+      {svg:qSvg('<circle cx="4.5" cy="4.5" r="2"/><circle cx="4.5" cy="11.5" r="2"/><path d="M6.2 5.7L13.5 11.5M6.2 10.3L13.5 4.5"/>'),title:'Kes (Ctrl+X)',disabled:!(editable&&hasSel),fn:()=>document.execCommand('cut')},
+      {svg:qSvg('<rect x="5.5" y="5.5" width="8" height="8.5" rx="1.4"/><path d="M3.5 10.5H3a1.2 1.2 0 0 1-1.2-1.2V3A1.2 1.2 0 0 1 3 1.8h6.3A1.2 1.2 0 0 1 10.5 3v.5"/>'),title:'Kopyala (Ctrl+C)',disabled:!hasSel,fn:()=>{ copyTxt(sel); toast('✓ Kopyalandı'); }},
+      {svg:qSvg('<path d="M5.5 3H4a1.3 1.3 0 0 0-1.3 1.3v8.9A1.3 1.3 0 0 0 4 14.5h8a1.3 1.3 0 0 0 1.3-1.3V4.3A1.3 1.3 0 0 0 12 3h-1.5"/><rect x="5.5" y="1.5" width="5" height="2.8" rx="1"/><path d="M5.5 7.5h5M5.5 10.5h3.5"/>'),title:'Yapıştır (Ctrl+V)',disabled:!editable,fn:()=>{
         if(navigator.clipboard&&navigator.clipboard.readText){
           navigator.clipboard.readText().then(t=>{ if(t) document.execCommand('insertText',false,t); }).catch(()=>document.execCommand('paste'));
         }else document.execCommand('paste');
       }},
-      {icon:'☑',title:'Tümünü Seç (Ctrl+A)',disabled:false,fn:()=>selectNoteContent(editable)}
+      {svg:qSvg('<rect x="2.2" y="2.2" width="11.6" height="11.6" rx="2" stroke-dasharray="2.5 2"/><path d="M5.2 8.2l1.8 1.8 3.8-4"/>'),title:'Tümünü Seç (Ctrl+A)',disabled:false,fn:()=>selectNoteContent(editable)}
     ];
     quickActs.forEach(qa=>{
       const b=document.createElement('button');
       b.type='button'; b.className='agy-ctx-qbtn'+(qa.disabled?' disabled':'');
-      b.disabled=!!qa.disabled; b.title=qa.title; b.textContent=qa.icon;
+      b.disabled=!!qa.disabled; b.title=qa.title; b.innerHTML=qa.svg;
       b.onclick=()=>{ if(!qa.disabled){ hide(); qa.fn(); } };
       quickBar.appendChild(b);
     });
