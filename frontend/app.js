@@ -717,6 +717,30 @@ function revealTargetFolder(ev,target){
   if(ev&&ev.type==='contextmenu') return true;
   return openExternalTarget(null,target,true);
 }
+function resolveVaultAssetInPages(s,base){
+  if(!s||s.startsWith('.')||/^Alanlar\//i.test(s)||/^(https?:\/\/|[A-Za-z]:\/)/i.test(s)) return s;
+  if(typeof pages==='undefined'||!pages) return s;
+  if(pages['note:'+s]) return pages['note:'+s].rel||s;
+  const low=s.toLowerCase();
+  const vals=Object.values(pages);
+  const exact=vals.find(p=>p&&p.rel&&p.rel.toLowerCase()===low);
+  if(exact) return exact.rel;
+  const parts=s.split('/');
+  const baseName=parts[parts.length-1].toLowerCase();
+  const baseKasa=(base?String(base).split('/')[0]:'')||(typeof currentKasa!=='undefined'&&currentKasa&&currentKasa!=='all'?currentKasa:'');
+  const targetKasa=parts.length>1?parts[0]:baseKasa;
+  if(parts.length>1){
+    const tail='/'+parts.slice(1).join('/').toLowerCase();
+    const byKasaTail=vals.find(p=>p&&p.rel&&(p.kasa===targetKasa||p.rel.toLowerCase().startsWith(targetKasa.toLowerCase()+'/'))&&p.rel.toLowerCase().endsWith(tail));
+    if(byKasaTail) return byKasaTail.rel;
+  }
+  if(targetKasa){
+    const byKasaBase=vals.find(p=>p&&p.rel&&(p.kasa===targetKasa||p.rel.toLowerCase().startsWith(targetKasa.toLowerCase()+'/'))&&p.rel.split('/').pop().toLowerCase()===baseName);
+    if(byKasaBase) return byKasaBase.rel;
+  }
+  const byAnyBase=vals.find(p=>p&&p.rel&&p.rel.split('/').pop().toLowerCase()===baseName);
+  return byAnyBase?byAnyBase.rel:s;
+}
 function normalizeVaultAssetRel(target,base){
   let s=String(target||'').trim();
   if(!s) return '';
@@ -736,12 +760,12 @@ function normalizeVaultAssetRel(target,base){
     s=s.startsWith('../')?s.slice(3):s.slice(2);
   }
   s=s.replace(/^(?:AgyDesk_Dokuman|AgyDesk_Notlar)\//i,'').replace(/^\/+/,'');
-  if(base&&s&&!s.startsWith(base+'/')&&!/^[A-Za-z]:\//.test(s)){
+  if(base&&s&&!s.startsWith(base+'/')&&!/^[A-Za-z]:\//.test(s)&&!s.startsWith('.')&&!/^Alanlar\//i.test(s)){
     const firstSeg=s.split('/')[0];
     const isKasa=(typeof kasalarData!=='undefined'&&Array.isArray(kasalarData)&&kasalarData.some(k=>k.key===firstSeg))||firstSeg===base.split('/')[0];
     if(!isKasa) s=base+'/'+s;
   }
-  return s;
+  return resolveVaultAssetInPages(s,base);
 }
 function mdToHtml(md,base){
   const mathBlocks=[], codeBlocks=[];
@@ -750,7 +774,7 @@ function mdToHtml(md,base){
   const escAttr=str=>String(str||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   const resolveRel=t=>normalizeVaultAssetRel(t,base);
   const imgPh=(t,alt)=>{
-    t=String(t).trim(); const e=p=>'/api/raw/'+encodeURI(p);
+    t=String(t).trim(); const e=p=>rawUrlForRel(p);
     const cleanT=normalizeVaultAssetRel(t,'');
     const rel=resolveRel(t);
     const isHttp=/^https?:\/\//i.test(rel);
@@ -884,13 +908,14 @@ function mdToHtml(md,base){
   out=out.replace(/@@MATH_(\d+)@@/g,(_,i)=>{
     const b=mathBlocks[+i];
     if(window.katex){
-      try{return katex.renderToString(b.m,{displayMode:b.d,throwOnError:false});}catch(e){}
+      try{return katex.renderToString(b.m,{displayMode:b.d,throwOnError:false,macros:KATEX_MACROS});}catch(e){}
     }
     return b.d?`<div class="math">${b.m}</div>`:`<code style="color:var(--cu)">${b.m}</code>`;
   });
   out=out.replace(/@@CODE_(\d+)@@/g,(_,i)=>codeBlocks[+i]);
   return out;
 }
+const KATEX_MACROS={'\\dddot':'\\overset{\\dots}{#1}','\\ddddot':'\\overset{\\dots\\!.}{#1}'};
 let openTabs=['kasalar'], active='kasalar';
 let checkedSources=new Set();
 const WIN_ID=(()=>{
@@ -929,6 +954,7 @@ const AI_META_KEY='agydesk_ai_meta_v1';
 const AI_DRAWER_KEY='agydesk_ai_drawer_v1';
 const UI_SYNC_KEYS=[
   'agydesk_theme',
+  'agydesk_theme_pack',
   TAB_STORE_KEY,
   LAST_CLOSED_WIN_KEY,
   CLOSED_WINS_KEY,
@@ -4130,6 +4156,18 @@ function openTabGroupEditor(gid,anchorEl){
   setTimeout(()=>{ inp.focus(); inp.select(); },20);
 }
 
+function refreshTabGroupEnds(container){
+  if(!container) return;
+  const tabs=[...container.querySelectorAll('.tab')];
+  tabs.forEach(el=>{
+    el.classList.remove('grp-end');
+    if(!el.classList.contains('in-group')) return;
+    const nx=el.nextElementSibling;
+    if(!nx||!nx.classList.contains('tab')||!nx.classList.contains('in-group')||nx.dataset.groupId!==el.dataset.groupId){
+      el.classList.add('grp-end');
+    }
+  });
+}
 function renderTabs(){
   syncWindowTitle();
   ensureTabBarHoverListeners();
@@ -4144,15 +4182,26 @@ function renderTabs(){
   }
   t.ondragover=null;
   t.ondrop=null;
-  // Sol üstte kompakt ⊞ Sekme Grupları butonu (kayıtlı tüm gruplar + Önceki Oturum üst barı kaplamadan burada durur)
+  // Sol üstte 24×24 canlı renk-mozaik ⊞ Sekme Grupları butonu (4 kare gerçek grup renkleriyle dolar, sıfır yatay şişkinlik)
   const allGrps=getAllKnownGroups();
   if(allGrps.length||openTabs.some(x=>x!=='kasalar')){
     const hubBtn=document.createElement('button');
     hubBtn.type='button';
     hubBtn.className='tab-grp-hub-btn'+(allGrps.length?' has-grps':'');
-    hubBtn.title=allGrps.length?`Sekme Grupları (${allGrps.length}) · Tıkla: Aç / Yeni Pencerede Aç / Düzenle`:'Sekme Grupları · Yeni grup oluştur';
-    const dotPreview=allGrps.slice(0,3).map(g=>`<span class="tghb-d" style="background:${tabGroupColorHex(g.color)}"></span>`).join('');
-    hubBtn.innerHTML=`<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="5" height="5" rx="1.2"/><rect x="9" y="2" width="5" height="5" rx="1.2"/><rect x="2" y="9" width="5" height="5" rx="1.2"/><rect x="9" y="9" width="5" height="5" rx="1.2"/></svg>${allGrps.length?`<span class="tghb-dots">${dotPreview}</span><span class="tghb-cnt">${allGrps.length}</span>`:''}`;
+    const grpNames=allGrps.slice(0,5).map(g=>String(g.title||'Adsız').trim()||'Adsız').join(', ');
+    hubBtn.title=allGrps.length?`Sekme Grupları (${allGrps.length}): ${grpNames}${allGrps.length>5?'…':''} · Tıkla: Yönet`:'Sekme Grupları · Yeni grup oluştur';
+    const cells=[[1.5,1.5],[9,1.5],[1.5,9],[9,9]];
+    const mosaicRects=cells.map(([x,y],i)=>{
+      if(!allGrps.length){
+        return `<rect x="${x}" y="${y}" width="5.5" height="5.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.45"/>`;
+      }
+      const g=allGrps[i];
+      return g
+        ? `<rect x="${x}" y="${y}" width="5.5" height="5.5" rx="1.6" fill="${tabGroupColorHex(g.color)}"/>`
+        : `<rect x="${x}" y="${y}" width="5.5" height="5.5" rx="1.6" fill="currentColor" opacity="0.22"/>`;
+    }).join('');
+    const overflowBadge=allGrps.length>4?`<span class="tghb-badge">${allGrps.length}</span>`:'';
+    hubBtn.innerHTML=`<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">${mosaicRects}</svg>${overflowBadge}`;
     hubBtn.onclick=e=>{
       e.stopPropagation();
       openTabGroupsHub(hubBtn);
@@ -4424,6 +4473,7 @@ function renderTabs(){
           }else{
             t.insertBefore(d,swapTarget);
           }
+          refreshTabGroupEnds(t);
           const offsetDelta=d.offsetLeft-oldSelfOffset;
           dragBaseX+=offsetDelta;
           d.style.transform=`translateX(${ev.clientX-dragBaseX}px)`;
@@ -4500,6 +4550,7 @@ function renderTabs(){
     d.onauxclick=e=>{ if(e.button===1){e.preventDefault();closeTab(id);} };
     t.appendChild(d);
   });
+  refreshTabGroupEnds(t);
   const a=document.createElement('div');a.className='tab-add';a.title='Yeni boş sekme (Ctrl+T)';a.textContent='＋';
   a.onclick=()=>{
     newBlankTab();
@@ -5380,7 +5431,7 @@ function printChatMsg(sessId,idx){
   doc.close();
   setTimeout(()=>{ try{ frame.contentWindow.focus(); frame.contentWindow.print(); } finally{ setTimeout(()=>frame.remove(),1500); } },250);
 }
-function upgradeLegacyHeadings(html){
+function upgradeLegacyHeadings(html,sessId=''){
   if(!html) return html;
   let out=String(html);
   if(out.includes('####')){
@@ -5391,6 +5442,41 @@ function upgradeLegacyHeadings(html){
   }
   if(out.includes('Orta tık (scroll): Uygulamada aç')){
     out=out.replace(/Orta tık \(scroll\): Uygulamada aç · Çift tıkla: Sekmede tam ekran aç/g,'Orta tık (scroll): Yeni sekmede aç · Sağ tık: Seçenekler');
+  }
+  if(out.includes('<img')&&out.includes('/api/raw/')){
+    const base=(sessId&&sessId.startsWith('src_ai__'))?sessId.slice(8):'';
+    out=out.replace(/<img\b[^>]*>/gi,tag=>{
+      const sm=tag.match(/\bsrc="([^"]+)"/i);
+      if(!sm||!sm[1].includes('/api/raw/')||sm[1].includes('/api/raw/.chat_images/')) return tag;
+      const rawSrc=sm[1].replace(/&amp;/g,'&');
+      const rel=normalizeVaultAssetRel(rawSrc,base);
+      if(!rel) return tag;
+      const nextUrl=rawUrlForRel(rel);
+      const safeUrl=escAttr(nextUrl), safeRel=escAttr(rel);
+      let next=tag.replace(/\bsrc="[^"]*"/i,`src="${safeUrl}"`);
+      if(/\bdata-rel="[^"]*"/i.test(next)) next=next.replace(/\bdata-rel="[^"]*"/i,`data-rel="${safeRel}"`);
+      if(/\bdata-alt="[^"]*"/i.test(next)) next=next.replace(/\bdata-alt="[^"]*"/i,`data-alt="${safeUrl}"`);
+      return next;
+    });
+  }
+  if((out.includes('\\dddot')||out.includes('\\ddddot'))&&typeof window!=='undefined'&&window.katex&&typeof document!=='undefined'){
+    const tmp=document.createElement('div');
+    tmp.innerHTML=out;
+    let changed=false;
+    tmp.querySelectorAll('.katex-display, .katex').forEach(el=>{
+      if(el.classList.contains('katex')&&el.parentElement&&el.parentElement.classList.contains('katex-display')) return;
+      const ann=el.querySelector('annotation[encoding="application/x-tex"]');
+      if(!ann) return;
+      const tex=ann.textContent||'';
+      if(!tex.includes('\\dddot')&&!tex.includes('\\ddddot')) return;
+      const isDisp=el.classList.contains('katex-display');
+      try{
+        const wrap=document.createElement('span');
+        wrap.innerHTML=katex.renderToString(tex,{displayMode:isDisp,throwOnError:false,macros:KATEX_MACROS});
+        if(wrap.firstChild){ el.replaceWith(wrap.firstChild); changed=true; }
+      }catch(e){}
+    });
+    if(changed) out=tmp.innerHTML;
   }
   return out;
 }
@@ -5403,7 +5489,7 @@ function renderMsgRowHtml(sessId,x,i,isStudy){
   if(x.w==='me'){
     return `<div class="${rowBase} me" data-sess="${sid}" data-idx="${i}"><div class="${clsMe}">${x.h}</div><div class="msg-act"><button type="button" class="mact" onclick="copyChatMsg('${sid}',${i},this)" title="İstem metnini kopyala">${MSG_ICONS.copy}</button><button type="button" class="mact" onclick="editChatMsg('${sid}',${i})" title="Düzenlemek için kutuya al">${MSG_ICONS.edit}</button><button type="button" class="mact" onclick="resendChatMsg('${sid}',${i})" title="Bu istemi tekrar gönder">${MSG_ICONS.retry}</button></div></div>`;
   }
-  return `<div class="${rowBase} a" data-sess="${sid}" data-idx="${i}"><div class="${clsAi}">${upgradeLegacyHeadings(x.h)}</div><div class="msg-act"><button type="button" class="mact" onclick="copyChatMsg('${sid}',${i},this)" title="Yanıtı kopyala">${MSG_ICONS.copy}</button><button type="button" class="mact" onclick="regenChatMsg('${sid}',${i})" title="Yanıtı yeniden üret">${MSG_ICONS.retry}</button><button type="button" class="mact" onclick="appendChatMsgToNote('${sid}',${i},this)" title="Açık olan nota ekle">${MSG_ICONS.note}</button><button type="button" class="mact" onclick="saveChatMsgToStudio('${sid}',${i},this)" title="Studio notlarına sabitle">${MSG_ICONS.pin}</button><button type="button" class="mact" onclick="saveChatMsgToNotebook('${sid}',${i},this)" title="Kayıtlara kaydet">${MSG_ICONS.bookmark}</button><button type="button" class="mact" onclick="speakChatMsg('${sid}',${i},this)" oncontextmenu="openTtsVoiceMenu(event,this)" title="Sesli oku / durdur (Sağ tık: ses motoru ve hız)">${MSG_ICONS.speak}</button><button type="button" class="mact" onclick="printChatMsg('${sid}',${i})" title="A4 yazdır">${MSG_ICONS.print}</button></div></div>`;
+  return `<div class="${rowBase} a" data-sess="${sid}" data-idx="${i}"><div class="${clsAi}">${upgradeLegacyHeadings(x.h,sessId)}</div><div class="msg-act"><button type="button" class="mact" onclick="copyChatMsg('${sid}',${i},this)" title="Yanıtı kopyala">${MSG_ICONS.copy}</button><button type="button" class="mact" onclick="regenChatMsg('${sid}',${i})" title="Yanıtı yeniden üret">${MSG_ICONS.retry}</button><button type="button" class="mact" onclick="appendChatMsgToNote('${sid}',${i},this)" title="Açık olan nota ekle">${MSG_ICONS.note}</button><button type="button" class="mact" onclick="saveChatMsgToStudio('${sid}',${i},this)" title="Studio notlarına sabitle">${MSG_ICONS.pin}</button><button type="button" class="mact" onclick="saveChatMsgToNotebook('${sid}',${i},this)" title="Kayıtlara kaydet">${MSG_ICONS.bookmark}</button><button type="button" class="mact" onclick="speakChatMsg('${sid}',${i},this)" oncontextmenu="openTtsVoiceMenu(event,this)" title="Sesli oku / durdur (Sağ tık: ses motoru ve hız)">${MSG_ICONS.speak}</button><button type="button" class="mact" onclick="printChatMsg('${sid}',${i})" title="A4 yazdır">${MSG_ICONS.print}</button></div></div>`;
 }
 function currentEffortLabel(){
   const found=EFFORTS.find(e=>e.id===curEffort);
@@ -5906,7 +5992,7 @@ function runMermaid(sel,force=false,onDone=null){
   if(!window.mermaid)return;
   const els=$$(sel).filter(el=>el.offsetParent!==null);
   if(!els.length)return;
-  const mTheme=(typeof curTheme!=='undefined'&&(curTheme==='eink'||curTheme==='sepia'||curTheme==='mono-light'))?'neutral':'dark';
+  const mTheme=(typeof isLightTheme==='function'&&isLightTheme())?'neutral':'dark';
   const todo=[];
   els.forEach(el=>{
     if(!el.dataset.msrc) el.dataset.msrc=el.textContent;
@@ -8914,7 +9000,7 @@ function serializeNoteBlocks(blocks,frontmatter){
 /* ---------- Inline Markdown <-> Editable DOM (With Lossless KaTeX & WikiLink Chips) ---------- */
 function renderKatexSafe(tex,displayMode=false){
   if(window.katex){
-    try{ return katex.renderToString(String(tex||'').trim(),{displayMode,throwOnError:false}); }catch(e){}
+    try{ return katex.renderToString(String(tex||'').trim(),{displayMode,throwOnError:false,macros:KATEX_MACROS}); }catch(e){}
   }
   return `<code style="color:var(--cu)">${escHtml(tex)}</code>`;
 }
@@ -10438,7 +10524,14 @@ const GCAL_KINDS={
   lecture:{id:'lecture',label:'Ders / Amfi',icon:'🏛',solid:'#8e24aa',color:'#bb9af7',bg:'#bb9af720',bd:'#bb9af788'},
   event:{id:'event',label:'Paddock & Etkinlik',icon:'🏁',solid:'#db2777',color:'#f472b6',bg:'#f472b624',bd:'#f472b688'}
 };
-const isLightTheme=()=>typeof curTheme!=='undefined'&&(curTheme==='mono-light'||curTheme==='eink'||curTheme==='sepia');
+const isLightTheme=()=>{
+  if(typeof curTheme==='undefined') return false;
+  if(typeof THEMES!=='undefined'){
+    const t=THEMES.find(x=>x.id===curTheme);
+    if(t) return t.cat==='light';
+  }
+  return curTheme==='mono-light'||curTheme==='eink'||curTheme==='sepia'||curTheme.startsWith('ergo-paper')||curTheme.startsWith('ergo-sage')||curTheme.startsWith('ergo-nordday')||curTheme.startsWith('ergo-eink');
+};
 const gcalInk=k=>(isLightTheme()?k.solid:k.color);
 
 // Sabit Haftalık EEM Ders Programı (Pzt=1 .. Cum=5)
@@ -13218,7 +13311,7 @@ function renderStudyChatBody(restoredScroll=null){
   const kObj=kasalarData.find(k=>k.key===currentKasa);
   const kName=kObj?kObj.title:'Tüm Kasalar';
   const lastMsg=s.msgs.length?s.msgs[s.msgs.length-1]:null;
-  const fastSig=`${sid}|${s.msgs.length}|${lastMsg?((lastMsg.h||'').length+':'+(lastMsg.w||'')):''}|${s.running?1:0}|${(s.streamText||'').length}|${s.step||''}|${msgs.length?0:kName+':'+n}`;
+  const fastSig=`${sid}|${s.msgs.length}|${lastMsg?((lastMsg.h||'').length+':'+(lastMsg.w||'')):''}|${s.running?1:0}|${(s.streamText||'').length}|${s.step||''}|${msgs.length?0:kName+':'+n}|${Object.keys(pages).length}`;
   if(!isInitialMount&&c._lastSig===fastSig){
     const st0=$('#scStop'); if(st0) st0.style.display=(s.running||s.pending)?'inline-flex':'none';
     if(restoredScroll) applyStudyChatScroll(c,sid,restoredScroll,false);
@@ -14033,27 +14126,85 @@ loadQuota(); loadHealth(); loadLog(); startEvents();
 
 /* ---------- Tema Yönetimi & Hızlı Seçici ---------- */
 const THEMES = [
-  { id: 'obsidian', name: 'Obsidian Kehribar', desc: 'Varsayılan karanlık odak', dot: '#e0a458', cat: 'dark' },
-  { id: 'forest', name: 'Zümrüt & Adaçayı', desc: 'Göz dinlendirici gece yeşili', dot: '#52b788', cat: 'dark' },
-  { id: 'nord', name: 'Nord Buzul Mavisi', desc: 'Soğuk & sakin gece', dot: '#88c0d0', cat: 'dark' },
-  { id: 'solarized', name: 'Solarized Gece', desc: 'Okyanus derinliği ve turkuaz', dot: '#2aa198', cat: 'dark' },
-  { id: 'tokyo', name: 'Tokyo Night', desc: 'Modern mavi-mor siber tonlar', dot: '#7aa2f7', cat: 'dark' },
-  { id: 'gruvbox', name: 'Gruvbox Retro', desc: 'Sıcak sepyamsı koyu mod', dot: '#d79921', cat: 'dark' },
-  { id: 'cyberpunk', name: 'Cyberpunk Neon', desc: 'Canlı pembe & mor kontrast', dot: '#f72585', cat: 'dark' },
-  { id: 'mono-dark', name: 'Saf Siyah-Beyaz', desc: 'Sade, Obsidian & NotebookLM tarzı', dot: '#000000', cat: 'dark' },
-  { id: 'mono-light', name: 'Saf Beyaz-Siyah (Açık)', desc: 'Sade kâğıt beyazı, siyah vurgu', dot: '#ffffff', cat: 'light' },
-  { id: 'eink', name: 'E-Ink Kağıt (Açık)', desc: 'Sıfır parlama, kitap okuma', dot: '#1b4a2c', cat: 'light' },
-  { id: 'sepia', name: 'Papirüs Sepya (Açık)', desc: 'Yumuşak sıcak gündüz modu', dot: '#874218', cat: 'light' }
+  /* Klasik AgyDesk Paketi (11 Tema) */
+  { id: 'obsidian', name: 'Obsidian Kehribar', desc: 'Varsayılan karanlık odak', dot: '#e0a458', cat: 'dark', pack: 'classic' },
+  { id: 'forest', name: 'Zümrüt & Adaçayı', desc: 'Göz dinlendirici gece yeşili', dot: '#52b788', cat: 'dark', pack: 'classic' },
+  { id: 'nord', name: 'Nord Buzul Mavisi', desc: 'Soğuk & sakin gece', dot: '#88c0d0', cat: 'dark', pack: 'classic' },
+  { id: 'solarized', name: 'Solarized Gece', desc: 'Okyanus derinliği ve turkuaz', dot: '#2aa198', cat: 'dark', pack: 'classic' },
+  { id: 'tokyo', name: 'Tokyo Night', desc: 'Modern mavi-mor siber tonlar', dot: '#7aa2f7', cat: 'dark', pack: 'classic' },
+  { id: 'gruvbox', name: 'Gruvbox Retro', desc: 'Sıcak sepyamsı koyu mod', dot: '#d79921', cat: 'dark', pack: 'classic' },
+  { id: 'cyberpunk', name: 'Cyberpunk Neon', desc: 'Canlı pembe & mor kontrast', dot: '#f72585', cat: 'dark', pack: 'classic' },
+  { id: 'mono-dark', name: 'Saf Siyah-Beyaz', desc: 'Sade, Obsidian & NotebookLM tarzı', dot: '#000000', cat: 'dark', pack: 'classic' },
+  { id: 'mono-light', name: 'Saf Beyaz-Siyah (Açık)', desc: 'Sade kâğıt beyazı, siyah vurgu', dot: '#ffffff', cat: 'light', pack: 'classic' },
+  { id: 'eink', name: 'E-Ink Kağıt (Açık)', desc: 'Sıfır parlama, kitap okuma', dot: '#1b4a2c', cat: 'light', pack: 'classic' },
+  { id: 'sepia', name: 'Papirüs Sepya', desc: 'Dengeli parşömen gündüz modu', dot: '#824f1a', cat: 'light', pack: 'classic' },
+  /* Bilimsel Ergonomi Paketi (LGD0563 Mat IPS Kalibreli · 5 Koyu + 4 Açık) */
+  { id: 'ergo-forest', name: 'Forest Dusk', desc: 'Everforest · IPS derin yosun', dot: '#88bc6e', cat: 'dark', pack: 'ergo' },
+  { id: 'ergo-charcoal', name: 'Warm Charcoal', desc: 'Sirkadiyen gece · Dengeli kehribar', dot: '#dfa844', cat: 'dark', pack: 'ergo' },
+  { id: 'ergo-midnight', name: 'Midnight Slate', desc: 'Dengeli arduvaz · Derin kodlama', dot: '#6ea5d1', cat: 'dark', pack: 'ergo' },
+  { id: 'ergo-graphite', name: 'Graphite Mono', desc: 'Sıfır renk uyaranı · Halation yok', dot: '#cccccc', cat: 'dark', pack: 'ergo' },
+  { id: 'ergo-rose', name: 'Rosé Dusk', desc: 'Derin mürdüm & krem gece', dot: '#d9919b', cat: 'dark', pack: 'ergo' },
+  { id: 'ergo-paper', name: 'Warm Paper', desc: 'Dengeli parşömen · Net & sakin', dot: '#824f1a', cat: 'light', pack: 'ergo' },
+  { id: 'ergo-sage', name: 'Sage Mist', desc: 'Yumuşak adaçayı · Ofis dengesi', dot: '#2f664d', cat: 'light', pack: 'ergo' },
+  { id: 'ergo-nordday', name: 'Nordic Daylight', desc: 'Serin mavi-gri · Yüksek netlik', dot: '#2e6094', cat: 'light', pack: 'ergo' },
+  { id: 'ergo-eink', name: 'E-Ink Crisp', desc: 'Yüksek kontrast kağıt · 240 Nit IPS', dot: '#1a4d30', cat: 'light', pack: 'ergo' }
 ];
 
+const THEME_PACKS = {
+  classic: { id: 'classic', name: 'Klasik AgyDesk', short: 'Klasik' },
+  ergo:    { id: 'ergo',    name: 'Bilimsel Ergonomi', short: 'Ergonomi' }
+};
+
 let curTheme = localStorage.getItem('agydesk_theme') || 'obsidian';
+let curThemePack = (() => {
+  const saved = localStorage.getItem('agydesk_theme_pack');
+  if (saved === 'classic' || saved === 'ergo') return saved;
+  const found = THEMES.find(x => x.id === curTheme);
+  return found ? found.pack : 'classic';
+})();
+
+function getActiveThemes(pack = curThemePack) {
+  return THEMES.filter(t => t.pack === pack);
+}
+
+function setThemePack(pack, persist = true) {
+  if (pack !== 'classic' && pack !== 'ergo') return;
+  const wasLight = isLightTheme();
+  curThemePack = pack;
+  if (persist) {
+    try { localStorage.setItem('agydesk_theme_pack', pack); } catch (e) {}
+    persistUiState({ agydesk_theme_pack: pack }, true);
+  }
+  const pool = getActiveThemes(pack);
+  let nextId = null;
+  try {
+    const last = localStorage.getItem('agydesk_last_theme_' + pack);
+    if (last && pool.some(x => x.id === last)) nextId = last;
+  } catch (e) {}
+  if (!nextId) {
+    nextId = pack === 'ergo'
+      ? (wasLight ? 'ergo-paper' : 'ergo-forest')
+      : (wasLight ? 'sepia' : 'obsidian');
+  }
+  applyTheme(nextId, persist);
+}
 
 function applyTheme(themeId, persist=true) {
   const t = THEMES.find(x => x.id === themeId) || THEMES[0];
   curTheme = t.id;
+  curThemePack = t.pack;
   document.body.setAttribute('data-theme', curTheme);
+  document.body.setAttribute('data-theme-cat', t.cat);
   document.documentElement.style.colorScheme = t.cat === 'light' ? 'light' : 'dark';
-  if (persist) { try{ sessionStorage.setItem('agydesk_win_theme',curTheme); }catch(e){} persistUiState({ agydesk_theme: curTheme }, true); saveSessionTabs(); }
+  try { localStorage.setItem('agydesk_last_theme_' + t.pack, curTheme); } catch (e) {}
+  if (persist) {
+    try {
+      sessionStorage.setItem('agydesk_win_theme', curTheme);
+      localStorage.setItem('agydesk_theme_pack', curThemePack);
+    } catch (e) {}
+    persistUiState({ agydesk_theme: curTheme, agydesk_theme_pack: curThemePack }, true);
+    saveSessionTabs();
+  }
   noteDomCache.clear();
   renderThemePop();
   if ($('#spop')?.classList.contains('show')) renderSettingsPop();
@@ -14064,11 +14215,21 @@ function applyTheme(themeId, persist=true) {
   }
 }
 
+function renderThemePackSeg() {
+  const classicCnt = getActiveThemes('classic').length;
+  const ergoCnt = getActiveThemes('ergo').length;
+  return `<div class="tpack-seg" role="tablist" aria-label="Tema paketi">
+    <button class="${curThemePack === 'classic' ? 'active' : ''}" onclick="setThemePack('classic')">Klasik<span>${classicCnt}</span></button>
+    <button class="${curThemePack === 'ergo' ? 'active' : ''}" onclick="setThemePack('ergo')">Ergonomi<span>${ergoCnt}</span></button>
+  </div>`;
+}
+
 function renderThemePop() {
   const pop = $('#tpop');
   if (!pop) return;
-  const darks = THEMES.filter(t => t.cat === 'dark');
-  const lights = THEMES.filter(t => t.cat === 'light');
+  const pool = getActiveThemes();
+  const darks = pool.filter(t => t.cat === 'dark');
+  const lights = pool.filter(t => t.cat === 'light');
   const btn = t => `
     <button class="tbtn ${t.id === curTheme ? 'active' : ''}" onclick="applyTheme('${t.id}')" title="${t.desc}">
       <span class="tdot" style="background:${t.dot}"></span>
@@ -14079,14 +14240,14 @@ function renderThemePop() {
     </button>`;
   pop.innerHTML = `
     <div class="tpop-head">
-      <span>🎨 AgyDesk Temaları</span>
-      <span style="font-size:10.5px;color:var(--cu);font-weight:600">${THEMES.length} Tema</span>
+      <span>🎨 Temalar</span>
+      ${renderThemePackSeg()}
     </div>
-    <div class="tpop-sec">🌙 Karanlık Odak (${darks.length})</div>
+    <div class="tpop-sec">🌙 Karanlık (${darks.length})</div>
     <div class="tgrid">
       ${darks.map(btn).join('')}
     </div>
-    <div class="tpop-sec" style="margin-top:6px">☀️ Açık & Kağıt Odak (${lights.length})</div>
+    <div class="tpop-sec" style="margin-top:4px">☀️ Açık & Kağıt (${lights.length})</div>
     <div class="tgrid">
       ${lights.map(btn).join('')}
     </div>
@@ -14324,8 +14485,9 @@ function toggleScrollTouchpad(){
 function renderSettingsPop(){
   const pop=$('#spop'); if(!pop) return;
   const cur=SCROLL_PRESETS[SCROLL_CFG.mode]||SCROLL_PRESETS['accel-fast'];
-  const darks=THEMES.filter(t=>t.cat==='dark');
-  const lights=THEMES.filter(t=>t.cat==='light');
+  const pool=getActiveThemes();
+  const darks=pool.filter(t=>t.cat==='dark');
+  const lights=pool.filter(t=>t.cat==='light');
   const tBtn=t=>`
     <button class="tbtn ${t.id===curTheme?'active':''}" onclick="applyTheme('${t.id}')" title="${t.desc}">
       <span class="tdot" style="background:${t.dot}"></span>
@@ -14352,9 +14514,13 @@ function renderSettingsPop(){
       <button class="sbtn ${batteryVisMode==='unplugged'?'active':''}" onclick="setBatteryVisMode('unplugged')">Sadece pilde<small>Prizde gizle</small></button>
       <button class="sbtn ${batteryVisMode==='always'?'active':''}" onclick="setBatteryVisMode('always')">Her zaman<small>Prizde de göster</small></button>
     </div>
-    <div class="tpop-sec" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--line)">🌙 Karanlık Temalar (${darks.length})</div>
+    <div class="tpack-head">
+      <span class="tpop-sec">🎨 Temalar</span>
+      ${renderThemePackSeg()}
+    </div>
+    <div class="tpop-sec">🌙 Karanlık (${darks.length})</div>
     <div class="tgrid">${darks.map(tBtn).join('')}</div>
-    <div class="tpop-sec" style="margin-top:6px">☀️ Açık & Kağıt Temalar (${lights.length})</div>
+    <div class="tpop-sec" style="margin-top:4px">☀️ Açık & Kağıt (${lights.length})</div>
     <div class="tgrid">${lights.map(tBtn).join('')}</div>`;
 }
 function _agyIsScrollable(el,axis){
@@ -15555,6 +15721,9 @@ async function hydrateUiState(){
       if(typeof srv[k]==='string') localStorage.setItem(k,srv[k]);
     });
     let _hasWinTheme=false; try{ _hasWinTheme=!!sessionStorage.getItem('agydesk_win_theme'); }catch(e){}
+    if(typeof srv.agydesk_theme_pack==='string'&&(srv.agydesk_theme_pack==='classic'||srv.agydesk_theme_pack==='ergo')&&!_hasWinTheme){
+      curThemePack=srv.agydesk_theme_pack;
+    }
     if(typeof srv.agydesk_theme==='string'&&!_hasWinTheme){
       applyTheme(srv.agydesk_theme,false);
     }
@@ -15838,7 +16007,8 @@ function initNoteContextMenu(){
       addSep();
       const tRow=document.createElement('div');
       tRow.className='agy-ctx-themes';
-      THEMES.forEach(t=>{
+      const _ctxThemes=typeof getActiveThemes==='function'?getActiveThemes():THEMES;
+      _ctxThemes.forEach(t=>{
         const d=document.createElement('button');
         d.type='button';
         d.className='agy-ctx-tdot'+(t.id===curTheme?' on':'');
