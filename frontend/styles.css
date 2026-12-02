@@ -5,107 +5,160 @@
   --sans:'Instrument Sans',system-ui,sans-serif; --mono:'JetBrains Mono',ui-monospace,monospace;
   --rail:52px; --left:248px; --right:340px;
 }
-/* ----- AgyDesk Renk Temaları ----- */
+/* ----- AgyDesk Birleşik Renk Temaları (Varsayılan: Laptop IPS / LGD0563) ----- */
 body[data-theme="obsidian"]{ /* Varsayılan Odak Kehribar */
   color-scheme:dark;
   --bg:#0f1110; --bg2:#151816; --bg3:#1c201d; --line:#272c28; --txt:#e6e9e4; --mut:#8c958c;
   --cu:#e0a458; --cu-d:#e0a45822; --on-cu:#121513; --ok:#7bc47f; --err:#e07a6a; --blue:#79c0ff; --gblue:#4c8df6;
-}
-body[data-theme="nord"]{ /* Gece Mavisi & Buzul Odak */
-  color-scheme:dark;
-  --bg:#1b2028; --bg2:#222834; --bg3:#2a3242; --line:#333c4e; --txt:#eceff4; --mut:#96a2b8;
-  --cu:#88c0d0; --cu-d:#88c0d024; --on-cu:#141920; --ok:#a3be8c; --err:#bf616a; --blue:#88c0d0; --gblue:#6ea8fe;
 }
 body[data-theme="forest"]{ /* Zümrüt & Adaçayı / Gece Göz Yormayan */
   color-scheme:dark;
   --bg:#0f1713; --bg2:#141f1a; --bg3:#1a2822; --line:#263830; --txt:#e3ede7; --mut:#89a394;
   --cu:#52b788; --cu-d:#52b78822; --on-cu:#0c1410; --ok:#74c69d; --err:#e07a6a; --blue:#79c0ff; --gblue:#6ea8fe;
 }
-body[data-theme="solarized"]{ /* Solarized Koyu Lacivert & Okyanus */
-  color-scheme:dark;
-  --bg:#00212b; --bg2:#072d38; --bg3:#0c3947; --line:#154959; --txt:#e0ebed; --mut:#839496;
-  --cu:#2aa198; --cu-d:#2aa19825; --on-cu:#001a22; --ok:#859900; --err:#dc322f; --blue:#6cb6ff; --gblue:#6ea8fe;
-}
-body[data-theme="tokyo"]{ /* Tokyo Night / Canlı Siber Gece */
-  color-scheme:dark;
-  --bg:#16161e; --bg2:#1a1b26; --bg3:#24283b; --line:#32374e; --txt:#c0caf5; --mut:#7a88cf;
-  --cu:#7aa2f7; --cu-d:#7aa2f724; --on-cu:#11131c; --ok:#9ece6a; --err:#f7768e; --blue:#7dcfff; --gblue:#7aa2f7;
-}
-body[data-theme="gruvbox"]{ /* Gruvbox Retro Odak / Sıcak Sepya */
-  color-scheme:dark;
-  --bg:#1d2021; --bg2:#282828; --bg3:#32302f; --line:#45403d; --txt:#ebdbb2; --mut:#a89984;
-  --cu:#d79921; --cu-d:#d7992125; --on-cu:#161717; --ok:#b8bb26; --err:#fb4934; --blue:#83a598; --gblue:#83a598;
-}
-body[data-theme="cyberpunk"]{ /* Synthwave & Siber Mor */
-  color-scheme:dark;
-  --bg:#130e24; --bg2:#1c1533; --bg3:#261d44; --line:#3b2d66; --txt:#f0e8ff; --mut:#a595cb;
-  --cu:#f72585; --cu-d:#f7258525; --on-cu:#ffffff; --ok:#4cc9f0; --err:#ff4d6d; --blue:#4cc9f0; --gblue:#4cc9f0;
-}
-body[data-theme="eink"]{ /* E-Ink / Yüksek Kontrast Kağıt & Minimum Göz Yorgunluğu */
-  color-scheme:light;
-  --bg:#f4f4ee; --bg2:#eaeae2; --bg3:#deded4; --line:#c2c2b2; --txt:#101410; --mut:#3e463f;
-  --cu:#1b4a2c; --cu-d:#1b4a2c20; --on-cu:#ffffff; --ok:#1c6132; --err:#9c2a20; --blue:#0550ae; --gblue:#0b57d0;
-}
-body[data-theme="sepia"]{ /* Kitap & Papirüs / Dengeli Parşömen */
-  color-scheme:light;
-  --bg:#f1ebdd; --bg2:#e6ddc9; --bg3:#d9ccb3; --line:#bca98e; --txt:#1f1911; --mut:#544836;
-  --cu:#824f1a; --cu-d:#824f1a22; --on-cu:#faf5ea; --ok:#356534; --err:#9c302b; --blue:#20529e; --gblue:#184ca8;
-}
-body[data-theme="mono-dark"]{ /* Saf Siyah-Beyaz / Gemini & Obsidian sade */
-  color-scheme:dark;
-  --bg:#000000; --bg2:#0b0b0b; --bg3:#161616; --line:#2a2a2a; --txt:#f2f2f2; --mut:#a3a3a3;
-  --cu:#ffffff; --cu-d:#ffffff1c; --on-cu:#000000; --ok:#d4d4d4; --err:#ff8a80; --blue:#a6c8ff; --gblue:#8ab4f8;
-}
-body[data-theme="mono-light"]{ /* Saf Beyaz-Siyah / sade */
-  color-scheme:light;
-  --bg:#ffffff; --bg2:#f6f6f6; --bg3:#ececec; --line:#d4d4d4; --txt:#0a0a0a; --mut:#555555;
-  --cu:#000000; --cu-d:#00000012; --on-cu:#ffffff; --ok:#1f1f1f; --err:#b3261e; --blue:#0969da; --gblue:#0b57d0;
-}
-/* ----- Bilimsel Ergonomi Tema Paketi (LGD0563 Mat IPS Kalibreli · 5 Koyu + 4 Açık) ----- */
-body[data-theme="ergo-forest"]{ /* Forest Dusk / Everforest (IPS Kalibreli) */
+body[data-theme="ergo-forest"]{ /* Forest Dusk / Everforest */
   color-scheme:dark;
   --bg:#171d1a; --bg2:#1f2723; --bg3:#28342d; --line:#36443c; --txt:#d6ddd3; --mut:#8fa196;
   --cu:#88bc6e; --cu-d:#88bc6e26; --on-cu:#121714; --ok:#88bc6e; --err:#dc7e72; --blue:#7ab4cc; --gblue:#68a2c4;
+}
+body[data-theme="gruvbox"]{ /* Gruvbox Retro / Parlaması Kısılmış Sıcak Sepya */
+  color-scheme:dark;
+  --bg:#1b1d1d; --bg2:#232220; --bg3:#2c2a27; --line:#3e3935; --txt:#dbd0b4; --mut:#9c8f7a;
+  --cu:#c99230; --cu-d:#c9923024; --on-cu:#171716; --ok:#9ea642; --err:#d9624f; --blue:#7d9e92; --gblue:#7d9e92;
 }
 body[data-theme="ergo-charcoal"]{ /* Warm Charcoal / Dengeli Kömür & Kehribar */
   color-scheme:dark;
   --bg:#151412; --bg2:#1e1c19; --bg3:#2a261f; --line:#3e3a32; --txt:#e8e0ce; --mut:#a39b89;
   --cu:#dfa844; --cu-d:#dfa84426; --on-cu:#14120e; --ok:#98c074; --err:#de7b6c; --blue:#7eb0c4; --gblue:#6ea0bd;
 }
-body[data-theme="ergo-midnight"]{ /* Midnight Slate / Dengeli Arduvaz (IPS Kalibreli) */
+body[data-theme="nord"]{ /* Nord Buzul Mavisi (Midnight Slate paletiyle) */
   color-scheme:dark;
   --bg:#161b22; --bg2:#1e252e; --bg3:#263342; --line:#344150; --txt:#d4dce8; --mut:#8a99ad;
   --cu:#6ea5d1; --cu-d:#6ea5d126; --on-cu:#11161c; --ok:#86ba8a; --err:#d97979; --blue:#6ea5d1; --gblue:#5f96c7;
 }
-body[data-theme="ergo-graphite"]{ /* Graphite Mono / Sıfır Renk Odak (IPS Kalibreli) */
+body[data-theme="solarized"]{ /* Solarized Koyu Lacivert & Okyanus */
   color-scheme:dark;
-  --bg:#151515; --bg2:#1e1e1e; --bg3:#292929; --line:#3a3a3a; --txt:#dbdbdb; --mut:#949494;
-  --cu:#cccccc; --cu-d:#cccccc20; --on-cu:#121212; --ok:#a4c49e; --err:#db827a; --blue:#99b8d6; --gblue:#86a8cc;
+  --bg:#00212b; --bg2:#072d38; --bg3:#0c3947; --line:#154959; --txt:#e0ebed; --mut:#839496;
+  --cu:#2aa198; --cu-d:#2aa19825; --on-cu:#001a22; --ok:#859900; --err:#dc322f; --blue:#6cb6ff; --gblue:#6ea8fe;
 }
-body[data-theme="ergo-rose"]{ /* Rosé Dusk / Yumuşak Mürdüm & Krem (IPS Kalibreli) */
+body[data-theme="tokyo"]{ /* Tokyo Night / Hafif Ferahlatılmış Siber Gece */
+  color-scheme:dark;
+  --bg:#1c1e2a; --bg2:#222536; --bg3:#2b2f45; --line:#3b415e; --txt:#cdd6f7; --mut:#8d9ad6;
+  --cu:#82aaff; --cu-d:#82aaff26; --on-cu:#141620; --ok:#a6d67a; --err:#f78399; --blue:#89d4ff; --gblue:#82aaff;
+}
+body[data-theme="cyberpunk"]{ /* Cyberpunk Neon / Synthwave & Siber Mor */
+  color-scheme:dark;
+  --bg:#130e24; --bg2:#1c1533; --bg3:#261d44; --line:#3b2d66; --txt:#f0e8ff; --mut:#a595cb;
+  --cu:#f72585; --cu-d:#f7258525; --on-cu:#ffffff; --ok:#4cc9f0; --err:#ff4d6d; --blue:#4cc9f0; --gblue:#4cc9f0;
+}
+body[data-theme="ergo-rose"]{ /* Rosé Dusk / Yumuşak Mürdüm & Krem */
   color-scheme:dark;
   --bg:#1a1721; --bg2:#231f2d; --bg3:#30293d; --line:#443c55; --txt:#ddd6e5; --mut:#9b90ab;
   --cu:#d9919b; --cu-d:#d9919b26; --on-cu:#15121b; --ok:#8dba98; --err:#e07c84; --blue:#8aaed6; --gblue:#789ecb;
 }
-body[data-theme="ergo-paper"]{ /* Warm Paper / Dengeli Parşömen (IPS Kalibreli) */
+body[data-theme="sepia"]{ /* Papirüs Sepya / Dengeli Parşömen */
   color-scheme:light;
   --bg:#f1ebdd; --bg2:#e6ddc9; --bg3:#d9ccb3; --line:#bca98e; --txt:#1f1911; --mut:#544836;
   --cu:#824f1a; --cu-d:#824f1a22; --on-cu:#faf5ea; --ok:#356534; --err:#9c302b; --blue:#20529e; --gblue:#184ca8;
 }
-body[data-theme="ergo-sage"]{ /* Sage Mist / Biyofilik Adaçayı (IPS Kalibreli) */
+body[data-theme="ergo-sage"]{ /* Sage Mist / Biyofilik Adaçayı */
   color-scheme:light;
   --bg:#e6ede5; --bg2:#d9e3d8; --bg3:#c7d7c8; --line:#a5b8a6; --txt:#1e2720; --mut:#4c5b4f;
   --cu:#2f664d; --cu-d:#2f664d22; --on-cu:#eff4ee; --ok:#266140; --err:#9c3229; --blue:#265680; --gblue:#204d78;
 }
-body[data-theme="ergo-nordday"]{ /* Nordic Daylight / Analitik Gündüz (IPS Kalibreli) */
+body[data-theme="ergo-nordday"]{ /* Nordic Daylight / Analitik Gündüz */
   color-scheme:light;
   --bg:#e7edf4; --bg2:#dae3ed; --bg3:#c8d6e6; --line:#a6b8cc; --txt:#1b2530; --mut:#4a5968;
   --cu:#2e6094; --cu-d:#2e609422; --on-cu:#eff4f9; --ok:#256146; --err:#9e2f2b; --blue:#225387; --gblue:#1c4a7d;
 }
-body[data-theme="ergo-eink"]{ /* E-Ink Crisp / 240 Nit Mat IPS Dostu */
+body[data-theme="eink"]{ /* E-Ink Kağıt / Yüksek Kontrast Okuma */
+  color-scheme:light;
+  --bg:#f4f4ee; --bg2:#eaeae2; --bg3:#deded4; --line:#c2c2b2; --txt:#101410; --mut:#3e463f;
+  --cu:#1b4a2c; --cu-d:#1b4a2c20; --on-cu:#ffffff; --ok:#1c6132; --err:#9c2a20; --blue:#0550ae; --gblue:#0b57d0;
+}
+body[data-theme="ergo-eink"]{ /* E-Ink Crisp / Mat IPS Dostu */
   color-scheme:light;
   --bg:#ecece4; --bg2:#e0e0d6; --bg3:#d2d2c6; --line:#adad9c; --txt:#141814; --mut:#424b43;
   --cu:#1a4d30; --cu-d:#1a4d3022; --on-cu:#f2f2ea; --ok:#1a5730; --err:#96261d; --blue:#054da3; --gblue:#0950bd;
+}
+body[data-theme="mono-dark"]{ /* Saf Siyah-Beyaz */
+  color-scheme:dark;
+  --bg:#000000; --bg2:#0b0b0b; --bg3:#161616; --line:#2a2a2a; --txt:#f2f2f2; --mut:#a3a3a3;
+  --cu:#ffffff; --cu-d:#ffffff1c; --on-cu:#000000; --ok:#d4d4d4; --err:#ff8a80; --blue:#a6c8ff; --gblue:#8ab4f8;
+}
+body[data-theme="mono-light"]{ /* Saf Beyaz-Siyah */
+  color-scheme:light;
+  --bg:#ffffff; --bg2:#f6f6f6; --bg3:#ececec; --line:#d4d4d4; --txt:#0a0a0a; --mut:#555555;
+  --cu:#000000; --cu-d:#00000012; --on-cu:#ffffff; --ok:#1f1f1f; --err:#b3261e; --blue:#0969da; --gblue:#0b57d0;
+}
+/* ----- ASUS TUF VG259QL5A Monitör Profili (24.5" Fast IPS · 99% sRGB · 300 nit) ----- */
+body[data-display="vg"][data-theme="obsidian"]{
+  --bg:#121413; --bg2:#181b19; --bg3:#202522; --line:#2d332f; --txt:#dde1db; --mut:#919a91;
+  --cu:#d9a05b; --cu-d:#d9a05b24; --on-cu:#121413; --ok:#7cb880; --err:#d97b6c; --blue:#7ab8eb; --gblue:#5b95eb;
+}
+body[data-display="vg"][data-theme="forest"]{
+  --bg:#111915; --bg2:#17221c; --bg3:#1f2d26; --line:#2c3f36; --txt:#dae5de; --mut:#8ea698;
+  --cu:#58b086; --cu-d:#58b08624; --on-cu:#0e1612; --ok:#74bd98; --err:#d97b6c; --blue:#7ab8eb; --gblue:#6ea3eb;
+}
+body[data-display="vg"][data-theme="ergo-forest"]{
+  --bg:#181e1b; --bg2:#202824; --bg3:#29352e; --line:#38463e; --txt:#d5dcd2; --mut:#92a398;
+  --cu:#84b56d; --cu-d:#84b56d26; --on-cu:#131815; --ok:#84b56d; --err:#d67f73; --blue:#7ab0c7; --gblue:#699fbf;
+}
+body[data-display="vg"][data-theme="gruvbox"]{
+  --bg:#1b1d1c; --bg2:#232220; --bg3:#2c2a27; --line:#3e3935; --txt:#d9ceb2; --mut:#9c8f7b;
+  --cu:#c79338; --cu-d:#c7933824; --on-cu:#171716; --ok:#9aa348; --err:#d46855; --blue:#7e9e92; --gblue:#7e9e92;
+}
+body[data-display="vg"][data-theme="ergo-charcoal"]{
+  --bg:#161513; --bg2:#1f1d1a; --bg3:#2b2720; --line:#3f3b33; --txt:#dfd7c6; --mut:#a19988;
+  --cu:#d4a048; --cu-d:#d4a04826; --on-cu:#14120e; --ok:#94b872; --err:#d67d6e; --blue:#7eabc0; --gblue:#6e9cb8;
+}
+body[data-display="vg"][data-theme="nord"]{
+  --bg:#161b22; --bg2:#1e252e; --bg3:#263240; --line:#354352; --txt:#d4dce8; --mut:#8c9bb0;
+  --cu:#72a4cc; --cu-d:#72a4cc26; --on-cu:#11161c; --ok:#85b589; --err:#d47b7b; --blue:#72a4cc; --gblue:#6295c4;
+}
+body[data-display="vg"][data-theme="solarized"]{
+  --bg:#04232d; --bg2:#0a2e39; --bg3:#113b48; --line:#1b4d5d; --txt:#d7e4e7; --mut:#889ca0;
+  --cu:#36a39a; --cu-d:#36a39a26; --on-cu:#031c24; --ok:#8ca030; --err:#d6544e; --blue:#6fb2eb; --gblue:#6ea3eb;
+}
+body[data-display="vg"][data-theme="tokyo"]{
+  --bg:#1c1f2b; --bg2:#232738; --bg3:#2c3147; --line:#3c4360; --txt:#cbd4f2; --mut:#8e9bd1;
+  --cu:#80a4f0; --cu-d:#80a4f026; --on-cu:#141620; --ok:#9ec979; --err:#e87d92; --blue:#82c9f0; --gblue:#80a4f0;
+}
+body[data-display="vg"][data-theme="cyberpunk"]{
+  --bg:#151026; --bg2:#1e1735; --bg3:#282046; --line:#3d3068; --txt:#e6def7; --mut:#a496c9;
+  --cu:#e83a89; --cu-d:#e83a8926; --on-cu:#ffffff; --ok:#54bee0; --err:#eb5874; --blue:#54bee0; --gblue:#54bee0;
+}
+body[data-display="vg"][data-theme="ergo-rose"]{
+  --bg:#1b1822; --bg2:#24202e; --bg3:#312a3e; --line:#453d56; --txt:#dad3e2; --mut:#9c91ac;
+  --cu:#d18e98; --cu-d:#d18e9826; --on-cu:#15121b; --ok:#8ab595; --err:#d97d85; --blue:#89aad1; --gblue:#789bc4;
+}
+body[data-display="vg"][data-theme="sepia"]{
+  --bg:#ece5d5; --bg2:#e1d7c2; --bg3:#d4c7ac; --line:#b6a388; --txt:#1e1810; --mut:#524635;
+  --cu:#7f4d1a; --cu-d:#7f4d1a22; --on-cu:#f6f0e4; --ok:#336132; --err:#962f2a; --blue:#204f96; --gblue:#1849a1;
+}
+body[data-display="vg"][data-theme="ergo-sage"]{
+  --bg:#e1e9e0; --bg2:#d4dfd3; --bg3:#c3d3c4; --line:#a1b4a2; --txt:#1d261f; --mut:#4a594d;
+  --cu:#2d6149; --cu-d:#2d614922; --on-cu:#ecf2eb; --ok:#255c3d; --err:#963128; --blue:#25537b; --gblue:#1f4a73;
+}
+body[data-display="vg"][data-theme="ergo-nordday"]{
+  --bg:#e2e9f1; --bg2:#d5dfe9; --bg3:#c4d2e2; --line:#a2b4c8; --txt:#1a242f; --mut:#485766;
+  --cu:#2c5c8e; --cu-d:#2c5c8e22; --on-cu:#ecf2f7; --ok:#245c43; --err:#982e2a; --blue:#215082; --gblue:#1b4778;
+}
+body[data-display="vg"][data-theme="eink"]{
+  --bg:#efefea; --bg2:#e4e4dc; --bg3:#d7d7cd; --line:#babaa9; --txt:#111511; --mut:#3e473f;
+  --cu:#1b4a2c; --cu-d:#1b4a2c20; --on-cu:#f7f7f2; --ok:#1b5c30; --err:#962a20; --blue:#064ea6; --gblue:#0b55c7;
+}
+body[data-display="vg"][data-theme="ergo-eink"]{
+  --bg:#e7e7df; --bg2:#dbdbd1; --bg3:#cdcdc1; --line:#a7a796; --txt:#141814; --mut:#424b43;
+  --cu:#1a4a2e; --cu-d:#1a4a2e22; --on-cu:#f0f0e8; --ok:#1a542e; --err:#91261d; --blue:#064a9c; --gblue:#094db5;
+}
+body[data-display="vg"][data-theme="mono-dark"]{
+  --bg:#0a0a0a; --bg2:#131313; --bg3:#1d1d1d; --line:#303030; --txt:#e4e4e4; --mut:#9c9c9c;
+  --cu:#ebebeb; --cu-d:#ebebeb1e; --on-cu:#0a0a0a; --ok:#cccccc; --err:#e6857c; --blue:#99bde6; --gblue:#85ade0;
+}
+body[data-display="vg"][data-theme="mono-light"]{
+  --bg:#f5f5f5; --bg2:#ececec; --bg3:#e0e0e0; --line:#c4c4c4; --txt:#111111; --mut:#525252;
+  --cu:#111111; --cu-d:#11111114; --on-cu:#f5f5f5; --ok:#222222; --err:#a6261e; --blue:#0a5ec2; --gblue:#0b52bd;
 }
 /* Açık ve Kağıt temalarda kod renklendirme ve etiket kontrastı */
 body[data-theme-cat="light"] .kw{color:#cf222e}
@@ -1252,20 +1305,31 @@ body.fw-full .doc{max-width:none}
 .tpop-sec{font:600 10px var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--mut);padding:4px 2px 2px}
 .tpack-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;padding:8px 2px 2px;border-top:1px solid var(--line)}
 .tpack-head .tpop-sec{padding:0;margin:0}
-.tpack-seg{display:inline-flex;align-items:center;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:2px;gap:2px;flex-shrink:0}
-.tpack-seg button{border:0;border-radius:5px;padding:3px 8px;font:600 10.5px/1.2 var(--sans);color:var(--mut);background:transparent;cursor:pointer;display:inline-flex;align-items:center;gap:4px;transition:background .12s,color .12s}
-.tpack-seg button:hover{color:var(--txt);background:var(--bg3)}
-.tpack-seg button.active{background:var(--cu-d);color:var(--cu);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--cu) 45%,transparent)}
-.tpack-seg button span{font:500 9.5px var(--mono);opacity:.8}
+.tdisp-bar{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}
+.tdisp-pill{font:500 10px/1.2 var(--mono);color:var(--mut);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:3px 7px;white-space:nowrap;text-transform:none;letter-spacing:0}
+.tdisp-pill.vg{color:var(--cu);border-color:color-mix(in srgb,var(--cu) 42%,var(--line));background:var(--cu-d)}
+.tdisp-ref{width:22px;height:22px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;background:var(--bg);border:1px solid var(--line);color:var(--mut);font:600 12px/1 var(--mono);cursor:pointer;transition:border-color .12s,color .12s,background .12s}
+.tdisp-ref:hover{border-color:var(--cu);color:var(--cu);background:var(--bg3)}
+.tdisp-ref.spin{animation:rot .45s linear 1}
 .tgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
-.tgrid > button:last-child:nth-child(odd){grid-column:1 / -1}
-.tbtn{display:flex;align-items:center;min-width:0;width:100%;box-sizing:border-box;gap:9px;padding:8px 24px 8px 10px;background:var(--bg);border:1px solid var(--line);border-radius:8px;cursor:pointer;transition:border-color .12s,background .12s,transform .12s;text-align:left;position:relative}
+.tgrid > .tbtn-wrap:last-child:nth-child(odd){grid-column:1 / -1}
+.tbtn-wrap{position:relative;display:flex;min-width:0}
+.tbtn{display:flex;align-items:center;min-width:0;width:100%;box-sizing:border-box;gap:8px;padding:8px 10px;background:var(--bg);border:1px solid var(--line);border-radius:8px;cursor:pointer;transition:border-color .12s,background .12s,transform .12s;text-align:left;position:relative}
+.tbtn.has-alt{padding-right:34px}
 .tbtn:hover{border-color:var(--cu);background:var(--bg3);transform:translateY(-1px)}
 .tbtn.active{border-color:var(--cu);background:var(--cu-d);box-shadow:0 0 0 1px var(--cu)}
-.tbtn.active::after{content:'✓';position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:12px;font-weight:bold;color:var(--cu)}
+.tbtn:not(.has-alt).active{padding-right:24px}
+.tbtn:not(.has-alt).active::after{content:'✓';position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:12px;font-weight:bold;color:var(--cu)}
 .tbtn-name{font-weight:600;font-size:12px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;color:var(--txt)}
 .tbtn-desc{font-size:10px;color:var(--mut);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .tdot{width:14px;height:14px;border-radius:4px;flex-shrink:0;border:1px solid #00000033}
+.tdot-dual{width:15px;height:15px;border-radius:4px;flex-shrink:0;border:1px solid #00000033;overflow:hidden;display:grid;grid-template-columns:1fr 1fr}
+.tdot-dual span{display:block;height:100%}
+.talt-btn{position:absolute;right:5px;top:50%;transform:translateY(-50%);width:24px;height:24px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;background:var(--bg2);border:1px solid var(--line);color:var(--mut);font:600 12px/1 var(--mono);cursor:pointer;z-index:2;transition:border-color .12s,color .12s,background .12s,transform .12s}
+.talt-btn:hover{border-color:var(--cu);color:var(--cu);background:var(--bg3);transform:translateY(-50%) scale(1.06)}
+.tbtn.active ~ .talt-btn{border-color:color-mix(in srgb,var(--cu) 55%,var(--line));color:var(--cu);background:var(--bg)}
+.talt-btn.is-ergo{background:var(--cu);color:var(--on-cu);border-color:var(--cu)}
+.talt-btn.is-ergo:hover{filter:brightness(1.08);color:var(--on-cu)}
 /* ----- AgyDesk PDF & Belge Stüdyosu (Sekme İçi Tam Ekran) ----- */
 .pdf-studio{display:flex;flex-direction:column;height:100%;background:var(--bg2);overflow:hidden}
 .pdf-bar{position:relative;z-index:50;display:flex;align-items:center;gap:7px;padding:7px 14px;background:var(--bg);border-bottom:1px solid var(--line);flex-shrink:0;flex-wrap:wrap}

@@ -3015,7 +3015,95 @@ enum WinCmd {
     Close,
     Detach(DetachReq),
     SetTitle(String),
+    SyncDisplay,
 }
+
+#[cfg(target_os = "windows")]
+fn monitor_handle_for_hwnd(hwnd: isize) -> isize {
+    extern "system" {
+        fn MonitorFromWindow(hwnd: isize, dw_flags: u32) -> isize;
+    }
+    const MONITOR_DEFAULTTONEAREST: u32 = 2;
+    if hwnd == 0 {
+        return 0;
+    }
+    unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) }
+}
+
+#[cfg(target_os = "windows")]
+fn detect_display_profile(hmon: isize) -> (&'static str, &'static str) {
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[repr(C)]
+    struct MonitorInfoExW {
+        cb_size: u32,
+        rc_monitor: Rect,
+        rc_work: Rect,
+        dw_flags: u32,
+        sz_device: [u16; 32],
+    }
+    #[repr(C)]
+    struct DisplayDeviceW {
+        cb: u32,
+        device_name: [u16; 32],
+        device_string: [u16; 128],
+        state_flags: u32,
+        device_id: [u16; 128],
+        device_key: [u16; 128],
+    }
+    extern "system" {
+        fn GetMonitorInfoW(hmonitor: isize, lpmi: *mut MonitorInfoExW) -> i32;
+        fn EnumDisplayDevicesW(
+            lp_device: *const u16,
+            i_dev_num: u32,
+            lp_display_device: *mut DisplayDeviceW,
+            dw_flags: u32,
+        ) -> i32;
+    }
+    if hmon == 0 {
+        return ("lgd", "Laptop IPS");
+    }
+    unsafe {
+        let mut mi = MonitorInfoExW {
+            cb_size: std::mem::size_of::<MonitorInfoExW>() as u32,
+            rc_monitor: Rect { left: 0, top: 0, right: 0, bottom: 0 },
+            rc_work: Rect { left: 0, top: 0, right: 0, bottom: 0 },
+            dw_flags: 0,
+            sz_device: [0; 32],
+        };
+        if GetMonitorInfoW(hmon, &mut mi) == 0 {
+            return ("lgd", "Laptop IPS");
+        }
+        let mut dd = DisplayDeviceW {
+            cb: std::mem::size_of::<DisplayDeviceW>() as u32,
+            device_name: [0; 32],
+            device_string: [0; 128],
+            state_flags: 0,
+            device_id: [0; 128],
+            device_key: [0; 128],
+        };
+        if EnumDisplayDevicesW(mi.sz_device.as_ptr(), 0, &mut dd, 0) != 0 {
+            let len = dd.device_id.iter().position(|&c| c == 0).unwrap_or(dd.device_id.len());
+            let id = String::from_utf16_lossy(&dd.device_id[..len]).to_ascii_uppercase();
+            if id.contains("AUS258B") || id.contains("VG259QL5A") {
+                return ("vg", "VG259QL5A");
+            }
+        }
+    }
+    ("lgd", "Laptop IPS")
+}
+
+#[cfg(not(target_os = "windows"))]
+fn monitor_handle_for_hwnd(_hwnd: isize) -> isize { 0 }
+
+#[cfg(not(target_os = "windows"))]
+fn detect_display_profile(_hmon: isize) -> (&'static str, &'static str) { ("lgd", "Laptop IPS") }
 
 fn percent_encode_query(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -3145,7 +3233,7 @@ fn run_native_window() {
         dpi::{LogicalPosition, LogicalSize},
         event::{Event as TaoEvent, WindowEvent},
         event_loop::{ControlFlow, EventLoopBuilder},
-        platform::windows::WindowBuilderExtWindows,
+        platform::windows::{WindowBuilderExtWindows, WindowExtWindows},
         window::WindowBuilder,
     };
     use wry::{WebContext, WebViewBuilder, WebViewBuilderExtWindows};
@@ -3229,6 +3317,7 @@ fn run_native_window() {
                 "min" => Some(WinCmd::Minimize),
                 "max" => Some(WinCmd::ToggleMaximize),
                 "close" => Some(WinCmd::Close),
+                "sync_display" => Some(WinCmd::SyncDisplay),
                 _ => None,
             };
             if let Some(c) = cmd {
@@ -3304,11 +3393,31 @@ fn run_native_window() {
         }
     };
     let mut webview_opt = Some(webview);
+    let mut last_hmon: isize = 0;
+
+    let push_display = |force: bool, last: &mut isize, wv: &Option<wry::WebView>, hwnd: isize| {
+        let hmon = monitor_handle_for_hwnd(hwnd);
+        if hmon == 0 || (!force && hmon == *last) {
+            return;
+        }
+        *last = hmon;
+        let (prof, lbl) = detect_display_profile(hmon);
+        if let Some(ref w) = wv {
+            let js = format!(
+                "window.__setDisplayProfile&&window.__setDisplayProfile('{}','{}');",
+                prof, lbl
+            );
+            let _ = w.evaluate_script(&js);
+        }
+    };
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
             TaoEvent::UserEvent(cmd) => match cmd {
+                WinCmd::SyncDisplay => {
+                    push_display(true, &mut last_hmon, &webview_opt, window.hwnd());
+                }
                 WinCmd::Drag => {
                     let _ = window.drag_window();
                 }
@@ -3386,6 +3495,13 @@ fn run_native_window() {
                         bounds.y = lp.y;
                     }
                 }
+                push_display(false, &mut last_hmon, &webview_opt, window.hwnd());
+            }
+            TaoEvent::WindowEvent {
+                event: WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Focused(true),
+                ..
+            } => {
+                push_display(false, &mut last_hmon, &webview_opt, window.hwnd());
             }
             TaoEvent::WindowEvent {
                 event: WindowEvent::CloseRequested,
