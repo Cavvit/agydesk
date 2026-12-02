@@ -39,9 +39,10 @@ def _ws_hint_for(session: str) -> str:
                 "Drive'a yazmadan önce aynı dosyanın Drive'da var olup olmadığını kontrol et (çift kopya oluşturma, mevcut dosyayı güncelle)."
             )
             break
+    guard_exe = ROOT / "agydesk-guard.exe"
     return (
         f"[AgyDesk Kısıtlı Çalışma Modu (yalnızca Kasa/Drive/Görsel/Web arama/PDF üretimi/Dosya kopyalama-taşıma-senkron; proje/genel shell kapalı). Kasa: {VAULT_DIR}. {_WRITE_RULE}{drive_rule} "
-        "İkili dosya (PDF, görsel, PPTX vb.) veya klasör kopyalamak/taşımak/yedeklemek için run_command ile: C:\\Users\\cavit\\ai-workstation\\agydesk-guard.exe --copy \"<kaynak>\" \"<hedef>\" (veya --move, --sync) çalıştır. "
+        f'İkili dosya (PDF, görsel, PPTX vb.) veya klasör kopyalamak/taşımak/yedeklemek için run_command ile: {guard_exe} --copy "<kaynak>" "<hedef>" (veya --move, --sync) çalıştır. '
         "Not açmak için [[Dosya_Adi]] yaz. Matematik: $...$/$$...$$. ASCII çizme; devre için ```sema trafo-esdeger|trafo-bosta|trafo-kisadevre|trafo-baglanti|dc-sont```, akış için ```mermaid``` (alt çizgisiz etiket) kullan.]\n\n"
     )
 

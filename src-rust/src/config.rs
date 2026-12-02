@@ -44,9 +44,21 @@ pub static ROOT: Lazy<PathBuf> = Lazy::new(|| {
 });
 
 pub static DB_PATH: Lazy<PathBuf> = Lazy::new(|| {
-    env::var("AIWS_DB")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| ROOT.join("atolye.db"))
+    if let Ok(v) = env::var("AIWS_DB") {
+        if !v.trim().is_empty() {
+            return PathBuf::from(v);
+        }
+    }
+    let new_db = ROOT.join("agydesk.db");
+    let old_db = ROOT.join("atolye.db");
+    if !new_db.exists() && old_db.exists() {
+        let _ = std::fs::rename(&old_db, &new_db);
+    }
+    if new_db.exists() || !old_db.exists() {
+        new_db
+    } else {
+        old_db
+    }
 });
 
 pub static WORKSPACE: Lazy<PathBuf> = Lazy::new(|| {
