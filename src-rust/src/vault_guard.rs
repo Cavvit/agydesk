@@ -109,7 +109,7 @@ fn touches_forbidden_cmd(cmdline: &str, cwd: &Path, policy: &GuardPolicy) -> boo
             return true;
         }
     }
-    if low.contains("agydesk-guard") || low.contains("atolye.db") {
+    if low.contains("agydesk-guard") || low.contains("agydesk.db") || low.contains("atolye.db") {
         return true;
     }
     const SENSITIVE: &[&str] = &[".agents", ".agent", ".gemini", ".git", ".ssh"];
@@ -424,7 +424,7 @@ pub fn evaluate_hook_decision(payload: &Value, scope: &str, policy: &GuardPolicy
             let trimmed = cmdline.trim();
             if trimmed.is_empty() || touches_forbidden_cmd(trimmed, &cwd, policy) {
                 return GuardDecision::Deny(
-                    "AgyStudy güvenlik kalkanı: proje klasörleri (ai-workstation, atolye.db, agydesk-guard) ve yapılandırma klasörlerine (.git, .agents, .gemini, .ssh) dokunan terminal komutları kapalıdır. Proje işleri için AgyAI sekmesini kullanın.".to_string(),
+                    "AgyStudy güvenlik kalkanı: proje klasörleri (agydesk, agydesk.db, agydesk-guard) ve yapılandırma klasörlerine (.git, .agents, .gemini, .ssh) dokunan terminal komutları kapalıdır. Proje işleri için AgyAI sekmesini kullanın.".to_string(),
                 );
             }
             return GuardDecision::AskApproval {
@@ -436,9 +436,11 @@ pub fn evaluate_hook_decision(payload: &Value, scope: &str, policy: &GuardPolicy
                 dst_path: None,
             };
         }
-        return GuardDecision::Deny(
-            "AgyNote kısıtlı modda: genel terminal komutları kapalıdır. Yalnızca `C:\\Users\\cavit\\ai-workstation\\agydesk-guard.exe` ile `--read-doc`, `--list`, `--md-to-pdf`, `--html-to-pdf`, `--copy`, `--move`, `--sync` izinlidir. Genel terminal için AgyAI sekmesini kullanın.".to_string(),
-        );
+        let guard_exe = crate::config::ROOT.join("agydesk-guard.exe");
+        return GuardDecision::Deny(format!(
+            "AgyNote kısıtlı modda: genel terminal komutları kapalıdır. Yalnızca `{}` ile `--read-doc`, `--list`, `--md-to-pdf`, `--html-to-pdf`, `--copy`, `--move`, `--sync` izinlidir. Genel terminal için AgyAI sekmesini kullanın.",
+            guard_exe.display()
+        ));
     }
 
     // 4c. Browser MCP tools (`chrome-devtools`, `playwright`) in AgyStudy (`study` scope) -> approval-gated
@@ -823,7 +825,10 @@ fn parse_safe_guard_cmd(
         .to_string_lossy()
         .replace('/', "\\")
         .to_ascii_lowercase();
-    if exe_norm != expected_exe && exe_norm != r"c:\users\demo\ai-workstation\agydesk-guard.exe" {
+    if exe_norm != expected_exe
+        && exe_norm != r"c:\users\demo\agydesk\agydesk-guard.exe"
+        && exe_norm != r"c:\users\demo\ai-workstation\agydesk-guard.exe"
+    {
         return None;
     }
     let mode = tokens[1].as_str();

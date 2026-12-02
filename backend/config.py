@@ -4,7 +4,9 @@ import shutil
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DB_PATH = Path(os.getenv("AIWS_DB", ROOT / "atolye.db"))
+_new_db = ROOT / "agydesk.db"
+_old_db = ROOT / "atolye.db"
+DB_PATH = Path(os.getenv("AIWS_DB", _new_db if _new_db.exists() or not _old_db.exists() else _old_db))
 WORKSPACE = Path(os.getenv("AIWS_WORKSPACE", ROOT))
 def _resolve_vault_dir() -> Path:
     env_v = os.getenv("AIWS_VAULT", "").strip()

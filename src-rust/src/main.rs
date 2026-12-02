@@ -49,6 +49,131 @@ use tower_http::{cors::CorsLayer, services::ServeDir, services::ServeFile};
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
+static PROCESS_JOB_HANDLE: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+#[cfg(target_os = "windows")]
+fn init_windows_process_lifecycle() {
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SetCurrentProcessExplicitAppUserModelID(app_id: *const u16) -> i32;
+    }
+    #[repr(C)]
+    struct IoCounters {
+        read_operation_count: u64,
+        write_operation_count: u64,
+        other_operation_count: u64,
+        read_transfer_count: u64,
+        write_transfer_count: u64,
+        other_transfer_count: u64,
+    }
+    #[repr(C)]
+    struct JobObjectBasicLimitInformation {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+    #[repr(C)]
+    struct JobObjectExtendedLimitInformation {
+        basic_limit_information: JobObjectBasicLimitInformation,
+        io_info: IoCounters,
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn CreateJobObjectW(lp_job_attributes: *const std::ffi::c_void, lp_name: *const u16) -> isize;
+        fn SetInformationJobObject(
+            h_job: isize,
+            job_object_information_class: u32,
+            lp_job_object_information: *const std::ffi::c_void,
+            cb_job_object_information_length: u32,
+        ) -> i32;
+        fn AssignProcessToJobObject(h_job: isize, h_process: isize) -> i32;
+        fn CloseHandle(h_object: isize) -> i32;
+    }
+    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: u32 = 9;
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x2000;
+    let app_id: Vec<u16> = "AgyDesk.Workstation\0".encode_utf16().collect();
+    unsafe {
+        let _ = SetCurrentProcessExplicitAppUserModelID(app_id.as_ptr());
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job != 0 {
+            let mut info: JobObjectExtendedLimitInformation = std::mem::zeroed();
+            info.basic_limit_information.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(
+                job,
+                JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+                &info as *const _ as *const std::ffi::c_void,
+                std::mem::size_of::<JobObjectExtendedLimitInformation>() as u32,
+            );
+            if ok != 0 && AssignProcessToJobObject(job, GetCurrentProcess()) != 0 {
+                PROCESS_JOB_HANDLE.store(job, Ordering::Relaxed);
+            } else {
+                CloseHandle(job);
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn init_windows_process_lifecycle() {}
+
+#[cfg(target_os = "windows")]
+fn focus_existing_agydesk_window() -> bool {
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumWindows(
+            lp_enum_func: unsafe extern "system" fn(isize, isize) -> i32,
+            l_param: isize,
+        ) -> i32;
+        fn IsWindowVisible(hwnd: isize) -> i32;
+        fn IsIconic(hwnd: isize) -> i32;
+        fn ShowWindow(hwnd: isize, n_cmd_show: i32) -> i32;
+        fn SetForegroundWindow(hwnd: isize) -> i32;
+        fn GetWindowThreadProcessId(hwnd: isize, lpdw_process_id: *mut u32) -> u32;
+    }
+    const SW_RESTORE: i32 = 9;
+    unsafe extern "system" fn enum_cb(hwnd: isize, l_param: isize) -> i32 {
+        if IsWindowVisible(hwnd) == 0 {
+            return 1;
+        }
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid != 0 && pid != std::process::id() && is_agydesk_pid(pid) {
+            let out = l_param as *mut isize;
+            *out = hwnd;
+            return 0;
+        }
+        1
+    }
+    unsafe {
+        let mut found: isize = 0;
+        EnumWindows(enum_cb, &mut found as *mut isize as isize);
+        if found != 0 {
+            if IsIconic(found) != 0 {
+                ShowWindow(found, SW_RESTORE);
+            }
+            SetForegroundWindow(found);
+            return true;
+        }
+        false
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn focus_existing_agydesk_window() -> bool {
+    false
+}
+
 /// Opt out of Windows 10/11 EcoQoS execution-speed throttling so WebView2 UI stays responsive on battery / silent mode.
 fn disable_windows_power_throttling() {
     #[repr(C)]
@@ -174,7 +299,7 @@ fn ws_hint_for(session: &str) -> String {
             String::new()
         } else {
             format!(
-                " Kişisel klasörler [{}], Drive geneline yazma, genel terminal komutları (Python/PowerShell/MATLAB vb. — `.pptx`/`.ppt`/`.docx`/`.xlsx`/grafik/simülasyon üretimi dahil) ve açık Chrome tarayıcı penceresi (`chrome-devtools` MCP: list_pages, select_page, take_snapshot, take_screenshot, click, fill, navigate_page, evaluate_script) KULLANICI ONAYI (veya `/browser` komutu) ile açıktır: kullanıcı istediğinde `agydesk-guard.exe --read-doc \"<dosya>\"` (DOCX/DOC/PPTX/XLSX/ODT/SLX okur), `agydesk-guard.exe --list \"<klasor>\"` (en yeniden eskiye listeler), read_file/write_file/edit_file, `agydesk-guard.exe --copy/--move/--sync`, `run_command` veya açık Chrome penceresi için `chrome-devtools` MCP aracını doğrudan çağır; AgyDesk kullanıcıya otomatik onay kartı gösterir (reddedilirse bildiriş yap). Sunum (.pptx/.ppt), Word (.docx), Excel (.xlsx), grafik veya simülasyon istendiğinde kasaya `.py` (veya `.ps1`) betiği yazıp `run_command` ile doğrudan `python` (`python-pptx`, `python-docx`, `openpyxl`, `matplotlib`, `PIL` kurulu; `.ppt` için PowerPoint COM) çalıştır — asla 'AgyStudy'de terminal/Python kapalı' veya 'yalnızca PDF üretebilirim' deme. Proje klasörleri (ai-workstation, atolye.db, .git, .agents, .gemini, .ssh) ve sistem yapılandırmaları kesinlikle kapalıdır.",
+                " Kişisel klasörler [{}], Drive geneline yazma, genel terminal komutları (Python/PowerShell/MATLAB vb. — `.pptx`/`.ppt`/`.docx`/`.xlsx`/grafik/simülasyon üretimi dahil) ve açık Chrome tarayıcı penceresi (`chrome-devtools` MCP: list_pages, select_page, take_snapshot, take_screenshot, click, fill, navigate_page, evaluate_script) KULLANICI ONAYI (veya `/browser` komutu) ile açıktır: kullanıcı istediğinde `agydesk-guard.exe --read-doc \"<dosya>\"` (DOCX/DOC/PPTX/XLSX/ODT/SLX okur), `agydesk-guard.exe --list \"<klasor>\"` (en yeniden eskiye listeler), read_file/write_file/edit_file, `agydesk-guard.exe --copy/--move/--sync`, `run_command` veya açık Chrome penceresi için `chrome-devtools` MCP aracını doğrudan çağır; AgyDesk kullanıcıya otomatik onay kartı gösterir (reddedilirse bildiriş yap). Sunum (.pptx/.ppt), Word (.docx), Excel (.xlsx), grafik veya simülasyon istendiğinde kasaya `.py` (veya `.ps1`) betiği yazıp `run_command` ile doğrudan `python` (`python-pptx`, `python-docx`, `openpyxl`, `matplotlib`, `PIL` kurulu; `.ppt` için PowerPoint COM) çalıştır — asla 'AgyStudy'de terminal/Python kapalı' veya 'yalnızca PDF üretebilirim' deme. Proje klasörleri (agydesk, agydesk.db, .git, .agents, .gemini, .ssh) ve sistem yapılandırmaları kesinlikle kapalıdır.",
                 pdirs.join(", ")
             )
         }
@@ -186,12 +311,14 @@ fn ws_hint_for(session: &str) -> String {
     } else {
         "AgyDesk Kısıtlı Çalışma Modu (yalnızca Kasa/Drive/Görsel/Web arama/Belge okuma/PDF üretimi/Dosya listeleme-kopyalama-taşıma-senkron; proje/genel shell kapalı)"
     };
+    let guard_exe = ROOT.join("agydesk-guard.exe");
+    let guard_str = guard_exe.to_string_lossy();
     format!(
         "[{mode_label}. Kasa: {vd}. {write_rule}{drive_rule}{study_rule} \
-İkili Office/Simulink belgelerini (.docx, .doc, .pptx, .ppsx, .ppt, .pps, .xlsx, .xls, .odt, .ods, .odp, .slx) okumak için run_command ile: C:\\Users\\cavit\\ai-workstation\\agydesk-guard.exe --read-doc \"<dosya>\" çalıştır. \
-Klasör içeriğini en yeniden eskiye listelemek için run_command ile: C:\\Users\\cavit\\ai-workstation\\agydesk-guard.exe --list \"<klasor>\" çalıştır. \
-PDF oluşturmak için önce kasaya .md veya .html yaz, sonra run_command ile: C:\\Users\\cavit\\ai-workstation\\agydesk-guard.exe --md-to-pdf \"<girdi.md>\" \"<cikti.pdf>\" (veya --html-to-pdf) çalıştır. \
-İkili dosya (PDF, görsel, PPTX, DOCX vb.) veya klasör kopyalamak/taşımak/Drive'a yedeklemek için run_command ile: C:\\Users\\cavit\\ai-workstation\\agydesk-guard.exe --copy \"<kaynak>\" \"<hedef>\" (veya --move, --sync) çalıştır. \
+İkili Office/Simulink belgelerini (.docx, .doc, .pptx, .ppsx, .ppt, .pps, .xlsx, .xls, .odt, .ods, .odp, .slx) okumak için run_command ile: {guard_str} --read-doc \"<dosya>\" çalıştır. \
+Klasör içeriğini en yeniden eskiye listelemek için run_command ile: {guard_str} --list \"<klasor>\" çalıştır. \
+PDF oluşturmak için önce kasaya .md veya .html yaz, sonra run_command ile: {guard_str} --md-to-pdf \"<girdi.md>\" \"<cikti.pdf>\" (veya --html-to-pdf) çalıştır. \
+İkili dosya (PDF, görsel, PPTX, DOCX vb.) veya klasör kopyalamak/taşımak/Drive'a yedeklemek için run_command ile: {guard_str} --copy \"<kaynak>\" \"<hedef>\" (veya --move, --sync) çalıştır. \
 Not açmak için [[Dosya_Adi]] yaz. Matematik: $...$/$$...$$. ASCII çizme; devre için ```sema trafo-esdeger|trafo-bosta|trafo-kisadevre|trafo-baglanti|dc-sont```, akış için ```mermaid``` (alt çizgisiz etiket) kullan.]\n\n"
     )
 }
@@ -3337,12 +3464,6 @@ fn build_router() -> Router {
         let _ = get_vault_cached(&st_vault_warm, false).await;
     });
 
-    let st_tts_warm = state.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        let _ = ensure_tts_worker(&st_tts_warm).await;
-    });
-
     let frontend_dir = ROOT.join("frontend");
     Router::new()
         .route("/api/health", get(health_ep))
@@ -3412,8 +3533,13 @@ fn main() {
     if args.iter().any(|a| a == "--vault-guard") {
         std::process::exit(vault_guard::run_cli_guard());
     }
+    init_windows_process_lifecycle();
     disable_windows_power_throttling();
     let daemon_only = args.iter().any(|a| a == "--daemon-only");
+
+    if !daemon_only && parse_detach_cli_args().is_none() && focus_existing_agydesk_window() {
+        return;
+    }
 
     if daemon_only {
         if is_port_listening() {
