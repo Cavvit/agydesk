@@ -103,6 +103,7 @@ struct AppState {
     guard_meta: Arc<Mutex<HashMap<String, Value>>>,
     guard_grants: Arc<Mutex<HashMap<String, HashSet<String>>>>,
     guard_seq: Arc<AtomicU64>,
+    focused_clients: Arc<Mutex<HashMap<String, Instant>>>,
     tts_worker: Arc<tokio::sync::Mutex<Option<TtsWorker>>>,
     tts_cache: Arc<Mutex<Vec<(String, Vec<u8>)>>>,
     vault_cache: Arc<Mutex<Option<(Instant, Value)>>>,
@@ -1940,23 +1941,100 @@ struct GuardDecideReq {
     root_key: Option<String>,
 }
 
+const CLIENT_FOCUS_TTL: Duration = Duration::from_secs(35);
+
+#[derive(Deserialize)]
+struct ClientFocusReq {
+    #[serde(default)]
+    win_id: String,
+    #[serde(default)]
+    focused: bool,
+}
+
+fn has_focused_client(st: &AppState) -> bool {
+    let now = Instant::now();
+    if let Ok(mut map) = st.focused_clients.lock() {
+        map.retain(|_, ts| now.saturating_duration_since(*ts) <= CLIENT_FOCUS_TTL);
+        return !map.is_empty();
+    }
+    false
+}
+
+async fn client_focus_ep(State(st): State<AppState>, Json(r): Json<ClientFocusReq>) -> Json<Value> {
+    let key = if r.win_id.trim().is_empty() {
+        "default".to_string()
+    } else {
+        r.win_id.trim().to_string()
+    };
+    let now = Instant::now();
+    let active_count = if let Ok(mut map) = st.focused_clients.lock() {
+        map.retain(|_, ts| now.saturating_duration_since(*ts) <= CLIENT_FOCUS_TTL);
+        if r.focused {
+            map.insert(key, now);
+        } else {
+            map.remove(&key);
+        }
+        map.len()
+    } else {
+        0
+    };
+    Json(json!({ "ok": true, "focused_count": active_count }))
+}
+
 #[cfg(target_os = "windows")]
-fn is_agydesk_foreground() -> bool {
+fn is_agydesk_pid(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    if pid == std::process::id() {
+        return true;
+    }
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenProcess(dw_desired_access: u32, b_inherit_handle: i32, dw_process_id: u32) -> isize;
+        fn QueryFullProcessImageNameW(
+            h_process: isize,
+            dw_flags: u32,
+            lp_exe_name: *mut u16,
+            lpdw_size: *mut u32,
+        ) -> i32;
+        fn CloseHandle(h_object: isize) -> i32;
+    }
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle == 0 {
+            return false;
+        }
+        let mut buf = [0u16; 512];
+        let mut size = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut size);
+        CloseHandle(handle);
+        if ok != 0 && size > 0 {
+            let path = String::from_utf16_lossy(&buf[..size as usize]);
+            let name = path.rsplit(['\\', '/']).next().unwrap_or(&path);
+            if name.eq_ignore_ascii_case("agydesk.exe") {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn hwnd_is_agydesk(hwnd: isize) -> bool {
     #[link(name = "user32")]
     extern "system" {
-        fn GetForegroundWindow() -> isize;
-        fn IsIconic(hwnd: isize) -> i32;
         fn GetWindowThreadProcessId(hwnd: isize, lpdw_process_id: *mut u32) -> u32;
         fn GetWindowTextW(hwnd: isize, lp_string: *mut u16, n_max_count: i32) -> i32;
     }
     unsafe {
-        let hwnd = GetForegroundWindow();
-        if hwnd == 0 || IsIconic(hwnd) != 0 {
+        if hwnd == 0 {
             return false;
         }
         let mut pid: u32 = 0;
         GetWindowThreadProcessId(hwnd, &mut pid);
-        if pid != 0 && pid == std::process::id() {
+        if is_agydesk_pid(pid) {
             return true;
         }
         let mut buf = [0u16; 256];
@@ -1966,6 +2044,31 @@ fn is_agydesk_foreground() -> bool {
             if title.contains("AgyDesk") {
                 return true;
             }
+        }
+        false
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn is_agydesk_foreground() -> bool {
+    const GA_ROOTOWNER: u32 = 3;
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetForegroundWindow() -> isize;
+        fn IsIconic(hwnd: isize) -> i32;
+        fn GetAncestor(hwnd: isize, ga_flags: u32) -> isize;
+    }
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd == 0 || IsIconic(hwnd) != 0 {
+            return false;
+        }
+        if hwnd_is_agydesk(hwnd) {
+            return true;
+        }
+        let root = GetAncestor(hwnd, GA_ROOTOWNER);
+        if root != 0 && root != hwnd && IsIconic(root) == 0 && hwnd_is_agydesk(root) {
+            return true;
         }
         false
     }
@@ -2089,7 +2192,7 @@ async fn guard_approve_ep(State(st): State<AppState>, Json(r): Json<GuardApprove
 
     st.emit("guard_approval", payload);
 
-    if !is_agydesk_foreground() {
+    if !is_agydesk_foreground() && !has_focused_client(&st) {
         let title = if r.root_key == "shell" {
             "AgyStudy · Terminal Komutu Onayı".to_string()
         } else if r.root_key == "browser" {
@@ -3222,6 +3325,7 @@ fn build_router() -> Router {
         guard_meta: Arc::new(Mutex::new(HashMap::new())),
         guard_grants: Arc::new(Mutex::new(HashMap::new())),
         guard_seq: Arc::new(AtomicU64::new(0)),
+        focused_clients: Arc::new(Mutex::new(HashMap::new())),
         tts_worker: Arc::new(tokio::sync::Mutex::new(None)),
         tts_cache: Arc::new(Mutex::new(Vec::new())),
         vault_cache: Arc::new(Mutex::new(None)),
@@ -3287,6 +3391,7 @@ fn build_router() -> Router {
         .route("/api/guard/pending", get(guard_pending_ep))
         .route("/api/guard/approve", post(guard_approve_ep))
         .route("/api/guard/decide", post(guard_decide_ep))
+        .route("/api/client/focus", post(client_focus_ep))
         .route("/api/media/status", get(media_status_ep))
         .route("/api/media/cmd", post(media_cmd_ep))
         .route("/api/media/open", post(media_open_ep))
@@ -3390,5 +3495,33 @@ mod tests {
         if let Ok(p) = vault::safe_path(&rel) {
             let _ = std::fs::remove_file(p);
         }
+    }
+
+    #[tokio::test]
+    async fn client_focus_tracks_active_windows() {
+        let app = build_router();
+        let req_on = Request::builder()
+            .method("POST")
+            .uri("/api/client/focus")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"win_id":"w_test_1","focused":true}"#))
+            .unwrap();
+        let resp_on = app.clone().oneshot(req_on).await.unwrap();
+        assert_eq!(resp_on.status(), StatusCode::OK);
+        let b_on = axum::body::to_bytes(resp_on.into_body(), 4096).await.unwrap();
+        let v_on: Value = serde_json::from_slice(&b_on).unwrap();
+        assert_eq!(v_on["focused_count"], 1);
+
+        let req_off = Request::builder()
+            .method("POST")
+            .uri("/api/client/focus")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"win_id":"w_test_1","focused":false}"#))
+            .unwrap();
+        let resp_off = app.oneshot(req_off).await.unwrap();
+        assert_eq!(resp_off.status(), StatusCode::OK);
+        let b_off = axum::body::to_bytes(resp_off.into_body(), 4096).await.unwrap();
+        let v_off: Value = serde_json::from_slice(&b_off).unwrap();
+        assert_eq!(v_off["focused_count"], 0);
     }
 }

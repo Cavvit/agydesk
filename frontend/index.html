@@ -129,6 +129,7 @@
     <div class="resizer resizer-r" id="resRight" title="Sürükle: Sağ paneli boyutlandır · Çift tıkla: Sıfırla"></div>
     <div class="pane-in">
     <div class="rtabs" id="rtabsBar">
+      <div class="rt" id="rtViewerReturn" style="display:none;color:var(--cu);font-weight:600;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" onclick="showRightViewerPane()" title="Sağ paneldeki açık belgeye dön">📄 Belge</div>
       <div class="rt" data-rt="studio" style="display:none">Studio</div>
       <div class="rt" data-rt="saved" style="display:none">Kayıtlar</div>
       <div class="rt on" data-rt="ai">AI</div>
@@ -141,6 +142,7 @@
     <div class="rbody" id="rb-viewer" style="padding:0">
       <div class="rview-head" id="rvHead">
         <span>👁</span><b id="rvTitle">Dosya Önizleme</b>
+        <button class="hb" id="rvAiBtn" style="padding:3px 8px;font-size:11.5px;display:none" onclick="parkRightViewerToTab('ai')" title="PDF'i kapatmadan sağ AI paneline geç">✨ AI</button>
         <button class="hb" id="rvNightBtn" style="padding:3px 7px;font-size:11px;display:none" onclick="toggleRightViewerNight()" title="PDF Gece Okuma Filtresi (Karanlık Mod)">🌙</button>
         <button class="hb" id="rvExtOpen" style="padding:3px 8px;font-size:11.5px;display:none" title="Varsayılan uygulamada veya tarayıcıda aç (Word, PowerPoint, Chrome vb.)">↗ Uygulamada Aç</button>
         <button class="hb" id="rvOpen" style="padding:3px 9px;font-size:11.5px;display:none;border-color:var(--cu);color:var(--cu);background:var(--cu-d);font-weight:500" title="Tarayıcıya çıkmadan AgyDesk içinde yeni sekmede tam ekran aç">⤢ Sekmede Tam Ekran</button>

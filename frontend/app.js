@@ -1005,6 +1005,8 @@ const UI_SYNC_KEYS=[
   'agydesk_kview',
   'agydesk_effort',
   'agydesk_clock_fmt',
+  'agydesk_bat_mode',
+  'agydesk_bat_thresh',
   'agydesk_pdf_filter',
   'agydesk_rail'
 ];
@@ -1708,6 +1710,8 @@ function _saveSessionTabsNow(isClosing){
       aiNoLeft:typeof aiNoLeft==='boolean'?aiNoLeft:false,
       leftPct:typeof leftPct==='number'&&Number.isFinite(leftPct)?Math.round(leftPct*10000)/10000:LEFT_PCT_DEF,
       rightPct:typeof rightPct==='number'&&Number.isFinite(rightPct)?Math.round(rightPct*10000)/10000:RIGHT_PCT_DEF,
+      paneSizesByMode:typeof serializePaneSizesByMode==='function'?serializePaneSizesByMode():undefined,
+      viewerRightPct:(typeof viewerRightPct==='number'&&Number.isFinite(viewerRightPct)&&viewerRightPct>0)?Math.round(clampRightPct(viewerRightPct)*10000)/10000:null,
       leftW:typeof leftW==='number'?leftW:248,
       rightW:typeof rightW==='number'?rightW:340,
       rightTab:curRt?curRt.dataset.rt:'ai',
@@ -1836,11 +1840,7 @@ function restoreSessionTabs(){
         if(typeof prefs.studyNoLeft==='boolean') studyNoLeft=prefs.studyNoLeft;
         if(typeof prefs.studyNoRight==='boolean') studyNoRight=prefs.studyNoRight;
         if(typeof prefs.aiNoLeft==='boolean') aiNoLeft=prefs.aiNoLeft;
-        const avail=paneAvailW();
-        if(typeof prefs.leftPct==='number'&&Number.isFinite(prefs.leftPct)&&prefs.leftPct>0) leftPct=clampLeftPct(prefs.leftPct);
-        else if(typeof prefs.leftW==='number'&&Number.isFinite(prefs.leftW)) leftPct=clampLeftPct(prefs.leftW/avail);
-        if(typeof prefs.rightPct==='number'&&Number.isFinite(prefs.rightPct)&&prefs.rightPct>0) rightPct=clampRightPct(prefs.rightPct);
-        else if(typeof prefs.rightW==='number'&&Number.isFinite(prefs.rightW)) rightPct=clampRightPct(prefs.rightW/avail);
+        restorePaneSizesFromSaved(prefs);
       }
       currentSpace='all';
       currentKasa='all';
@@ -1910,14 +1910,11 @@ function restoreSessionTabs(){
     studyNoLeft=typeof saved.studyNoLeft==='boolean'?saved.studyNoLeft:(targetMode==='study'&&typeof saved.noLeft==='boolean'?saved.noLeft:false);
     studyNoRight=typeof saved.studyNoRight==='boolean'?saved.studyNoRight:(targetMode==='study'&&typeof saved.noRight==='boolean'?saved.noRight:false);
     aiNoLeft=typeof saved.aiNoLeft==='boolean'?saved.aiNoLeft:(targetMode==='ai'&&typeof saved.noLeft==='boolean'?saved.noLeft:aiNoLeft);
+    restorePaneSizesFromSaved(saved,targetMode);
     layoutMode(targetMode);
     if(typeof saved.noLeft==='boolean') app.classList.toggle('no-left',saved.noLeft);
     if(typeof saved.noRight==='boolean') app.classList.toggle('no-right',saved.noRight);
-    const avail=paneAvailW();
-    if(typeof saved.leftPct==='number'&&Number.isFinite(saved.leftPct)&&saved.leftPct>0) leftPct=clampLeftPct(saved.leftPct);
-    else if(typeof saved.leftW==='number'&&Number.isFinite(saved.leftW)) leftPct=clampLeftPct(saved.leftW/avail);
-    if(typeof saved.rightPct==='number'&&Number.isFinite(saved.rightPct)&&saved.rightPct>0) rightPct=clampRightPct(saved.rightPct);
-    else if(typeof saved.rightW==='number'&&Number.isFinite(saved.rightW)) rightPct=clampRightPct(saved.rightW/avail);
+    syncPanePctsFromMode(targetMode);
     applyPaneWidths();
     if(typeof saved.rightTab==='string'&&saved.rightTab&&!viewerPrev){
       const rtEl=document.querySelector(`.rt[data-rt="${saved.rightTab}"]`);
@@ -3231,8 +3228,91 @@ const RAIL_W=52;
 const LEFT_MIN=200, RIGHT_MIN=280, CENTER_MIN=420;
 const LEFT_PCT_DEF=0.17, RIGHT_PCT_DEF=0.24, VIEWER_PCT_MIN=0.34;
 const LEFT_PCT_MIN=0.04, LEFT_PCT_MAX=0.38, RIGHT_PCT_MIN=0.06, RIGHT_PCT_MAX=0.50;
+const PANE_MODES=['write','study','ai'];
+const paneSizesByMode={
+  write:{leftPct:LEFT_PCT_DEF,rightPct:RIGHT_PCT_DEF},
+  study:{leftPct:LEFT_PCT_DEF,rightPct:RIGHT_PCT_DEF},
+  ai:{leftPct:LEFT_PCT_DEF,rightPct:RIGHT_PCT_DEF}
+};
 let leftPct=LEFT_PCT_DEF, rightPct=RIGHT_PCT_DEF;
+let viewerRightPct=null;
 let leftW=248, rightW=340, viewerPrev=null;
+function getViewerRightPct(){
+  if(typeof viewerRightPct==='number'&&Number.isFinite(viewerRightPct)&&viewerRightPct>0){
+    return clampRightPct(viewerRightPct);
+  }
+  return clampRightPct(Math.max(VIEWER_PCT_MIN,500/paneAvailW()));
+}
+function setViewerRightPct(pct){
+  const v=clampRightPct(pct);
+  viewerRightPct=v;
+  if(viewerPrev) viewerPrev.viewerPct=v;
+  rightPct=v;
+  return v;
+}
+function getPaneModeKey(m=typeof curMode!=='undefined'?curMode:'write'){
+  return (m==='study'||m==='ai')?m:'write';
+}
+function syncPanePctsFromMode(m=typeof curMode!=='undefined'?curMode:'write'){
+  const cfg=paneSizesByMode[getPaneModeKey(m)];
+  if(!cfg) return;
+  leftPct=clampLeftPct(cfg.leftPct);
+  rightPct=clampRightPct(cfg.rightPct);
+}
+function setModePanePct(side,pct,m=typeof curMode!=='undefined'?curMode:'write'){
+  const k=getPaneModeKey(m);
+  if(side==='left'){
+    const v=clampLeftPct(pct);
+    leftPct=v;
+    paneSizesByMode[k].leftPct=v;
+  }else{
+    const v=clampRightPct(pct);
+    rightPct=v;
+    paneSizesByMode[k].rightPct=v;
+  }
+}
+function serializePaneSizesByMode(){
+  const out={};
+  for(const k of PANE_MODES){
+    const c=paneSizesByMode[k]||{leftPct:LEFT_PCT_DEF,rightPct:RIGHT_PCT_DEF};
+    out[k]={
+      leftPct:Math.round(clampLeftPct(c.leftPct)*10000)/10000,
+      rightPct:Math.round(clampRightPct(c.rightPct)*10000)/10000
+    };
+  }
+  return out;
+}
+function restorePaneSizesFromSaved(src,activeMode=null){
+  if(!src||typeof src!=='object') return;
+  const avail=paneAvailW();
+  let legacyL=null, legacyR=null;
+  if(typeof src.leftPct==='number'&&Number.isFinite(src.leftPct)&&src.leftPct>0) legacyL=clampLeftPct(src.leftPct);
+  else if(typeof src.leftW==='number'&&Number.isFinite(src.leftW)&&src.leftW>0) legacyL=clampLeftPct(src.leftW/avail);
+  if(typeof src.rightPct==='number'&&Number.isFinite(src.rightPct)&&src.rightPct>0) legacyR=clampRightPct(src.rightPct);
+  else if(typeof src.rightW==='number'&&Number.isFinite(src.rightW)&&src.rightW>0) legacyR=clampRightPct(src.rightW/avail);
+  const byM=src.paneSizesByMode;
+  if(byM&&typeof byM==='object'){
+    for(const k of PANE_MODES){
+      const c=byM[k];
+      if(c&&typeof c==='object'){
+        if(typeof c.leftPct==='number'&&Number.isFinite(c.leftPct)&&c.leftPct>0) paneSizesByMode[k].leftPct=clampLeftPct(c.leftPct);
+        if(typeof c.rightPct==='number'&&Number.isFinite(c.rightPct)&&c.rightPct>0) paneSizesByMode[k].rightPct=clampRightPct(c.rightPct);
+      }
+    }
+  }else if(legacyL!==null||legacyR!==null){
+    const mk=activeMode?getPaneModeKey(activeMode):null;
+    for(const k of PANE_MODES){
+      if(!mk||k===mk){
+        if(legacyL!==null) paneSizesByMode[k].leftPct=legacyL;
+        if(legacyR!==null) paneSizesByMode[k].rightPct=legacyR;
+      }
+    }
+  }
+  if(typeof src.viewerRightPct==='number'&&Number.isFinite(src.viewerRightPct)&&src.viewerRightPct>0){
+    viewerRightPct=clampRightPct(src.viewerRightPct);
+  }
+  syncPanePctsFromMode(activeMode||curMode);
+}
 function paneAvailW(){
   const w=(app&&app.clientWidth)||window.innerWidth||document.documentElement.clientWidth||1440;
   return Math.max(1,w-RAIL_W);
@@ -3290,6 +3370,9 @@ function applyPaneWidths(){
   rightW=r;
   app.style.setProperty('--left',leftW+'px');
   app.style.setProperty('--right',rightW+'px');
+  if(typeof _resizeLockAnchor!=='undefined'&&_resizeLockAnchor&&_resizeLockAnchor.el&&_resizeLockAnchor.el.isConnected){
+    applyCenterAnchor(_resizeLockAnchor);
+  }
 }
 let rvCurrentRel='', rvCurrentTitle='', rvMode='sepia';
 let rvNight=false;
@@ -3398,15 +3481,23 @@ async function openRightViewer(relOrUrl,title){
     syncRightViewerModeBtn();
   }
   const b=$('#rvBody');
+  const mk=getPaneModeKey(curMode);
+  const nextViewerPct=getViewerRightPct();
   if(!viewerPrev){
     const curRt=$('.rt.on');
-    viewerPrev={wasClosed:app.classList.contains('no-right'),rt:curRt?curRt.dataset.rt:'ai',pct:rightPct,w:rightW};
+    viewerPrev={mode:mk,wasClosed:app.classList.contains('no-right'),rt:curRt?curRt.dataset.rt:'ai',pct:paneSizesByMode[mk].rightPct,w:rightW,viewerPct:nextViewerPct,parked:false};
+  }else{
+    viewerPrev.mode=mk;
+    viewerPrev.parked=false;
+    viewerPrev.viewerPct=nextViewerPct;
   }
-  rightPct=clampRightPct(Math.max(rightPct,VIEWER_PCT_MIN,500/paneAvailW()));
+  if(typeof lockResizeAnchor==='function') lockResizeAnchor();
+  rightPct=nextViewerPct;
   applyPaneWidths();
   $('#rtabsBar').style.display='none';
   $$('.rbody').forEach(el=>el.classList.toggle('on',el.id==='rb-viewer'));
   app.classList.remove('no-right');
+  syncRightViewerControls();
   syncPaneBtns();
   if(/\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(low)){
     const safeRel=escAttr(apiTarget), safeName=escAttr(name);
@@ -3517,16 +3608,55 @@ async function openRightViewer(relOrUrl,title){
     b.innerHTML=`<iframe src="${url}" style="flex:1;width:100%;height:100%;border:0;background:#fff"></iframe>`;
   }
 }
+function isRightViewerShown(){
+  return Boolean(viewerPrev&&$('#rb-viewer')&&$('#rb-viewer').classList.contains('on')&&!app.classList.contains('no-right'));
+}
+function syncRightViewerControls(){
+  const aiBtn=$('#rvAiBtn');
+  if(aiBtn) aiBtn.style.display=(curMode==='write')?'':'none';
+  const ret=$('#rtViewerReturn');
+  if(ret){
+    const showRet=Boolean(viewerPrev&&viewerPrev.parked&&getPaneModeKey(curMode)===viewerPrev.mode);
+    ret.style.display=showRet?'':'none';
+    if(showRet){
+      const shortName=(rvCurrentTitle||'Belge').replace(/\.[^.]+$/,'');
+      ret.textContent='📄 '+(shortName.length>16?shortName.slice(0,15)+'…':shortName);
+      ret.title=`${rvCurrentTitle||'Belge'} önizlemesine dön (sayfa korunur)`;
+    }
+  }
+}
+function showRightViewerPane(){
+  if(!viewerPrev) return;
+  viewerPrev.parked=false;
+  if(typeof lockResizeAnchor==='function') lockResizeAnchor();
+  rightPct=getViewerRightPct();
+  viewerPrev.viewerPct=rightPct;
+  applyPaneWidths();
+  $('#rtabsBar').style.display='none';
+  $$('.rbody').forEach(el=>el.classList.toggle('on',el.id==='rb-viewer'));
+  app.classList.remove('no-right');
+  syncRightViewerControls();
+  syncPaneBtns();
+}
+function parkRightViewerToTab(n){
+  if(viewerPrev&&isRightViewerShown()) setViewerRightPct(rightPct);
+  if(viewerPrev) viewerPrev.parked=true;
+  syncPanePctsFromMode(curMode);
+  applyPaneWidths();
+  rtab(n,{preserveViewer:true});
+  syncRightViewerControls();
+}
 function closeRightViewer(){
   $('#rvBody')?.querySelectorAll('video,audio').forEach(el=>{ try{ el.pause(); }catch(e){} });
   if(window._rvPptxRel){ evictPptxPdf(window._rvPptxRel); window._rvPptxRel=null; }
   $('#rtabsBar').style.display='';
   const prev=viewerPrev;
   viewerPrev=null;
+  rvCurrentRel=''; rvCurrentTitle=''; rvCurrentRawTarget='';
+  syncRightViewerControls();
+  if(typeof lockResizeAnchor==='function') lockResizeAnchor();
   if(prev){
-    if(typeof prev.pct==='number'&&Number.isFinite(prev.pct)&&prev.pct>0) rightPct=clampRightPct(prev.pct);
-    else if(typeof prev.w==='number'&&Number.isFinite(prev.w)) rightPct=clampRightPct(prev.w/paneAvailW());
-    else rightPct=RIGHT_PCT_DEF;
+    syncPanePctsFromMode(curMode);
     applyPaneWidths();
     const prt=(curMode==='study'&&prev.rt==='ai')?'studio':prev.rt;
     const t=$(`.rt[data-rt=${prt}]`)||$('.rt[data-rt=ai]');
@@ -6100,6 +6230,7 @@ function aiRefresh(id){
     const prevLen=c.dataset.msgCount?+c.dataset.msgCount:-1;
     const prevScroll=c.scrollTop;
     const nearBottom=prevLen<0||(c.scrollHeight-c.clientHeight-c.scrollTop)<80;
+    if(typeof invalidateResizeAnchor==='function') invalidateResizeAnchor(c);
     c.firstChild.innerHTML=aiBody(id);
     c.dataset.msgCount=String(s.msgs.length);
     let pinBottom=false;
@@ -6112,6 +6243,7 @@ function aiRefresh(id){
       c.scrollTop=prevScroll;
     }
     saveChatScroll(id);aiHead(id);
+    if(typeof syncMainResizeAnchorTarget==='function') syncMainResizeAnchorTarget(true);
     runMermaid('#aichat .mermaid',false,pinBottom?()=>{ if(active===id&&$('#aichat')){ $('#aichat').scrollTop=$('#aichat').scrollHeight; saveChatScroll(id); } }:null);
   }
   syncAllGemBoxes();
@@ -6284,10 +6416,11 @@ function renderAI(m){
     saveChatScroll(sessId);
   }else if(saved&&!saved.atBottom){
     c.scrollTop=saved.top;
-    requestAnimationFrame(()=>{ if(active===sessId&&$('#aichat')) $('#aichat').scrollTop=saved.top; });
+    requestAnimationFrame(()=>{ if(active===sessId&&$('#aichat')){ $('#aichat').scrollTop=saved.top; if(typeof syncMainResizeAnchorTarget==='function') syncMainResizeAnchorTarget(true); } });
   }else{
     c.scrollTop=c.scrollHeight;
   }
+  if(typeof syncMainResizeAnchorTarget==='function') syncMainResizeAnchorTarget(true);
   renderSessions(); renderTabs(); renderAiSaved(); runMermaid('#aichat .mermaid');
 }
 async function triggerAgyLogin(){
@@ -6559,13 +6692,39 @@ async function syncPendingGuardApprovals(){
     renderGuardBanners();
   }catch(_){}
 }
-document.addEventListener('visibilitychange',()=>{ if(activeGuardApprovals.size) renderGuardBanners(); });
+let _lastClientFocus=null;
+let _lastClientFocusSentAt=0;
+function reportClientFocus(forceVal){
+  const focused=typeof forceVal==='boolean'?forceVal:(document.visibilityState==='visible'&&document.hasFocus());
+  const now=Date.now();
+  if(focused===_lastClientFocus&&(!focused||now-_lastClientFocusSentAt<15000)) return;
+  _lastClientFocus=focused;
+  _lastClientFocusSentAt=now;
+  try{
+    fetch('/api/client/focus',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({win_id:WIN_ID,focused}),
+      keepalive:true
+    }).catch(()=>{});
+  }catch(_){}
+}
+window.addEventListener('focus',()=>reportClientFocus(true));
+window.addEventListener('blur',()=>setTimeout(()=>reportClientFocus(),60));
+window.addEventListener('pagehide',()=>reportClientFocus(false));
+window.addEventListener('beforeunload',()=>reportClientFocus(false));
+document.addEventListener('visibilitychange',()=>{
+  reportClientFocus();
+  if(activeGuardApprovals.size) renderGuardBanners();
+});
+setInterval(()=>{ reportClientFocus(); },2000);
 /* ---------- Sunucu olayları (SSE) ---------- */
 function startEvents(){
   if(window._agyEs){ try{window._agyEs.close();}catch(_){} }
   const es=new EventSource('/api/events');
   window._agyEs=es;
-  es.onopen=()=>{ syncPendingGuardApprovals(); };
+  es.onopen=()=>{ reportClientFocus(); syncPendingGuardApprovals(); };
+  reportClientFocus();
   syncPendingGuardApprovals();
   es.onmessage=e=>{
     const d=JSON.parse(e.data), s=ai[d.session];
@@ -13322,6 +13481,7 @@ function renderStudyChat(m){
     if(stashedChat) stashedChat._restoringScroll=true;
     m.innerHTML='';
     m.appendChild(wrap);
+    if(typeof syncMainResizeAnchorTarget==='function') syncMainResizeAnchorTarget(false);
     const i=$('#scIn');
     if(i){
       i.dataset.sessId=sid;
@@ -13354,6 +13514,7 @@ function renderStudyChat(m){
   wireChatDrop(m.querySelector('.sc-wrap'),()=>getStudySessId());
   renderChatAttachments(sid);
   syncAllGemBoxes();
+  if(typeof syncMainResizeAnchorTarget==='function') syncMainResizeAnchorTarget(false);
   updateSideAiCtx(); renderStudyChatBody(); i.focus({preventScroll:true});
 }
 function applyStudyChatScroll(c,sid,saved,forceBottom=false){
@@ -13375,6 +13536,7 @@ function applyStudyChatScroll(c,sid,saved,forceBottom=false){
       apply();
       c._restoringScroll=false;
       saveChatScroll('studychat');
+      if(typeof syncMainResizeAnchorTarget==='function') syncMainResizeAnchorTarget(true);
     });
   });
 }
@@ -13418,6 +13580,7 @@ function renderStudyChatBody(restoredScroll=null){
   }
   c._lastSig=fastSig;
   c._lastInner=_newInner;
+  if(typeof invalidateResizeAnchor==='function') invalidateResizeAnchor(c);
   c.innerHTML=_newInner;
   c.dataset.rendered=sid;
   c.dataset.msgCount=String(msgs.length);
@@ -13471,12 +13634,13 @@ function syncPaneBtns(){
   if(r) r.classList.toggle('on', !app.classList.contains('no-right'));
 }
 function togglePane(side){
+  if(typeof lockResizeAnchor==='function') lockResizeAnchor();
   if(app.classList.contains('zen')){
     app.classList.remove('zen','pdf-zen');
     const zb=$('#zenBtn'); if(zb) zb.classList.remove('on');
     applyPaneWidths();
   }
-  if(side==='right'&&viewerPrev&&!app.classList.contains('no-right')){
+  if(side==='right'&&isRightViewerShown()){
     closeRightViewer();
     return;
   }
@@ -13538,27 +13702,37 @@ function leftHeaderAct(){
   if(curMode==='ai'){ newSession(); return; }
   toggleAllTreeFolders();
 }
-$$('.rt').forEach(t=>t.onclick=()=>{
+function selectRightTab(t,opts={}){
+  if(!t||!t.dataset||!t.dataset.rt) return;
   $('#rtabsBar').style.display='';
-  viewerPrev=null;
-  $$('.rt').forEach(x=>x.classList.toggle('on',x===t));
+  if(viewerPrev&&!opts.preserveViewer){
+    if(getPaneModeKey(curMode)===viewerPrev.mode){
+      if(isRightViewerShown()) viewerPrev.viewerPct=rightPct;
+      viewerPrev.parked=true;
+    }
+  }
+  $$('.rt[data-rt]').forEach(x=>x.classList.toggle('on',x===t));
   $$('.rbody').forEach(b=>b.classList.toggle('on',b.id==='rb-'+t.dataset.rt));
   if(t.dataset.rt==='props') updateRightProps();
   if(t.dataset.rt==='studio') runMermaid('#rb-studio .mermaid');
   if(t.dataset.rt==='saved') renderAiSaved();
-  saveSessionTabs();
-});
-function rtab(n){
+  syncRightViewerControls();
+  if(!opts.silent) saveSessionTabs();
+}
+$$('.rt[data-rt]').forEach(t=>t.onclick=()=>selectRightTab(t));
+function rtab(n,opts={}){
+  if(typeof lockResizeAnchor==='function') lockResizeAnchor();
   if(n==='ai'&&curMode==='study') n='studio';
   $('#rtabsBar').style.display='';
-  viewerPrev=null;
   const el=$(`.rt[data-rt=${n}]`);
-  if(el) el.click();
+  if(el) selectRightTab(el,{preserveViewer:Boolean(opts.preserveViewer),silent:true});
   app.classList.remove('no-right');
   if(curMode==='write') writeNoRight=false;
   if(curMode==='study') studyNoRight=false;
+  if(!isRightViewerShown()){ syncPanePctsFromMode(curMode); applyPaneWidths(); }
+  syncRightViewerControls();
   syncPaneBtns();
-  saveSessionTabs();
+  if(!opts.silent) saveSessionTabs();
 }
 function initResizers(){
   const rl=$('#resLeft'), rr=$('#resRight');
@@ -13567,16 +13741,19 @@ function initResizers(){
     el.addEventListener('mousedown',ev=>{
       if(ev.button!==0)return;
       ev.preventDefault();
+      if(typeof lockResizeAnchor==='function') lockResizeAnchor(true);
       el.classList.add('on');
       app.classList.add('resizing');
       const onMove=e=>{
         const avail=paneAvailW();
         if(side==='left'){
           const target=clampLeft(e.clientX-RAIL_W);
-          leftPct=clampLeftPct(target/avail);
+          setModePanePct('left',target/avail);
         }else{
           const target=clampRight(window.innerWidth-e.clientX);
-          rightPct=clampRightPct(target/avail);
+          if(isRightViewerShown()){
+            setViewerRightPct(target/avail);
+          }else setModePanePct('right',target/avail);
         }
         applyPaneWidths();
       };
@@ -13585,14 +13762,19 @@ function initResizers(){
         app.classList.remove('resizing');
         window.removeEventListener('mousemove',onMove);
         window.removeEventListener('mouseup',onUp);
+        if(typeof unlockResizeAnchorAfterDrag==='function') unlockResizeAnchorAfterDrag();
         saveSessionTabs();
       };
       window.addEventListener('mousemove',onMove);
       window.addEventListener('mouseup',onUp);
     });
     el.addEventListener('dblclick',()=>{
-      if(side==='left') leftPct=LEFT_PCT_DEF;
-      else rightPct=viewerPrev?VIEWER_PCT_MIN:RIGHT_PCT_DEF;
+      if(typeof lockResizeAnchor==='function') lockResizeAnchor();
+      if(side==='left') setModePanePct('left',LEFT_PCT_DEF);
+      else if(isRightViewerShown()){
+        setViewerRightPct(Math.max(VIEWER_PCT_MIN,500/paneAvailW()));
+      }
+      else setModePanePct('right',RIGHT_PCT_DEF);
       applyPaneWidths();
       saveSessionTabs();
     });
@@ -13686,12 +13868,14 @@ function peekAiLeftDrawer(ms=850){
   if(curMode!=='ai'||!aiNoLeft||!app) return;
   requestAnimationFrame(()=>{
     if(curMode!=='ai'||!aiNoLeft||!app) return;
+    if(typeof lockResizeAnchor==='function') lockResizeAnchor();
     app.classList.remove('no-left');
     applyPaneWidths();
     syncPaneBtns();
     _aiPeekTimer=setTimeout(()=>{
       _aiPeekTimer=null;
       if(curMode==='ai'&&aiNoLeft&&app){
+        if(typeof lockResizeAnchor==='function') lockResizeAnchor();
         app.classList.add('no-left');
         applyPaneWidths();
         syncPaneBtns();
@@ -13701,6 +13885,9 @@ function peekAiLeftDrawer(ms=850){
 }
 function layoutMode(m){
   const prevMode=curMode;
+  if(viewerPrev&&viewerPrev.mode===getPaneModeKey(prevMode)&&isRightViewerShown()){
+    viewerPrev.viewerPct=rightPct;
+  }
   if(m!=='ai') cancelAiLeftPeek();
   curMode=m;
   if(app){ app.dataset.mode=m; app.classList.toggle('mode-ai',m==='ai'); }
@@ -13718,25 +13905,37 @@ function layoutMode(m){
   $('.rt[data-rt=ai]').style.display=(m==='ai'||m==='study')?'none':'';
   $('.rt[data-rt=studio]').style.display=(m==='study')?'':'none';
   $('.rt[data-rt=saved]').style.display=(m==='ai')?'':'none';
-  if(m!=='study'&&m!=='ai'&&($('.rt[data-rt=studio].on')||$('.rt[data-rt=saved].on')||prevMode==='ai')){ const a=$('.rt[data-rt=ai]'); if(a)a.click(); }
+  const restoreViewerHere=Boolean(viewerPrev&&!viewerPrev.parked&&viewerPrev.mode===getPaneModeKey(m)&&(m==='write'||m==='study'||m==='ai'));
+  if(!restoreViewerHere){
+    $('#rtabsBar').style.display='';
+    if(m!=='study'&&m!=='ai'&&($('.rt[data-rt=studio].on')||$('.rt[data-rt=saved].on')||prevMode==='ai'||$('#rb-viewer.on'))){
+      const a=$('.rt[data-rt=ai]'); if(a) selectRightTab(a,{preserveViewer:true,silent:true});
+    }
+  }
   if(m==='kasalar'){app.classList.add('no-left','no-right');show(1,0,0,'Kasa Notları');}
   if(m==='write'){app.classList.toggle('no-left',!!writeNoLeft);app.classList.toggle('no-right',!!writeNoRight);show(1,0,0,'Kasa Notları');}
-  if(m==='study'){show(0,1,0,'Kaynaklar');renderStudio();const stEl=$('.rt[data-rt=studio]');if(stEl)stEl.click();app.classList.toggle('no-left',!!studyNoLeft);app.classList.toggle('no-right',!!studyNoRight);}
+  if(m==='study'){show(0,1,0,'Kaynaklar');renderStudio();if(!restoreViewerHere){const stEl=$('.rt[data-rt=studio]');if(stEl)selectRightTab(stEl,{preserveViewer:true,silent:true});}app.classList.toggle('no-left',!!studyNoLeft);app.classList.toggle('no-right',!!studyNoRight);}
   if(m==='plan'){app.classList.add('no-left','no-right');show(1,0,0,'Kasa Notları');}
   if(m==='ai'){
     app.classList.toggle('no-left',!!aiNoLeft);
     app.classList.add('no-right');
     show(1,0,1,'AI Oturumları');
     renderAiSaved();
-    const el=$('.rt[data-rt=saved]');if(el)el.click();
+    if(!restoreViewerHere){const el=$('.rt[data-rt=saved]');if(el)selectRightTab(el,{preserveViewer:true,silent:true});}
     renderSessions();
     if(!_aiFirstEntered){
       _aiFirstEntered=true;
       if(aiNoLeft) peekAiLeftDrawer();
     }
   }
-  applyPaneWidths();
-  syncPaneBtns();
+  if(restoreViewerHere){
+    showRightViewerPane();
+  }else{
+    syncPanePctsFromMode(m);
+    applyPaneWidths();
+    syncRightViewerControls();
+    syncPaneBtns();
+  }
   saveSessionTabs();
   scheduleRecordNavState();
 }
@@ -13788,6 +13987,7 @@ function syncPdfFocusMode(){
   app.classList.toggle('pdf-zen',on);
 }
 function toggleZen(){
+  if(typeof lockResizeAnchor==='function') lockResizeAnchor();
   const isZen=app.classList.toggle('zen');
   const btn=$('#zenBtn');
   if(btn) btn.classList.toggle('on',isZen);
@@ -14372,47 +14572,242 @@ let appliedFullW=null;
 let fullW=localStorage.getItem('agydesk_fullw')==='1';
 const TZ_SCROLL_SEL='.main,.main .aichat,.main .sc-body,#chat,.main .pptx-stage,.main .img-studio';
 const TZ_BLK_SEL='p,h1,h2,h3,h4,h5,h6,li,tr,pre,blockquote,hr,.msg-row,.sc-row,.sc-msg,.out,.callout,.katex-display';
+const TZ_INNER_BLK_SEL='p,h1,h2,h3,h4,h5,h6,li,tr,pre,blockquote,hr,img,.katex-display,.mermaid,.callout,.out,.nblock';
 let _tzSaveTimer=null;
-let _mainAnchor=null;
-let _mainAnchorTimer=null;
+var _mainAnchor=null;
+var _mainAnchorTimer=null;
+var _resizeLockAnchor=null;
+var _resizeLockTimer=null;
+var _resizerDragging=false;
+var _observedInnerScroller=null;
+var _mainResizeRO=null;
+var _mainResizeDims={mainW:0,innerW:0,innerH:0};
+var _userScrollPauseUntil=0;
+function _anchorScale(el){
+  if(!el||!el.isConnected) return 1;
+  if(el.classList.contains('main')||el.id==='chat'||+curTz===1) return 1;
+  return document.documentElement.classList.contains('tz-on')?(+curTz||1):1;
+}
+function _charRangeRect(range,node,idx){
+  const s=node.nodeValue||'';
+  const len=s.length;
+  if(!len) return null;
+  let i=Math.max(0,Math.min(len-1,idx));
+  const c=s.charCodeAt(i);
+  if(c>=0xDC00&&c<=0xDFFF&&i>0) i--;
+  const c2=s.charCodeAt(i);
+  const end=(c2>=0xD800&&c2<=0xDBFF&&i+1<len)?i+2:i+1;
+  range.setStart(node,i);
+  range.setEnd(node,end);
+  return range.getBoundingClientRect();
+}
+function _findTextAnchorInBlock(blk,anchorY){
+  if(!blk||!blk.isConnected) return null;
+  const tag=blk.tagName;
+  if(tag==='IMG'||tag==='HR'||tag==='SVG'||tag==='VIDEO'||tag==='CANVAS'||tag==='IFRAME') return null;
+  if(blk.classList&&(blk.classList.contains('katex-display')||blk.classList.contains('mermaid'))) return null;
+  const walker=document.createTreeWalker(blk,NodeFilter.SHOW_TEXT,{
+    acceptNode(n){
+      if(!n.nodeValue||!n.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+      const p=n.parentElement;
+      if(p&&p.closest('.katex-mathml,.msg-act,.sc-act,script,style')) return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    }
+  });
+  const range=document.createRange();
+  let bestNode=null, bestDist=Infinity;
+  let tn;
+  while((tn=walker.nextNode())){
+    range.selectNodeContents(tn);
+    const nr=range.getBoundingClientRect();
+    if(nr.height<=0||nr.width<=0) continue;
+    if(nr.top<=anchorY&&nr.bottom>=anchorY){
+      bestNode=tn;
+      bestDist=0;
+      break;
+    }
+    const d=Math.min(Math.abs(nr.top-anchorY),Math.abs(nr.bottom-anchorY));
+    if(d<bestDist){ bestDist=d; bestNode=tn; }
+  }
+  if(!bestNode) return null;
+  const txt=bestNode.nodeValue||'';
+  const len=txt.length;
+  if(len<=0) return null;
+  let lo=0, hi=len-1, pick=0;
+  while(lo<=hi){
+    const mid=(lo+hi)>>1;
+    let probe=mid;
+    if(/\s/.test(txt[probe])){
+      let f=-1;
+      for(let d=1;mid-d>=lo||mid+d<=hi;d++){
+        if(mid+d<=hi&&!/\s/.test(txt[mid+d])){ f=mid+d; break; }
+        if(mid-d>=lo&&!/\s/.test(txt[mid-d])){ f=mid-d; break; }
+      }
+      if(f<0) break;
+      probe=f;
+    }
+    const cr=_charRangeRect(range,bestNode,probe);
+    if(!cr||cr.height<=0) break;
+    pick=probe;
+    if(cr.bottom<anchorY) lo=Math.max(mid+1,probe+1);
+    else if(cr.top>anchorY) hi=Math.min(mid-1,probe-1);
+    else break;
+  }
+  let cr=_charRangeRect(range,bestNode,pick);
+  if(!cr||cr.height<=0||cr.width<=0){
+    let found=false;
+    for(let d=1;d<=8;d++){
+      if(pick+d<len){
+        const r1=_charRangeRect(range,bestNode,pick+d);
+        if(r1&&r1.height>0&&r1.width>0){ pick=pick+d; cr=r1; found=true; break; }
+      }
+      if(pick-d>=0){
+        const r2=_charRangeRect(range,bestNode,pick-d);
+        if(r2&&r2.height>0&&r2.width>0){ pick=pick-d; cr=r2; found=true; break; }
+      }
+    }
+    if(!found) return null;
+  }
+  return {node:bestNode,offset:pick,offVp:(cr.top+cr.height*0.5)-anchorY};
+}
+function _findAnchorBlock(el,anchorY){
+  const root=el.querySelector(':scope > .sc-col, :scope > .col, #notionBlocks, #mdView, :scope > #doc')||el;
+  const kids=root.children;
+  let bestRow=null, bestRowDist=Infinity;
+  for(let i=0;i<kids.length;i++){
+    const k=kids[i];
+    if(k.offsetHeight<=0) continue;
+    const kr=k.getBoundingClientRect();
+    if(kr.height<=0||kr.width<=0) continue;
+    if(kr.top<=anchorY&&kr.bottom>=anchorY){
+      bestRow=k;
+      bestRowDist=0;
+      break;
+    }
+    const d=Math.min(Math.abs(kr.top-anchorY),Math.abs(kr.bottom-anchorY));
+    if(d<bestRowDist){ bestRowDist=d; bestRow=k; }
+    else if(kr.top>anchorY) break;
+  }
+  if(!bestRow) return null;
+  const inners=bestRow.querySelectorAll(TZ_INNER_BLK_SEL);
+  let straddle=null, straddleH=Infinity;
+  let nearest=null, nearDist=Infinity, nearH=Infinity;
+  for(let i=0;i<inners.length;i++){
+    const b=inners[i];
+    if(b.closest('.msg-act,.sc-act')) continue;
+    const br=b.getBoundingClientRect();
+    if(br.height<=0||br.width<=0) continue;
+    if(br.top<=anchorY&&br.bottom>=anchorY){
+      if(br.height<straddleH){ straddle=b; straddleH=br.height; }
+    }else if(!straddle){
+      const d=Math.min(Math.abs(br.top-anchorY),Math.abs(br.bottom-anchorY));
+      if(d<nearDist||(Math.abs(d-nearDist)<1&&br.height<nearH)){
+        nearest=b; nearDist=d; nearH=br.height;
+      }
+    }
+  }
+  if(straddle) return straddle;
+  if(nearest) return nearest;
+  return bestRow.querySelector('.sc-msg,.msg')||bestRow;
+}
 function probeCenterAnchor(el){
+  if(!el||!el.isConnected) return null;
   const sh=el.scrollHeight, ch=el.clientHeight;
-  if(sh<=ch+4||el.scrollTop<=2) return null;
-  const atBottom=(sh-el.scrollTop-ch)<=36;
+  if(sh<=ch+4) return null;
+  const scale=_anchorScale(el);
+  if(el.scrollTop<=2) return {el,atTop:true,atBottom:false,blk:null,txt:null,edge:null,frac:0,offVp:0,scale,ratio:0};
+  const atBottom=(sh-el.scrollTop-ch)<=24;
   const r=el.getBoundingClientRect();
   if(r.width<40||r.height<40) return null;
   const midY=r.top+r.height*0.5;
-  const hit=document.elementFromPoint(r.left+r.width*0.5,midY);
-  let blk=null, offVp=0;
-  if(hit&&el.contains(hit)){
-    const cand=hit.closest(TZ_BLK_SEL)||hit;
-    if(cand&&cand!==el&&el.contains(cand)){
-      blk=cand;
-      offVp=cand.getBoundingClientRect().top-midY;
+  let blk=_findAnchorBlock(el,midY);
+  if(!blk){
+    const hit=document.elementFromPoint(r.left+r.width*0.5,midY);
+    if(hit&&el.contains(hit)){
+      const cand=hit.closest(TZ_BLK_SEL)||hit;
+      if(cand&&cand!==el&&!cand.classList.contains('sc-col')&&!cand.classList.contains('col')&&el.contains(cand)){
+        blk=cand;
+      }
     }
   }
-  return {el,blk,offVp,atBottom,ratio:(el.scrollTop+ch*0.5)/sh};
+  let txt=null, edge=null, frac=0, offVp=0;
+  if(blk){
+    const br=blk.getBoundingClientRect();
+    if(br.top<=midY&&br.bottom>=midY&&br.height>0){
+      frac=Math.max(0,Math.min(1,(midY-br.top)/br.height));
+      txt=_findTextAnchorInBlock(blk,midY);
+    }else if(br.top>midY){
+      edge='top';
+      offVp=br.top-midY;
+    }else{
+      edge='bottom';
+      offVp=br.bottom-midY;
+    }
+  }
+  return {el,atTop:false,atBottom,blk,txt,edge,frac,offVp,scale,ratio:(el.scrollTop+ch*0.5)/sh};
 }
 function applyCenterAnchor(s){
-  if(!s||!s.el||!s.el.isConnected) return;
+  if(!s||!s.el||!s.el.isConnected) return false;
   const el=s.el, sh=el.scrollHeight, ch=el.clientHeight;
-  if(sh<=ch) return;
+  if(sh<=ch) return false;
+  if(typeof _smoothStates!=='undefined'){
+    const sst=_smoothStates.get(el);
+    if(sst&&sst.raf){ cancelAnimationFrame(sst.raf); sst.raf=0; sst.velX=0; sst.velY=0; }
+  }
+  if(s.atTop){
+    if(el.scrollTop!==0) el.scrollTop=0;
+    el._lastAnchoredTop=el.scrollTop;
+    return true;
+  }
   if(s.atBottom){
-    el.scrollTop=sh-ch;
-    return;
+    const target=Math.max(0,sh-ch);
+    if(Math.abs(el.scrollTop-target)>0.5) el.scrollTop=target;
+    el._lastAnchoredTop=el.scrollTop;
+    return true;
+  }
+  const r=el.getBoundingClientRect();
+  const midY=r.top+r.height*0.5;
+  const newScale=_anchorScale(el);
+  const scaleRatio=newScale/(s.scale||1);
+  if(s.txt&&s.txt.node&&s.txt.node.isConnected&&el.contains(s.txt.node)){
+    try{
+      const range=document.createRange();
+      const cr=_charRangeRect(range,s.txt.node,s.txt.offset);
+      if(cr&&cr.height>0){
+        const newOffVp=(cr.top+cr.height*0.5)-midY;
+        const desiredOffVp=s.txt.offVp*scaleRatio;
+        const dy=(newOffVp-desiredOffVp)/newScale;
+        if(Number.isFinite(dy)){
+          if(Math.abs(dy)>0.4) el.scrollTop=Math.max(0,Math.min(sh-ch,el.scrollTop+dy));
+          el._lastAnchoredTop=el.scrollTop;
+          return true;
+        }
+      }
+    }catch(_){}
   }
   if(s.blk&&s.blk.isConnected&&el.contains(s.blk)){
-    const r=el.getBoundingClientRect();
-    const midY=r.top+r.height*0.5;
-    const newOffVp=s.blk.getBoundingClientRect().top-midY;
-    const scale=(el.classList.contains('main')||el.id==='chat'||+curTz===1)?1:curTz;
-    const dy=(newOffVp-s.offVp)/scale;
-    if(Number.isFinite(dy)){
-      el.scrollTop=Math.max(0,Math.min(sh-ch,el.scrollTop+dy));
-      return;
+    const br=s.blk.getBoundingClientRect();
+    if(br.height>0){
+      let dy=0;
+      if(s.edge==='top'){
+        dy=((br.top-midY)-(s.offVp*scaleRatio))/newScale;
+      }else if(s.edge==='bottom'){
+        dy=((br.bottom-midY)-(s.offVp*scaleRatio))/newScale;
+      }else{
+        const targetY=br.top+s.frac*br.height;
+        dy=(targetY-midY)/newScale;
+      }
+      if(Number.isFinite(dy)){
+        if(Math.abs(dy)>0.4) el.scrollTop=Math.max(0,Math.min(sh-ch,el.scrollTop+dy));
+        el._lastAnchoredTop=el.scrollTop;
+        return true;
+      }
     }
   }
-  el.scrollTop=Math.max(0,Math.min(sh-ch,s.ratio*sh-ch*0.5));
+  const fallback=Math.max(0,Math.min(sh-ch,s.ratio*sh-ch*0.5));
+  if(Math.abs(el.scrollTop-fallback)>0.5) el.scrollTop=fallback;
+  el._lastAnchoredTop=el.scrollTop;
+  return true;
 }
 function captureTzCenters(){
   const snaps=[];
@@ -14425,29 +14820,181 @@ function captureTzCenters(){
 function restoreTzCenters(snaps){
   for(const s of snaps) applyCenterAnchor(s);
 }
+function getActiveMainScroller(){
+  const main=document.querySelector('.main');
+  if(!main) return null;
+  const inner=main.querySelector('#scChat, #aichat');
+  if(inner&&inner.isConnected&&inner.clientHeight>0) return inner;
+  return main;
+}
+function _persistAnchoredScroll(el){
+  if(!el||!el.isConnected) return;
+  if(el.id==='scChat') saveChatScroll('studychat');
+  else if(el.id==='aichat'&&isAI(active)) saveChatScroll(active);
+  else if(el.classList&&el.classList.contains('main')) saveMainScroll();
+}
+function _releaseResizeAnchorLock(){
+  if(_resizeLockTimer){ clearTimeout(_resizeLockTimer); _resizeLockTimer=null; }
+  _resizeLockAnchor=null;
+  _resizerDragging=false;
+}
+function invalidateResizeAnchor(el){
+  if(!el||(_resizeLockAnchor&&_resizeLockAnchor.el===el)) _releaseResizeAnchorLock();
+  if(!el||(_mainAnchor&&_mainAnchor.el===el)) _mainAnchor=null;
+}
+function _scheduleResizeAnchorUnlock(delayMs=360){
+  if(_resizeLockTimer){ clearTimeout(_resizeLockTimer); _resizeLockTimer=null; }
+  if(_resizerDragging) return;
+  _resizeLockTimer=setTimeout(()=>{
+    _resizeLockTimer=null;
+    if(_resizerDragging) return;
+    const locked=_resizeLockAnchor;
+    if(locked&&locked.el&&locked.el.isConnected){
+      applyCenterAnchor(locked);
+      _persistAnchoredScroll(locked.el);
+    }
+    _resizeLockAnchor=null;
+    const sc=getActiveMainScroller();
+    if(sc&&!sc._restoringScroll) _mainAnchor=probeCenterAnchor(sc);
+  },delayMs);
+}
+function _bindScrollerAnchorEvents(sc){
+  if(!sc||sc._resizeAnchorBound) return;
+  sc._resizeAnchorBound=true;
+  const scheduleRefresh=()=>{
+    if(sc._restoringScroll) return;
+    if(_resizeLockAnchor){
+      if(_resizeLockAnchor.el===sc&&typeof sc._lastAnchoredTop==='number'&&Math.abs(sc.scrollTop-sc._lastAnchoredTop)>3){
+        _releaseResizeAnchorLock();
+      }else{
+        return;
+      }
+    }
+    if(_mainAnchorTimer) clearTimeout(_mainAnchorTimer);
+    _mainAnchorTimer=setTimeout(()=>{
+      _mainAnchorTimer=null;
+      if(_resizeLockAnchor||sc._restoringScroll||!sc.isConnected) return;
+      if(getActiveMainScroller()===sc) _mainAnchor=probeCenterAnchor(sc);
+    },80);
+  };
+  sc.addEventListener('scroll',scheduleRefresh,{passive:true});
+  const onUserScrollIntent=()=>{
+    _userScrollPauseUntil=performance.now()+280;
+    if(_resizeLockAnchor&&_resizeLockAnchor.el===sc) _releaseResizeAnchorLock();
+    if(_mainAnchor&&_mainAnchor.el===sc) _mainAnchor=null;
+    scheduleRefresh();
+  };
+  sc.addEventListener('wheel',onUserScrollIntent,{passive:true});
+  sc.addEventListener('touchstart',onUserScrollIntent,{passive:true});
+  sc.addEventListener('pointerdown',onUserScrollIntent,{passive:true});
+}
+function syncMainResizeAnchorTarget(refreshNow=false){
+  const main=document.querySelector('.main');
+  if(!main) return;
+  const inner=main.querySelector('#scChat, #aichat');
+  if(inner!==_observedInnerScroller){
+    if(_observedInnerScroller&&_mainResizeRO){
+      try{ _mainResizeRO.unobserve(_observedInnerScroller); }catch(_){}
+    }
+    _observedInnerScroller=inner||null;
+    if(inner){
+      _bindScrollerAnchorEvents(inner);
+      const ir=inner.getBoundingClientRect();
+      _mainResizeDims.innerW=ir.width;
+      _mainResizeDims.innerH=ir.height;
+      if(_mainResizeRO){
+        try{ _mainResizeRO.observe(inner); }catch(_){}
+      }
+    }else{
+      _mainResizeDims.innerW=0;
+      _mainResizeDims.innerH=0;
+    }
+  }
+  const sc=getActiveMainScroller();
+  if(_resizeLockAnchor&&_resizeLockAnchor.el!==sc) _releaseResizeAnchorLock();
+  if(_mainAnchor&&_mainAnchor.el!==sc) _mainAnchor=null;
+  if(refreshNow&&sc&&!sc._restoringScroll&&!_resizeLockAnchor){
+    _mainAnchor=probeCenterAnchor(sc);
+  }
+}
+function lockResizeAnchor(holdDuringDrag=false){
+  _userScrollPauseUntil=0;
+  syncMainResizeAnchorTarget(false);
+  const sc=getActiveMainScroller();
+  if(!sc||!sc.isConnected) return;
+  if(holdDuringDrag) _resizerDragging=true;
+  const movedExternally=_resizeLockAnchor&&_resizeLockAnchor.el===sc&&typeof sc._lastAnchoredTop==='number'&&Math.abs(sc.scrollTop-sc._lastAnchoredTop)>3;
+  if(!_resizeLockAnchor||_resizeLockAnchor.el!==sc||movedExternally){
+    const snap=probeCenterAnchor(sc);
+    _resizeLockAnchor=snap;
+    _mainAnchor=snap;
+    sc._lastAnchoredTop=sc.scrollTop;
+  }
+  _scheduleResizeAnchorUnlock(420);
+}
+function unlockResizeAnchorAfterDrag(){
+  _resizerDragging=false;
+  _scheduleResizeAnchorUnlock(120);
+}
 function initMainResizeAnchor(){
   const main=document.querySelector('.main');
   if(!main||main._tzResizeInit) return;
   main._tzResizeInit=true;
-  let lastW=main.clientWidth;
-  const refreshAnchor=()=>{
-    _mainAnchorTimer=null;
-    _mainAnchor=probeCenterAnchor(main);
-  };
-  main.addEventListener('scroll',()=>{
-    if(!_mainAnchorTimer) _mainAnchorTimer=setTimeout(refreshAnchor,100);
-  },{passive:true});
+  _bindScrollerAnchorEvents(main);
+  _mainResizeDims.mainW=main.getBoundingClientRect().width;
   if(typeof ResizeObserver!=='undefined'){
-    const ro=new ResizeObserver(()=>{
-      const w=main.clientWidth;
-      if(Math.abs(w-lastW)<2) return;
-      lastW=w;
-      if(_mainAnchor&&_mainAnchor.el===main){
-        applyCenterAnchor(_mainAnchor);
+    _mainResizeRO=new ResizeObserver(()=>{
+      syncMainResizeAnchorTarget(false);
+      const sc=getActiveMainScroller();
+      if(!sc||!sc.isConnected) return;
+      const mr=main.getBoundingClientRect();
+      const sr=(sc===main)?mr:sc.getBoundingClientRect();
+      const mainChanged=Math.abs(mr.width-_mainResizeDims.mainW)>=0.5;
+      const innerChanged=(sc!==main)&&(Math.abs(sr.width-_mainResizeDims.innerW)>=0.5||Math.abs(sr.height-_mainResizeDims.innerH)>=0.5);
+      if(!mainChanged&&!innerChanged) return;
+      _mainResizeDims.mainW=mr.width;
+      if(sc!==main){
+        _mainResizeDims.innerW=sr.width;
+        _mainResizeDims.innerH=sr.height;
+      }
+      if(performance.now()<_userScrollPauseUntil) return;
+      let anchor=(_resizeLockAnchor&&_resizeLockAnchor.el===sc)?_resizeLockAnchor:null;
+      if(!anchor&&_mainAnchor&&_mainAnchor.el===sc){
+        anchor=_mainAnchor;
+        _resizeLockAnchor=anchor;
+      }
+      if(anchor){
+        applyCenterAnchor(anchor);
+        _scheduleResizeAnchorUnlock(360);
       }
     });
-    ro.observe(main);
+    _mainResizeRO.observe(main);
   }
+  if(app&&!app._resizeAnchorTrBound){
+    app._resizeAnchorTrBound=true;
+    app.addEventListener('transitionend',e=>{
+      if(e.target!==app||e.propertyName!=='grid-template-columns') return;
+      if(_resizeLockAnchor&&_resizeLockAnchor.el&&_resizeLockAnchor.el.isConnected){
+        applyCenterAnchor(_resizeLockAnchor);
+        _persistAnchoredScroll(_resizeLockAnchor.el);
+        if(!_resizerDragging) _scheduleResizeAnchorUnlock(80);
+      }
+    });
+  }
+  if(!window._resizeAnchorKeyBound){
+    window._resizeAnchorKeyBound=true;
+    window.addEventListener('keydown',e=>{
+      if(!_resizeLockAnchor||e.ctrlKey||e.metaKey||e.altKey) return;
+      if(/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End| )$/.test(e.key)){
+        const t=e.target;
+        if(t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.isContentEditable)) return;
+        _userScrollPauseUntil=performance.now()+280;
+        _releaseResizeAnchorLock();
+        _mainAnchor=null;
+      }
+    },{passive:true});
+  }
+  syncMainResizeAnchorTarget(true);
 }
 function applyTextPrefs(persist=true){
   curTz=Math.min(TZ_MAX,Math.max(TZ_MIN,Math.round(curTz*20)/20));
@@ -14465,8 +15012,16 @@ function applyTextPrefs(persist=true){
   appliedFullW=fullW;
   if(snaps.length){
     restoreTzCenters(snaps);
+    _releaseResizeAnchorLock();
     const main=document.querySelector('.main');
-    if(main) _mainAnchor=probeCenterAnchor(main);
+    if(main) _mainResizeDims.mainW=main.getBoundingClientRect().width;
+    const inner=main&&main.querySelector('#scChat, #aichat');
+    if(inner){
+      const ir=inner.getBoundingClientRect();
+      _mainResizeDims.innerW=ir.width;
+      _mainResizeDims.innerH=ir.height;
+    }
+    syncMainResizeAnchorTarget(true);
     if(fontChanged&&document.fonts&&document.fonts.ready){
       const targetFont=curFont;
       document.fonts.ready.then(()=>{
@@ -14587,10 +15142,23 @@ function renderSettingsPop(){
     <div class="frow" style="margin-top:6px"><span>Touchpad pas geç</span><button class="fsw ${SCROLL_CFG.bypassTouchpad?'on':''}" onclick="toggleScrollTouchpad()" title="Dizüstü dokunmatik yüzeyinde doğal kaydırmayı koru"></button></div>
     <div style="font:10.5px var(--mono);color:var(--mut);margin-top:4px">Shift + Tekerlek: Yatay akış (Excel)</div>
     <div class="tpop-sec" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--line)">Pil göstergesi</div>
-    <div class="sgrid">
+    <div class="sgrid" style="grid-template-columns:repeat(3,1fr)">
       <button class="sbtn ${batteryVisMode==='unplugged'?'active':''}" onclick="setBatteryVisMode('unplugged')">Sadece pilde<small>Prizde gizle</small></button>
+      <button class="sbtn ${batteryVisMode==='charging'?'active':''}" onclick="setBatteryVisMode('charging')">Dolana kadar<small>&lt;%${batteryFullThreshold} göster</small></button>
       <button class="sbtn ${batteryVisMode==='always'?'active':''}" onclick="setBatteryVisMode('always')">Her zaman<small>Prizde de göster</small></button>
     </div>
+    ${batteryVisMode==='charging'?(()=>{
+      const bd=_lastBatData;
+      const hasB=bd&&bd.available;
+      const pct=hasB?Math.max(0,Math.min(100,Number(bd.percent)||0)):0;
+      const plugged=hasB&&!!bd.plugged;
+      const willShow=hasB&&(!plugged||pct<batteryFullThreshold);
+      const liveTxt=hasB?`${plugged?'⚡':'🔋'} %${pct} · ${willShow?'Görünür':'Gizli'}`:'Prizde bu değerde gizle';
+      return `<div class="bat-sub">
+        <div class="bat-sub-lbl"><b>Gizleme eşiği</b><span class="${willShow?'on':''}">${liveTxt}</span></div>
+        <div class="bat-seg">${BAT_THRESHS.map(t=>`<button type="button" class="${batteryFullThreshold===t?'active':''}" onclick="setBatteryFullThreshold(${t})">%${t}</button>`).join('')}</div>
+      </div>`;
+    })():''}
     <div class="tpack-head">
       <span class="tpop-sec">🎨 Temalar</span>
       ${renderThemePackSeg()}
@@ -14830,8 +15398,11 @@ function initAppClock(){
 }
 
 /* ---------- Üst köşe pil göstergesi ---------- */
-const BAT_MODES=['unplugged','always'];
+const BAT_MODES=['unplugged','charging','always'];
+const BAT_THRESHS=[90,95,100];
 let batteryVisMode=localStorage.getItem('agydesk_bat_mode')||'unplugged';
+let batteryFullThreshold=Number(localStorage.getItem('agydesk_bat_thresh'))||100;
+if(!BAT_THRESHS.includes(batteryFullThreshold)) batteryFullThreshold=100;
 let _lastBatData=null;
 let _lastBatKey='';
 function fmtBatTime(secs){
@@ -14843,21 +15414,25 @@ function fmtBatTime(secs){
 }
 function renderAppBattery(d){
   const el=$('#appBattery'); if(!el) return;
-  if(!d||!d.available||(batteryVisMode==='unplugged'&&d.plugged)){
+  const pct=d?Math.max(0,Math.min(100,Number(d.percent)||0)):0;
+  const plugged=!!(d&&d.plugged);
+  const hidePlugged=plugged&&(
+    batteryVisMode==='unplugged'||
+    (batteryVisMode==='charging'&&pct>=batteryFullThreshold)
+  );
+  if(!d||!d.available||hidePlugged){
     if(el.style.display!=='none') el.style.display='none';
     _lastBatKey='';
     return;
   }
-  const pct=Math.max(0,Math.min(100,Number(d.percent)||0));
-  const plugged=!!d.plugged;
   const cls=plugged?'chg':pct<=10?'crit':pct<=25?'low':'';
-  const key=`${pct}|${plugged?1:0}|${d.secs_left||0}|${batteryVisMode}`;
+  const key=`${pct}|${plugged?1:0}|${d.secs_left||0}|${batteryVisMode}|${batteryFullThreshold}`;
   if(key!==_lastBatKey){
     _lastBatKey=key;
     el.innerHTML=`<span class="bat-pill" style="--bat:${pct}"><span class="bat-fill"></span><span class="bat-num">${plugged?'⚡':''}${pct}</span></span><span class="bat-nub"></span>`;
     el.className='top-bat'+(cls?' '+cls:'');
     const rem=fmtBatTime(d.secs_left);
-    el.title=plugged?`Prizde · %${pct}`:`Pilde · %${pct}${rem?' · Kalan: '+rem:''}`;
+    el.title=plugged?(pct<100?`Şarj oluyor · %${pct}`:`Prizde · %${pct}`):`Pilde · %${pct}${rem?' · Kalan: '+rem:''}`;
   }
   if(el.style.display!=='inline-flex') el.style.display='inline-flex';
 }
@@ -14865,6 +15440,16 @@ function setBatteryVisMode(mode){
   if(!BAT_MODES.includes(mode)) return;
   batteryVisMode=mode;
   persistUiState({agydesk_bat_mode:mode},true);
+  _lastBatKey='';
+  renderAppBattery(_lastBatData);
+  const sp=$('#spop');
+  if(sp&&sp.classList.contains('show')) renderSettingsPop();
+}
+function setBatteryFullThreshold(val){
+  const n=Number(val);
+  if(!BAT_THRESHS.includes(n)) return;
+  batteryFullThreshold=n;
+  persistUiState({agydesk_bat_thresh:String(n)},true);
   _lastBatKey='';
   renderAppBattery(_lastBatData);
   const sp=$('#spop');
@@ -15818,6 +16403,7 @@ async function hydrateUiState(){
     if(typeof srv.agydesk_kview==='string') kasaViewMode=srv.agydesk_kview==='list'?'list':'grid';
     if(typeof srv.agydesk_effort==='string'&&EFFORTS.some(e=>e.id===srv.agydesk_effort)){ curEffort=srv.agydesk_effort; syncEffortSelects(); }
     if(typeof srv.agydesk_clock_fmt==='string'&&CLOCK_FMTS.includes(srv.agydesk_clock_fmt)){ clockFmt=srv.agydesk_clock_fmt; _lastClockHtml=''; updateAppClock(); }
+    if(typeof srv.agydesk_bat_thresh==='string'){ const bt=Number(srv.agydesk_bat_thresh); if(BAT_THRESHS.includes(bt)){ batteryFullThreshold=bt; _lastBatKey=''; } }
     if(typeof srv.agydesk_bat_mode==='string'&&BAT_MODES.includes(srv.agydesk_bat_mode)){ batteryVisMode=srv.agydesk_bat_mode; _lastBatKey=''; renderAppBattery(_lastBatData); }
     if(typeof srv[NOTE_SCROLL_KEY]==='string'){
       try{
@@ -16062,12 +16648,14 @@ function initNoteContextMenu(){
     }
     addItem({label:isFocus?'◫ Panelleri Göster':'⚡ Odak Modu',fn:()=>{
       if(!app) return;
+      if(typeof lockResizeAnchor==='function') lockResizeAnchor();
       const next=!isFocus;
       app.classList.toggle('no-left',next);
       app.classList.toggle('no-right',next);
       if(curMode==='write'){ writeNoLeft=next; writeNoRight=next; }
       if(curMode==='study'){ studyNoLeft=next; studyNoRight=next; }
       if(curMode==='ai'){ cancelAiLeftPeek(); aiNoLeft=next; try{ localStorage.setItem('agydesk_ai_no_left',aiNoLeft?'1':'0'); }catch(_){} }
+      if(typeof applyPaneWidths==='function') applyPaneWidths();
       if(typeof syncPaneBtns==='function') syncPaneBtns();
       if(typeof saveSessionTabs==='function') saveSessionTabs();
     }});
