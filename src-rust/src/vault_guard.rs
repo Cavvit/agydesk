@@ -784,8 +784,8 @@ fn validate_read_doc_path(
         return None;
     }
     const ALLOWED_EXTS: &[&str] = &[
-        ".docx", ".doc", ".pptx", ".ppsx", ".xlsx", ".odt", ".ods", ".odp", ".slx", ".rtf", ".csv",
-        ".txt", ".md",
+        ".docx", ".doc", ".pptx", ".ppsx", ".ppt", ".pps", ".xlsx", ".xls", ".odt", ".ods", ".odp",
+        ".slx", ".rtf", ".csv", ".txt", ".md",
     ];
     if !ALLOWED_EXTS.iter().any(|e| norm.ends_with(e)) {
         return None;
@@ -2265,6 +2265,122 @@ fn extract_legacy_doc_text(path: &Path) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).replace('\r', "\n"))
 }
 
+fn extract_legacy_ppt_text(path: &Path) -> Result<String, String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+    let in_esc = path.to_string_lossy().replace('\'', "''");
+    let ps = format!(
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+         $ErrorActionPreference='Stop'; \
+         $pp=[Activator]::CreateInstance([Type]::GetTypeFromProgID('PowerPoint.Application')); \
+         $pres=$null; \
+         try {{ \
+           $pres = $pp.Presentations.Open('{}', -1, 0, 0); \
+           $sb = New-Object System.Text.StringBuilder; \
+           foreach ($sl in $pres.Slides) {{ \
+             [void]$sb.AppendLine(('--- Slayt ' + $sl.SlideIndex + ' ---')); \
+             foreach ($sh in $sl.Shapes) {{ \
+               try {{ \
+                 if ($sh.HasTextFrame -eq -1 -and $sh.TextFrame.HasText -eq -1) {{ \
+                   $t = $sh.TextFrame.TextRange.Text; \
+                   if ($t) {{ [void]$sb.AppendLine($t.Trim()); }} \
+                 }} elseif ($sh.HasTable -eq -1) {{ \
+                   $tbl = $sh.Table; \
+                   for ($r=1; $r -le $tbl.Rows.Count; $r++) {{ \
+                     $cells = @(); \
+                     for ($c=1; $c -le $tbl.Columns.Count; $c++) {{ \
+                       $cells += ($tbl.Cell($r,$c).Shape.TextFrame.TextRange.Text -replace '[\\r\\n]+',' ').Trim(); \
+                     }} \
+                     [void]$sb.AppendLine(($cells -join ' | ')); \
+                   }} \
+                 }} \
+               }} catch {{}} \
+             }} \
+             try {{ \
+               if ($sl.HasNotesPage -eq -1) {{ \
+                 foreach ($nsh in $sl.NotesPage.Shapes) {{ \
+                   if ($nsh.PlaceholderFormat.Type -eq 2 -and $nsh.HasTextFrame -eq -1 -and $nsh.TextFrame.HasText -eq -1) {{ \
+                     $nt = $nsh.TextFrame.TextRange.Text; \
+                     if ($nt -and $nt.Trim()) {{ [void]$sb.AppendLine(('[Notlar] ' + $nt.Trim())); }} \
+                   }} \
+                 }} \
+               }} \
+             }} catch {{}} \
+             [void]$sb.AppendLine(); \
+           }} \
+           Write-Output $sb.ToString(); \
+         }} finally {{ \
+           if ($pres) {{ try {{ $pres.Close() }} catch {{}} }} \
+           try {{ if ($pp.Presentations.Count -eq 0) {{ $pp.Quit() }} }} catch {{}} \
+         }}",
+        in_esc
+    );
+    let out = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("PowerPoint COM başlatılamadı: {}", e))?;
+    if !out.status.success() {
+        return Err(format!(
+            "Eski .ppt dosyası PowerPoint ile açılamadı: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).replace('\r', "\n"))
+}
+
+fn extract_legacy_xls_text(path: &Path) -> Result<String, String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+    let in_esc = path.to_string_lossy().replace('\'', "''");
+    let ps = format!(
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+         $ErrorActionPreference='Stop'; \
+         $xl=[Activator]::CreateInstance([Type]::GetTypeFromProgID('Excel.Application')); \
+         $wb=$null; \
+         try {{ \
+           $xl.Visible = $false; \
+           $xl.DisplayAlerts = $false; \
+           $wb = $xl.Workbooks.Open('{}', 0, $true); \
+           $sb = New-Object System.Text.StringBuilder; \
+           foreach ($ws in $wb.Worksheets) {{ \
+             [void]$sb.AppendLine(('--- Sayfa: ' + $ws.Name + ' ---')); \
+             $ur = $ws.UsedRange; \
+             $rows = [Math]::Min([int]$ur.Rows.Count, 500); \
+             $cols = [Math]::Min([int]$ur.Columns.Count, 40); \
+             for ($r=1; $r -le $rows; $r++) {{ \
+               $vals = @(); \
+               for ($c=1; $c -le $cols; $c++) {{ \
+                 $v = $ur.Cells.Item($r,$c).Text; \
+                 $vals += ($v -replace '[\\r\\n]+',' ').Trim(); \
+               }} \
+               if (($vals -join '').Length -gt 0) {{ [void]$sb.AppendLine(($vals -join ' | ')); }} \
+             }} \
+             [void]$sb.AppendLine(); \
+           }} \
+           Write-Output $sb.ToString(); \
+         }} finally {{ \
+           if ($wb) {{ try {{ $wb.Close($false) }} catch {{}} }} \
+           try {{ $xl.Quit() }} catch {{}} \
+         }}",
+        in_esc
+    );
+    let out = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("Excel COM başlatılamadı: {}", e))?;
+    if !out.status.success() {
+        return Err(format!(
+            "Eski .xls dosyası Excel ile açılamadı: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).replace('\r', "\n"))
+}
+
 /// Strictly sandboxed Office/Simulink document text reader (`agydesk-guard.exe --read-doc "<file>"`).
 #[allow(dead_code)]
 pub fn run_read_doc(file_arg: &str) -> i32 {
@@ -2289,7 +2405,9 @@ pub fn run_read_doc(file_arg: &str) -> i32 {
     let res = match ext.as_str() {
         ".docx" => extract_docx_text(&file_path),
         ".pptx" | ".ppsx" => extract_pptx_text(&file_path),
+        ".ppt" | ".pps" => extract_legacy_ppt_text(&file_path),
         ".xlsx" => extract_xlsx_text(&file_path),
+        ".xls" => extract_legacy_xls_text(&file_path),
         ".odt" | ".ods" | ".odp" => extract_odf_text(&file_path),
         ".slx" => extract_slx_text(&file_path),
         ".doc" => extract_legacy_doc_text(&file_path),
@@ -2724,14 +2842,24 @@ mod tests {
     #[test]
     fn guard_read_doc_policy_and_docx_extraction() {
         let p = test_policy();
-        // Vault DOCX -> auto allow in both restricted and study
+        // Vault DOCX + legacy PPT/XLS -> auto allow in both restricted and study
         let vault_doc = r#"C:\Users\cavit\ai-workstation\agydesk-guard.exe --read-doc "C:\Users\cavit\Desktop\AgyDesk_Belgeler\AgyDesk_Dokuman\Grup14_Odev_Soru.docx""#;
+        let vault_ppt = r#"C:\Users\cavit\ai-workstation\agydesk-guard.exe --read-doc "C:\Users\cavit\Desktop\AgyDesk_Belgeler\Alanlar\Donem_7\Kontrol_Sistemlerine_Giris\Ders_04_System_Modeling.ppt""#;
+        let vault_xls = r#"C:\Users\cavit\ai-workstation\agydesk-guard.exe --read-doc "C:\Users\cavit\Desktop\AgyDesk_Belgeler\Alanlar\Donem_7\tablo.xls""#;
         assert_eq!(
             evaluate_hook(&hook_call("run_command", json!({ "CommandLine": vault_doc })), "restricted", &p)["decision"],
             "allow"
         );
         assert_eq!(
             evaluate_hook(&hook_call("run_command", json!({ "CommandLine": vault_doc })), "study", &p)["decision"],
+            "allow"
+        );
+        assert_eq!(
+            evaluate_hook(&hook_call("run_command", json!({ "CommandLine": vault_ppt })), "study", &p)["decision"],
+            "allow"
+        );
+        assert_eq!(
+            evaluate_hook(&hook_call("run_command", json!({ "CommandLine": vault_xls })), "restricted", &p)["decision"],
             "allow"
         );
         // Downloads DOCX -> ask in study, deny in restricted
