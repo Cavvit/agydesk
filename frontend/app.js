@@ -989,7 +989,7 @@ const AI_META_KEY='agydesk_ai_meta_v1';
 const AI_DRAWER_KEY='agydesk_ai_drawer_v1';
 const UI_SYNC_KEYS=[
   'agydesk_theme',
-  'agydesk_theme_pack',
+  'agydesk_theme_alts',
   TAB_STORE_KEY,
   LAST_CLOSED_WIN_KEY,
   CLOSED_WINS_KEY,
@@ -14401,85 +14401,140 @@ setInterval(()=>{ if(!document.hidden) loadQuota(false); }, 300000);
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden && Date.now()-_lastQuotaSyncAt>300000) loadQuota(false); });
 loadQuota(); loadHealth(); loadLog(); startEvents();
 
-/* ---------- Tema Yönetimi & Hızlı Seçici ---------- */
+/* ---------- Tema Yönetimi & Hızlı Seçici (Birleşik 11 Kart · 15 Tema + Ekran Profili) ---------- */
 const THEMES = [
-  /* Klasik AgyDesk Paketi (11 Tema) */
-  { id: 'obsidian', name: 'Obsidian Kehribar', desc: 'Varsayılan karanlık odak', dot: '#e0a458', cat: 'dark', pack: 'classic' },
-  { id: 'forest', name: 'Zümrüt & Adaçayı', desc: 'Göz dinlendirici gece yeşili', dot: '#52b788', cat: 'dark', pack: 'classic' },
-  { id: 'nord', name: 'Nord Buzul Mavisi', desc: 'Soğuk & sakin gece', dot: '#88c0d0', cat: 'dark', pack: 'classic' },
-  { id: 'solarized', name: 'Solarized Gece', desc: 'Okyanus derinliği ve turkuaz', dot: '#2aa198', cat: 'dark', pack: 'classic' },
-  { id: 'tokyo', name: 'Tokyo Night', desc: 'Modern mavi-mor siber tonlar', dot: '#7aa2f7', cat: 'dark', pack: 'classic' },
-  { id: 'gruvbox', name: 'Gruvbox Retro', desc: 'Sıcak sepyamsı koyu mod', dot: '#d79921', cat: 'dark', pack: 'classic' },
-  { id: 'cyberpunk', name: 'Cyberpunk Neon', desc: 'Canlı pembe & mor kontrast', dot: '#f72585', cat: 'dark', pack: 'classic' },
-  { id: 'mono-dark', name: 'Saf Siyah-Beyaz', desc: 'Sade, Obsidian & NotebookLM tarzı', dot: '#000000', cat: 'dark', pack: 'classic' },
-  { id: 'mono-light', name: 'Saf Beyaz-Siyah (Açık)', desc: 'Sade kâğıt beyazı, siyah vurgu', dot: '#ffffff', cat: 'light', pack: 'classic' },
-  { id: 'eink', name: 'E-Ink Kağıt (Açık)', desc: 'Sıfır parlama, kitap okuma', dot: '#1b4a2c', cat: 'light', pack: 'classic' },
-  { id: 'sepia', name: 'Papirüs Sepya', desc: 'Dengeli parşömen gündüz modu', dot: '#824f1a', cat: 'light', pack: 'classic' },
-  /* Bilimsel Ergonomi Paketi (LGD0563 Mat IPS Kalibreli · 5 Koyu + 4 Açık) */
-  { id: 'ergo-forest', name: 'Forest Dusk', desc: 'Everforest · IPS derin yosun', dot: '#88bc6e', cat: 'dark', pack: 'ergo' },
-  { id: 'ergo-charcoal', name: 'Warm Charcoal', desc: 'Sirkadiyen gece · Dengeli kehribar', dot: '#dfa844', cat: 'dark', pack: 'ergo' },
-  { id: 'ergo-midnight', name: 'Midnight Slate', desc: 'Dengeli arduvaz · Derin kodlama', dot: '#6ea5d1', cat: 'dark', pack: 'ergo' },
-  { id: 'ergo-graphite', name: 'Graphite Mono', desc: 'Sıfır renk uyaranı · Halation yok', dot: '#cccccc', cat: 'dark', pack: 'ergo' },
-  { id: 'ergo-rose', name: 'Rosé Dusk', desc: 'Derin mürdüm & krem gece', dot: '#d9919b', cat: 'dark', pack: 'ergo' },
-  { id: 'ergo-paper', name: 'Warm Paper', desc: 'Dengeli parşömen · Net & sakin', dot: '#824f1a', cat: 'light', pack: 'ergo' },
-  { id: 'ergo-sage', name: 'Sage Mist', desc: 'Yumuşak adaçayı · Ofis dengesi', dot: '#2f664d', cat: 'light', pack: 'ergo' },
-  { id: 'ergo-nordday', name: 'Nordic Daylight', desc: 'Serin mavi-gri · Yüksek netlik', dot: '#2e6094', cat: 'light', pack: 'ergo' },
-  { id: 'ergo-eink', name: 'E-Ink Crisp', desc: 'Yüksek kontrast kağıt · 240 Nit IPS', dot: '#1a4d30', cat: 'light', pack: 'ergo' }
+  { id: 'obsidian',      name: 'Obsidian Kehribar', desc: 'Varsayılan karanlık odak',            dot: '#e0a458', cat: 'dark' },
+  { id: 'forest',        name: 'Zümrüt & Adaçayı',  desc: 'Göz dinlendirici gece yeşili',       dot: '#52b788', cat: 'dark' },
+  { id: 'ergo-forest',   name: 'Forest Dusk',       desc: 'Everforest · IPS derin yosun',       dot: '#88bc6e', cat: 'dark' },
+  { id: 'gruvbox',       name: 'Gruvbox Retro',     desc: 'Yumuşatılmış sıcak sepya koyu',      dot: '#c99230', cat: 'dark' },
+  { id: 'ergo-charcoal', name: 'Warm Charcoal',     desc: 'Sirkadiyen gece · Dengeli kehribar', dot: '#dfa844', cat: 'dark' },
+  { id: 'nord',          name: 'Nord Buzul Mavisi', desc: 'Dengeli arduvaz · Midnight Slate',   dot: '#6ea5d1', cat: 'dark' },
+  { id: 'solarized',     name: 'Solarized Gece',    desc: 'Okyanus derinliği ve turkuaz',       dot: '#2aa198', cat: 'dark' },
+  { id: 'tokyo',         name: 'Tokyo Night',       desc: 'Hafif ferahlatılmış siber gece',     dot: '#82aaff', cat: 'dark' },
+  { id: 'cyberpunk',     name: 'Cyberpunk Neon',    desc: 'Canlı pembe & mor kontrast',         dot: '#f72585', cat: 'dark' },
+  { id: 'ergo-rose',     name: 'Rosé Dusk',         desc: 'Derin mürdüm & krem gece',           dot: '#d9919b', cat: 'dark' },
+  { id: 'mono-dark',     name: 'Saf Siyah-Beyaz',   desc: 'Sade, Obsidian & NotebookLM tarzı',  dot: '#000000', cat: 'dark' },
+  { id: 'sepia',         name: 'Papirüs Sepya',     desc: 'Sıcak parşömen gündüz modu',         dot: '#824f1a', cat: 'light' },
+  { id: 'ergo-sage',     name: 'Sage Mist',         desc: 'Yumuşak adaçayı · Ofis dengesi',     dot: '#2f664d', cat: 'light' },
+  { id: 'ergo-nordday',  name: 'Nordic Daylight',   desc: 'Serin mavi-gri · Yüksek netlik',     dot: '#2e6094', cat: 'light' },
+  { id: 'eink',          name: 'E-Ink Kağıt',       desc: 'Sıfır parlama, kitap okuma',         dot: '#1b4a2c', cat: 'light' },
+  { id: 'ergo-eink',     name: 'E-Ink Crisp',       desc: 'Mat kağıt · Yüksek kontrast',        dot: '#1a4d30', cat: 'light' },
+  { id: 'mono-light',    name: 'Saf Beyaz-Siyah',   desc: 'Sade kâğıt beyazı, siyah vurgu',     dot: '#ffffff', cat: 'light' }
 ];
 
-const THEME_PACKS = {
-  classic: { id: 'classic', name: 'Klasik AgyDesk', short: 'Klasik' },
-  ergo:    { id: 'ergo',    name: 'Bilimsel Ergonomi', short: 'Ergonomi' }
+const THEME_CARDS = [
+  { key: 'obsidian',  cat: 'dark',  primary: 'obsidian' },
+  { key: 'forest',    cat: 'dark',  primary: 'forest',    alt: 'ergo-forest' },
+  { key: 'gruvbox',   cat: 'dark',  primary: 'gruvbox',   alt: 'ergo-charcoal' },
+  { key: 'nord',      cat: 'dark',  primary: 'nord' },
+  { key: 'solarized', cat: 'dark',  primary: 'solarized' },
+  { key: 'tokyo',     cat: 'dark',  primary: 'tokyo' },
+  { key: 'cyberpunk', cat: 'dark',  primary: 'cyberpunk', alt: 'ergo-rose' },
+  { key: 'mono-dark', cat: 'dark',  primary: 'mono-dark' },
+  { key: 'sepia',     cat: 'light', primary: 'sepia' },
+  { key: 'sage',      cat: 'light', primary: 'ergo-sage' },
+  { key: 'nordday',   cat: 'light', primary: 'ergo-nordday' },
+  { key: 'eink',      cat: 'light', primary: 'eink',      alt: 'ergo-eink' },
+  { key: 'mono-light',cat: 'light', primary: 'mono-light' }
+];
+
+const LEGACY_THEME_MAP = {
+  'ergo-midnight': 'nord',
+  'ergo-paper': 'sepia',
+  'ergo-graphite': 'mono-dark'
 };
 
-let curTheme = localStorage.getItem('agydesk_theme') || 'obsidian';
-let curThemePack = (() => {
-  const saved = localStorage.getItem('agydesk_theme_pack');
-  if (saved === 'classic' || saved === 'ergo') return saved;
-  const found = THEMES.find(x => x.id === curTheme);
-  return found ? found.pack : 'classic';
-})();
-
-function getActiveThemes(pack = curThemePack) {
-  return THEMES.filter(t => t.pack === pack);
+function normalizeThemeId(id) {
+  const mapped = LEGACY_THEME_MAP[id] || id;
+  return THEMES.some(x => x.id === mapped) ? mapped : 'obsidian';
 }
 
-function setThemePack(pack, persist = true) {
-  if (pack !== 'classic' && pack !== 'ergo') return;
-  const wasLight = isLightTheme();
-  curThemePack = pack;
-  if (persist) {
-    try { localStorage.setItem('agydesk_theme_pack', pack); } catch (e) {}
-    persistUiState({ agydesk_theme_pack: pack }, true);
-  }
-  const pool = getActiveThemes(pack);
-  let nextId = null;
+let themeCardChoices = (() => {
+  const def = { forest: 'forest', gruvbox: 'gruvbox', cyberpunk: 'cyberpunk', eink: 'eink' };
   try {
-    const last = localStorage.getItem('agydesk_last_theme_' + pack);
-    if (last && pool.some(x => x.id === last)) nextId = last;
+    const raw = JSON.parse(localStorage.getItem('agydesk_theme_alts') || '{}');
+    if (raw && typeof raw === 'object') {
+      THEME_CARDS.forEach(c => {
+        if (c.alt && (raw[c.key] === c.primary || raw[c.key] === c.alt)) def[c.key] = raw[c.key];
+      });
+    }
   } catch (e) {}
-  if (!nextId) {
-    nextId = pack === 'ergo'
-      ? (wasLight ? 'ergo-paper' : 'ergo-forest')
-      : (wasLight ? 'sepia' : 'obsidian');
+  return def;
+})();
+
+let curTheme = normalizeThemeId(localStorage.getItem('agydesk_theme') || 'obsidian');
+let curDisplayProfile = 'lgd';
+let curDisplayLabel = 'Laptop IPS';
+
+window.__setDisplayProfile = function(profile, label) {
+  const next = profile === 'vg' ? 'vg' : 'lgd';
+  const nextLbl = label || (next === 'vg' ? 'VG259QL5A' : 'Laptop IPS');
+  const changed = next !== curDisplayProfile || nextLbl !== curDisplayLabel;
+  curDisplayProfile = next;
+  curDisplayLabel = nextLbl;
+  document.body.setAttribute('data-display', curDisplayProfile);
+  if (changed) {
+    if ($('#tpop')?.classList.contains('show')) renderThemePop();
+    if ($('#spop')?.classList.contains('show')) renderSettingsPop();
   }
-  applyTheme(nextId, persist);
+};
+
+function refreshDisplayProfile(ev) {
+  if (ev) ev.stopPropagation();
+  const btn = ev?.currentTarget;
+  if (btn) {
+    btn.classList.remove('spin');
+    void btn.offsetWidth;
+    btn.classList.add('spin');
+  }
+  try {
+    if (window.ipc && typeof window.ipc.postMessage === 'function') {
+      window.ipc.postMessage('sync_display');
+    }
+  } catch (e) {}
+}
+
+function renderDisplayBar() {
+  return `<div class="tdisp-bar">
+    <span class="tdisp-pill ${curDisplayProfile === 'vg' ? 'vg' : ''}" title="Aktif ekran renk profili">${curDisplayLabel}</span>
+    <button type="button" class="tdisp-ref" onclick="refreshDisplayProfile(event)" title="Aktif ekranı yeniden algıla">⟳</button>
+  </div>`;
+}
+
+function getActiveThemes() {
+  return THEME_CARDS.map(c => {
+    const id = c.alt ? (themeCardChoices[c.key] || c.primary) : c.primary;
+    return THEMES.find(x => x.id === id) || THEMES[0];
+  });
+}
+
+function toggleThemeCardAlt(cardKey, ev) {
+  if (ev) ev.stopPropagation();
+  const card = THEME_CARDS.find(c => c.key === cardKey);
+  if (!card || !card.alt) return;
+  const shown = themeCardChoices[cardKey] || card.primary;
+  const next = shown === card.primary ? card.alt : card.primary;
+  themeCardChoices[cardKey] = next;
+  applyTheme(next, true);
 }
 
 function applyTheme(themeId, persist=true) {
-  const t = THEMES.find(x => x.id === themeId) || THEMES[0];
+  const normId = normalizeThemeId(themeId);
+  const t = THEMES.find(x => x.id === normId) || THEMES[0];
   curTheme = t.id;
-  curThemePack = t.pack;
+  const card = THEME_CARDS.find(c => c.primary === curTheme || c.alt === curTheme);
+  if (card && card.alt) themeCardChoices[card.key] = curTheme;
   document.body.setAttribute('data-theme', curTheme);
   document.body.setAttribute('data-theme-cat', t.cat);
+  document.body.setAttribute('data-display', curDisplayProfile);
   document.documentElement.style.colorScheme = t.cat === 'light' ? 'light' : 'dark';
-  try { localStorage.setItem('agydesk_last_theme_' + t.pack, curTheme); } catch (e) {}
   if (persist) {
+    const altsJson = JSON.stringify(themeCardChoices);
     try {
       sessionStorage.setItem('agydesk_win_theme', curTheme);
-      localStorage.setItem('agydesk_theme_pack', curThemePack);
+      localStorage.setItem('agydesk_theme_alts', altsJson);
     } catch (e) {}
-    persistUiState({ agydesk_theme: curTheme, agydesk_theme_pack: curThemePack }, true);
+    persistUiState({ agydesk_theme: curTheme, agydesk_theme_alts: altsJson }, true);
     saveSessionTabs();
   }
   noteDomCache.clear();
@@ -14492,41 +14547,47 @@ function applyTheme(themeId, persist=true) {
   }
 }
 
-function renderThemePackSeg() {
-  const classicCnt = getActiveThemes('classic').length;
-  const ergoCnt = getActiveThemes('ergo').length;
-  return `<div class="tpack-seg" role="tablist" aria-label="Tema paketi">
-    <button class="${curThemePack === 'classic' ? 'active' : ''}" onclick="setThemePack('classic')">Klasik<span>${classicCnt}</span></button>
-    <button class="${curThemePack === 'ergo' ? 'active' : ''}" onclick="setThemePack('ergo')">Ergonomi<span>${ergoCnt}</span></button>
-  </div>`;
+function renderThemeCard(card) {
+  const shownId = card.alt ? (themeCardChoices[card.key] || card.primary) : card.primary;
+  const t = THEMES.find(x => x.id === shownId) || THEMES[0];
+  const isActive = curTheme === shownId;
+  const isErgo = !!(card.alt && shownId === card.alt);
+  const pTheme = THEMES.find(x => x.id === card.primary);
+  const aTheme = card.alt ? THEMES.find(x => x.id === card.alt) : null;
+  const other = card.alt ? (isErgo ? pTheme : aTheme) : null;
+  const dotHtml = card.alt
+    ? `<span class="tdot-dual" title="${pTheme.name} / ${aTheme.name}"><span style="background:${pTheme.dot}"></span><span style="background:${aTheme.dot}"></span></span>`
+    : `<span class="tdot" style="background:${t.dot}"></span>`;
+  return `
+    <div class="tbtn-wrap">
+      <button class="tbtn ${isActive ? 'active' : ''} ${card.alt ? 'has-alt' : ''}" onclick="applyTheme('${t.id}')" title="${t.name} — ${t.desc}">
+        ${dotHtml}
+        <div style="min-width:0;overflow:hidden">
+          <div class="tbtn-name">${t.name}</div>
+          <div class="tbtn-desc">${t.desc}</div>
+        </div>
+      </button>
+      ${card.alt ? `<button type="button" class="talt-btn ${isErgo ? 'is-ergo' : ''}" onclick="toggleThemeCardAlt('${card.key}', event)" title="${other.name} temasına geç">⇄</button>` : ''}
+    </div>`;
 }
 
 function renderThemePop() {
   const pop = $('#tpop');
   if (!pop) return;
-  const pool = getActiveThemes();
-  const darks = pool.filter(t => t.cat === 'dark');
-  const lights = pool.filter(t => t.cat === 'light');
-  const btn = t => `
-    <button class="tbtn ${t.id === curTheme ? 'active' : ''}" onclick="applyTheme('${t.id}')" title="${t.desc}">
-      <span class="tdot" style="background:${t.dot}"></span>
-      <div style="min-width:0;overflow:hidden">
-        <div class="tbtn-name">${t.name}</div>
-        <div class="tbtn-desc">${t.desc}</div>
-      </div>
-    </button>`;
+  const darks = THEME_CARDS.filter(c => c.cat === 'dark');
+  const lights = THEME_CARDS.filter(c => c.cat === 'light');
   pop.innerHTML = `
     <div class="tpop-head">
       <span>🎨 Temalar</span>
-      ${renderThemePackSeg()}
+      ${renderDisplayBar()}
     </div>
     <div class="tpop-sec">🌙 Karanlık (${darks.length})</div>
     <div class="tgrid">
-      ${darks.map(btn).join('')}
+      ${darks.map(renderThemeCard).join('')}
     </div>
-    <div class="tpop-sec" style="margin-top:4px">☀️ Açık & Kağıt (${lights.length})</div>
+    <div class="tpop-sec" style="margin-top:4px">☀️ Açık &amp; Kağıt (${lights.length})</div>
     <div class="tgrid">
-      ${lights.map(btn).join('')}
+      ${lights.map(renderThemeCard).join('')}
     </div>
   `;
 }
@@ -14543,6 +14604,11 @@ function openThemePop() {
 
 function initThemes() {
   applyTheme(curTheme, false);
+  try {
+    if (window.ipc && typeof window.ipc.postMessage === 'function') {
+      window.ipc.postMessage('sync_display');
+    }
+  } catch (e) {}
   const btn = $('#themeBtn');
   if (btn) btn.onclick = (e) => { e.stopPropagation(); openThemePop(); };
   const tp = $('#tpop');
@@ -15117,17 +15183,8 @@ function toggleScrollTouchpad(){
 function renderSettingsPop(){
   const pop=$('#spop'); if(!pop) return;
   const cur=SCROLL_PRESETS[SCROLL_CFG.mode]||SCROLL_PRESETS['accel-fast'];
-  const pool=getActiveThemes();
-  const darks=pool.filter(t=>t.cat==='dark');
-  const lights=pool.filter(t=>t.cat==='light');
-  const tBtn=t=>`
-    <button class="tbtn ${t.id===curTheme?'active':''}" onclick="applyTheme('${t.id}')" title="${t.desc}">
-      <span class="tdot" style="background:${t.dot}"></span>
-      <div style="min-width:0;overflow:hidden">
-        <div class="tbtn-name">${t.name}</div>
-        <div class="tbtn-desc">${t.desc}</div>
-      </div>
-    </button>`;
+  const darks=THEME_CARDS.filter(c=>c.cat==='dark');
+  const lights=THEME_CARDS.filter(c=>c.cat==='light');
   pop.innerHTML=`
     <div class="tpop-head"><span>⚙ Ayarlar</span><span style="font-size:10.5px;color:var(--cu)">${cur.name}</span></div>
     <div class="tpop-sec">Kaydırma akışı (Fare tekerleği)</div>
@@ -15161,12 +15218,12 @@ function renderSettingsPop(){
     })():''}
     <div class="tpack-head">
       <span class="tpop-sec">🎨 Temalar</span>
-      ${renderThemePackSeg()}
+      ${renderDisplayBar()}
     </div>
     <div class="tpop-sec">🌙 Karanlık (${darks.length})</div>
-    <div class="tgrid">${darks.map(tBtn).join('')}</div>
-    <div class="tpop-sec" style="margin-top:4px">☀️ Açık & Kağıt (${lights.length})</div>
-    <div class="tgrid">${lights.map(tBtn).join('')}</div>`;
+    <div class="tgrid">${darks.map(renderThemeCard).join('')}</div>
+    <div class="tpop-sec" style="margin-top:4px">☀️ Açık &amp; Kağıt (${lights.length})</div>
+    <div class="tgrid">${lights.map(renderThemeCard).join('')}</div>`;
 }
 function _agyIsScrollable(el,axis){
   if(el.clientHeight<12||el.clientWidth<12) return false;
@@ -16383,8 +16440,13 @@ async function hydrateUiState(){
       if(typeof srv[k]==='string') localStorage.setItem(k,srv[k]);
     });
     let _hasWinTheme=false; try{ _hasWinTheme=!!sessionStorage.getItem('agydesk_win_theme'); }catch(e){}
-    if(typeof srv.agydesk_theme_pack==='string'&&(srv.agydesk_theme_pack==='classic'||srv.agydesk_theme_pack==='ergo')&&!_hasWinTheme){
-      curThemePack=srv.agydesk_theme_pack;
+    if(typeof srv.agydesk_theme_alts==='string'){
+      try{
+        const parsed=JSON.parse(srv.agydesk_theme_alts);
+        if(parsed&&typeof parsed==='object'){
+          THEME_CARDS.forEach(c=>{ if(c.alt&&(parsed[c.key]===c.primary||parsed[c.key]===c.alt)) themeCardChoices[c.key]=parsed[c.key]; });
+        }
+      }catch(e){}
     }
     if(typeof srv.agydesk_theme==='string'&&!_hasWinTheme){
       applyTheme(srv.agydesk_theme,false);
