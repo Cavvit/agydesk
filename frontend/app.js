@@ -8,6 +8,41 @@ let spacesData=[];
 let rootDocsData=[];
 let allSources=[];
 let backlinksMap={};
+let _vaultSummaryLoaded=false;
+let _vaultFullLoaded=false;
+const VAULT_SUMMARY_CACHE_KEY='agydesk_vault_summary_v1';
+function hydrateVaultSummaryCache(){
+  try{
+    const raw=localStorage.getItem(VAULT_SUMMARY_CACHE_KEY);
+    if(!raw) return false;
+    const c=JSON.parse(raw);
+    if(!c||!Array.isArray(c.spaces)||!c.spaces.length) return false;
+    spacesData=c.spaces;
+    kasalarData=Array.isArray(c.kasalar)?c.kasalar:[];
+    rootDocsData=Array.isArray(c.root_docs)?c.root_docs:[];
+    window.spacesData=spacesData;
+    window.kasalarData=kasalarData;
+    _vaultSummaryLoaded=true;
+    return true;
+  }catch(_){ return false; }
+}
+function saveVaultSummaryCache(spaces,kasalar,rootDocs){
+  try{
+    const liteSpaces=(spaces||[]).map(s=>({
+      id:s.id,title:s.title,icon:s.icon,accent:s.accent,tag:s.tag,desc:s.desc,
+      count_kasas:s.count_kasas||0,counts:s.counts||{notes:0,docs:0,images:0,total:0},mtime:s.mtime||0
+    }));
+    const liteKasas=(kasalar||[]).map(k=>({
+      key:k.key,space:k.space,title:k.title,icon:k.icon,accent:k.accent,tag:k.tag,desc:k.desc,
+      mtime:k.mtime||0,index_id:k.index_id||null,counts:k.counts||{notes:0,docs:0,images:0,total:0},
+      previews:(k.previews||[]).slice(0,4)
+    }));
+    const liteRoots=(rootDocs||[]).map(d=>({
+      id:d.id,rel:d.rel,title:d.title,icon:d.icon,ext:d.ext,space:d.space,spaces:d.spaces,global:d.global
+    }));
+    localStorage.setItem(VAULT_SUMMARY_CACHE_KEY,JSON.stringify({spaces:liteSpaces,kasalar:liteKasas,root_docs:liteRoots}));
+  }catch(_){}
+}
 let currentSpace='all';
 let currentKasa='all';
 let kasaSearchQ='';
@@ -2420,6 +2455,39 @@ async function moveKasaToSpace(kasaKey,targetSpaceId){
   }catch(e){ alert('Kasa taşınamadı: '+e.message); }
 }
 
+async function loadVaultSummary(){
+  try{
+    const v=await api('/api/vault/summary');
+    if(_vaultFullLoaded||!v) return;
+    const prevKasaByKey=new Map((kasalarData||[]).map(k=>[k.key,k]));
+    const prevSpaceById=new Map((spacesData||[]).map(s=>[s.id,s]));
+    const nextKasas=(v.kasalar||[]).map(k=>{
+      const prev=prevKasaByKey.get(k.key);
+      if(prev&&prev.counts&&prev.counts.total>0&&(!k.counts||!k.counts.total)){
+        return {...k,counts:prev.counts,previews:prev.previews||k.previews,index_id:prev.index_id||k.index_id,mtime:prev.mtime||k.mtime};
+      }
+      return k;
+    });
+    const nextSpaces=(v.spaces||[]).map(s=>{
+      const prev=prevSpaceById.get(s.id);
+      if(prev&&prev.counts&&prev.counts.total>0&&(!s.counts||!s.counts.total)){
+        return {...s,counts:prev.counts,mtime:prev.mtime||s.mtime};
+      }
+      return s;
+    });
+    kasalarData=nextKasas;
+    spacesData=nextSpaces;
+    window.kasalarData=kasalarData;
+    window.spacesData=spacesData;
+    _vaultSummaryLoaded=true;
+    if(currentSpace!=='all'&&!spacesData.some(s=>s.id===currentSpace)) currentSpace='all';
+    if(currentKasa!=='all'&&!kasalarData.some(k=>k.key===currentKasa)) currentKasa='all';
+    renderKasaFilterSelect();
+    renderTabs();
+    if(active==='kasalar') renderMain();
+  }catch(e){ console.error('loadVaultSummary error:',e); }
+}
+
 async function loadVault(){
   try{
     const v=await api('/api/vault');
@@ -2442,6 +2510,9 @@ async function loadVault(){
     rootDocsData=v.root_docs||[];
     window.kasalarData=kasalarData;
     window.spacesData=spacesData;
+    _vaultSummaryLoaded=true;
+    _vaultFullLoaded=true;
+    saveVaultSummaryCache(spacesData,kasalarData,rootDocsData);
     if(currentSpace!=='all'&&!spacesData.some(s=>s.id===currentSpace)) currentSpace='all';
     if(currentKasa!=='all'&&!kasalarData.some(k=>k.key===currentKasa)) currentKasa='all';
     if(currentSpace!=='all'&&currentKasa!=='all'){
@@ -6807,10 +6878,11 @@ function renderKasalarBody(bodyEl){
 
   if(!activeSpaceObj){
     const globalRoots=rootDocsData.filter(d=>isRootDocGlobal(d));
+    const isInitialLoading=!spacesData.length&&!_vaultSummaryLoaded&&!_vaultFullLoaded;
     bodyEl.innerHTML=`
       <div class="ksect-hd">
-        <h2>🗂 Çalışma Alanların (${spacesData.length})</h2>
-        <span class="kdrag-hint">Alan kartına tıkla → içindeki kasaları gör</span>
+        <h2>🗂 Çalışma Alanların (${isInitialLoading?'…':spacesData.length})</h2>
+        <span class="kdrag-hint">${isInitialLoading?'Alanlar yükleniyor…':'Alan kartına tıkla → içindeki kasaları gör'}</span>
       </div>
       <div class="sgrid">
         ${spacesData.map(sp=>{
@@ -6910,11 +6982,16 @@ function renderKasalarHome(m){
 
   if(!activeSpaceObj){
     /* ---- SEVİYE 1: ÇALIŞMA ALANLARI ---- */
+    const loadingHero=!spacesData.length&&!_vaultSummaryLoaded&&!_vaultFullLoaded;
+    const partialCounts=!_vaultFullLoaded&&totalNotes===0&&totalDocs===0;
+    const heroStats=loadingHero
+      ? 'Çalışma alanların yükleniyor…'
+      : `<b>${spacesData.length} alan</b>, <b>${totalKasas} kasa</b>, <b>${partialCounts?'…':totalNotes} not</b>, <b>${partialCounts?'…':totalDocs} kaynak</b>.`;
     m.innerHTML=`<div class="khome">
       <div class="khero">
         <div>
           <h1><span style="color:var(--cu)">❖</span> Çalışma Alanları</h1>
-          <p>Derslerini ve belgelerini dönem ve türe göre düzenli tut · <b>${spacesData.length} alan</b>, <b>${totalKasas} kasa</b>, <b>${totalNotes} not</b>, <b>${totalDocs} kaynak</b>.</p>
+          <p>Derslerini ve belgelerini dönem ve türe göre düzenli tut · ${heroStats}</p>
         </div>
         <div class="kbar">
           <div class="ksrch-wrap">
@@ -16044,6 +16121,7 @@ function initNoteContextMenu(){
 }
 
 /* ---------- Başlat (Son açık sekmeleri geri yükle; yoksa Kasalar ana ekranı) ---------- */
+hydrateVaultSummaryCache();
 initMainScrollTracking();
 initThemes(); initTextPrefs(); initSmoothScroll(); initRailDrag(); initAppClock(); initAppBattery(); initMediaHub(); initPomoPop(); initGcalPomo(); initNoteContextMenu(); syncEffortSelects(); syncAllGemBoxes();
 let _bootFresh=false; try{ _bootFresh=!sessionStorage.getItem(TAB_STORE_KEY)&&!new URLSearchParams(location.search).get('detach_tab'); }catch(e){}
@@ -16070,6 +16148,10 @@ document.addEventListener('visibilitychange',()=>{
     flushUiStateRemote(true);
   }
 });
-hydrateUiState().finally(()=>{
-  loadVault(); loadChats(); loadCalEvents(false).then(()=>renderTabs());
-});
+// 3 Aşamalı Progresif Yükleme: (1) Alanlar & Kasalar → (2) Dosyalar & Ağaç → (3) Sohbet Geçmişi
+const _bootSummaryP=loadVaultSummary();
+loadVault();
+hydrateUiState();
+loadCalEvents(false).then(()=>renderTabs());
+if(isAI(active)||active==='studychat') loadChats();
+else _bootSummaryP.finally(()=>{ setTimeout(()=>loadChats(),120); });

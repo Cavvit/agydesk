@@ -39,7 +39,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::{broadcast, oneshot};
 use tokio::task::JoinHandle;
@@ -105,7 +105,11 @@ struct AppState {
     guard_seq: Arc<AtomicU64>,
     tts_worker: Arc<tokio::sync::Mutex<Option<TtsWorker>>>,
     tts_cache: Arc<Mutex<Vec<(String, Vec<u8>)>>>,
+    vault_cache: Arc<Mutex<Option<(Instant, Value)>>>,
+    vault_scan_lock: Arc<tokio::sync::Mutex<()>>,
 }
+
+const VAULT_CACHE_TTL: Duration = Duration::from_secs(10);
 
 fn hash_str(s: &str) -> u64 {
     let mut h = DefaultHasher::new();
@@ -114,6 +118,12 @@ fn hash_str(s: &str) -> u64 {
 }
 
 impl AppState {
+    fn invalidate_vault_cache(&self) {
+        if let Ok(mut c) = self.vault_cache.lock() {
+            *c = None;
+        }
+    }
+
     fn emit(&self, event: &str, mut data: Value) {
         if event == "step" {
             if let (Some(sess), Some(st)) = (
@@ -177,7 +187,7 @@ fn ws_hint_for(session: &str) -> String {
     };
     format!(
         "[{mode_label}. Kasa: {vd}. {write_rule}{drive_rule}{study_rule} \
-İkili Office/Simulink belgelerini (.docx, .doc, .pptx, .xlsx, .odt, .ods, .odp, .slx) okumak için run_command ile: C:\\Users\\cavit\\ai-workstation\\agydesk-guard.exe --read-doc \"<dosya>\" çalıştır. \
+İkili Office/Simulink belgelerini (.docx, .doc, .pptx, .ppsx, .ppt, .pps, .xlsx, .xls, .odt, .ods, .odp, .slx) okumak için run_command ile: C:\\Users\\cavit\\ai-workstation\\agydesk-guard.exe --read-doc \"<dosya>\" çalıştır. \
 Klasör içeriğini en yeniden eskiye listelemek için run_command ile: C:\\Users\\cavit\\ai-workstation\\agydesk-guard.exe --list \"<klasor>\" çalıştır. \
 PDF oluşturmak için önce kasaya .md veya .html yaz, sonra run_command ile: C:\\Users\\cavit\\ai-workstation\\agydesk-guard.exe --md-to-pdf \"<girdi.md>\" \"<cikti.pdf>\" (veya --html-to-pdf) çalıştır. \
 İkili dosya (PDF, görsel, PPTX, DOCX vb.) veya klasör kopyalamak/taşımak/Drive'a yedeklemek için run_command ile: C:\\Users\\cavit\\ai-workstation\\agydesk-guard.exe --copy \"<kaynak>\" \"<hedef>\" (veya --move, --sync) çalıştır. \
@@ -482,8 +492,51 @@ async fn set_ui_state_ep(body: Bytes) -> Response {
     Json(json!({ "ok": true })).into_response()
 }
 
-async fn get_vault_ep() -> Json<Value> {
+#[derive(Deserialize, Default)]
+struct VaultQuery {
+    #[serde(default)]
+    refresh: Option<String>,
+}
+
+async fn get_vault_cached(st: &AppState, force_refresh: bool) -> Value {
+    if !force_refresh {
+        if let Ok(guard) = st.vault_cache.lock() {
+            if let Some((ts, val)) = guard.as_ref() {
+                if ts.elapsed() < VAULT_CACHE_TTL {
+                    return val.clone();
+                }
+            }
+        }
+    }
+    let _scan_guard = st.vault_scan_lock.lock().await;
+    if !force_refresh {
+        if let Ok(guard) = st.vault_cache.lock() {
+            if let Some((ts, val)) = guard.as_ref() {
+                if ts.elapsed() < VAULT_CACHE_TTL {
+                    return val.clone();
+                }
+            }
+        }
+    }
     let v = tokio::task::spawn_blocking(vault::scan_vault)
+        .await
+        .unwrap_or_else(|_| json!({}));
+    if let Ok(mut guard) = st.vault_cache.lock() {
+        *guard = Some((Instant::now(), v.clone()));
+    }
+    v
+}
+
+async fn get_vault_ep(
+    State(st): State<AppState>,
+    Query(q): Query<VaultQuery>,
+) -> Json<Value> {
+    let force = matches!(q.refresh.as_deref(), Some("1") | Some("true"));
+    Json(get_vault_cached(&st, force).await)
+}
+
+async fn get_vault_summary_ep() -> Json<Value> {
+    let v = tokio::task::spawn_blocking(vault::scan_vault_summary)
         .await
         .unwrap_or_else(|_| json!({}));
     Json(v)
@@ -495,6 +548,7 @@ async fn create_kasa_ep(
 ) -> Response {
     match vault::create_kasa(&r.title, &r.tag, &r.desc, &r.icon, &r.space, &r.accent) {
         Ok(res) => {
+            st.invalidate_vault_cache();
             store::add_log("vault", &format!("❖ Yeni kasa oluşturuldu: {}", r.title), "ok");
             st.emit("log", json!({}));
             Json(res).into_response()
@@ -517,6 +571,7 @@ async fn update_kasa_ep(
         r.space.as_deref(),
     ) {
         Ok(res) => {
+            st.invalidate_vault_cache();
             let lbl = res
                 .get("label")
                 .and_then(|v| v.as_str())
@@ -543,6 +598,7 @@ async fn save_space_ep(
         &r.desc,
     ) {
         Ok(res) => {
+            st.invalidate_vault_cache();
             let ttl = res
                 .get("title")
                 .and_then(|v| v.as_str())
@@ -562,6 +618,7 @@ async fn delete_space_ep(
 ) -> Response {
     match vault::delete_space(&q.id) {
         Ok(res) => {
+            st.invalidate_vault_cache();
             store::add_log("vault", &format!("🗂 Alan silindi: {}", q.id), "w");
             st.emit("log", json!({}));
             Json(res).into_response()
@@ -577,6 +634,7 @@ async fn update_root_doc_space_ep(
 ) -> Response {
     match vault::update_root_doc_space(&r.rel, r.space.as_deref(), r.spaces.as_deref()) {
         Ok(res) => {
+            st.invalidate_vault_cache();
             let sp = res
                 .get("space")
                 .and_then(|v| v.as_str())
@@ -600,6 +658,7 @@ async fn create_folder_ep(
 ) -> Response {
     match vault::create_folder(&r.parent, &r.name) {
         Ok(res) => {
+            st.invalidate_vault_cache();
             let rel = res.get("rel").and_then(|v| v.as_str()).unwrap_or("");
             store::add_log("vault", &format!("📁 Yeni klasör oluşturuldu: {}", rel), "ok");
             st.emit("log", json!({}));
@@ -622,6 +681,7 @@ async fn move_vault_item_ep(
 ) -> Response {
     match vault::move_item(&r.src, &r.target, &r.position) {
         Ok(res) => {
+            st.invalidate_vault_cache();
             let moved = res.get("moved").and_then(|v| v.as_bool()).unwrap_or(false);
             let reordered = res.get("reordered").and_then(|v| v.as_bool()).unwrap_or(false);
             if moved {
@@ -653,6 +713,7 @@ async fn rename_vault_item_ep(
 ) -> Response {
     match vault::rename_item(&r.rel, &r.new_name) {
         Ok(res) => {
+            st.invalidate_vault_cache();
             let renamed = res.get("renamed").and_then(|v| v.as_bool()).unwrap_or(false);
             if renamed {
                 let old_rel = res.get("old_rel").and_then(|v| v.as_str()).unwrap_or("");
@@ -986,6 +1047,7 @@ async fn save_note_ep(
 ) -> Response {
     match vault::write_note(&r.rel, &r.content) {
         Ok(res) => {
+            st.invalidate_vault_cache();
             let rel_idx = r.rel.clone();
             std::thread::spawn(move || memory_graph::index_single_note(&rel_idx));
             store::add_log("vault", &format!("💾 Not kaydedildi: {}", r.rel), "ok");
@@ -1002,6 +1064,7 @@ async fn create_note_ep(
 ) -> Response {
     match vault::create_note(&r.kasa, &r.title, &r.content) {
         Ok(res) => {
+            st.invalidate_vault_cache();
             let rel = res.get("rel").and_then(|v| v.as_str()).unwrap_or("").to_string();
             if !rel.is_empty() {
                 let rel_idx = rel.clone();
@@ -1021,6 +1084,7 @@ async fn delete_note_ep(
 ) -> Response {
     match vault::delete_note(&q.rel) {
         Ok(res) => {
+            st.invalidate_vault_cache();
             let rel_idx = q.rel.clone();
             std::thread::spawn(move || memory_graph::index_single_note(&rel_idx));
             store::add_log("vault", &format!("🗑 Not silindi: {}", q.rel), "w");
@@ -1061,6 +1125,7 @@ async fn delete_calendar_ep(AxumPath(ev_id): AxumPath<i64>) -> Json<Value> {
 }
 
 async fn upload_asset_ep(
+    State(st): State<AppState>,
     Query(q): Query<UploadQuery>,
     body: Bytes,
 ) -> Response {
@@ -1071,7 +1136,10 @@ async fn upload_asset_ep(
         .map_err(|e| e.to_string())
         .and_then(|r| r);
     match res {
-        Ok(res) => Json(res).into_response(),
+        Ok(res) => {
+            st.invalidate_vault_cache();
+            Json(res).into_response()
+        }
         Err(e) => err_resp(StatusCode::BAD_REQUEST, e),
     }
 }
@@ -3156,7 +3224,14 @@ fn build_router() -> Router {
         guard_seq: Arc::new(AtomicU64::new(0)),
         tts_worker: Arc::new(tokio::sync::Mutex::new(None)),
         tts_cache: Arc::new(Mutex::new(Vec::new())),
+        vault_cache: Arc::new(Mutex::new(None)),
+        vault_scan_lock: Arc::new(tokio::sync::Mutex::new(())),
     };
+
+    let st_vault_warm = state.clone();
+    tokio::spawn(async move {
+        let _ = get_vault_cached(&st_vault_warm, false).await;
+    });
 
     let st_tts_warm = state.clone();
     tokio::spawn(async move {
@@ -3172,6 +3247,7 @@ fn build_router() -> Router {
         .route("/api/auth/login", post(auth_login_ep))
         .route("/api/ui_state", get(get_ui_state_ep).post(set_ui_state_ep))
         .route("/api/vault", get(get_vault_ep))
+        .route("/api/vault/summary", get(get_vault_summary_ep))
         .route("/api/vault/move", post(move_vault_item_ep))
         .route("/api/vault/rename", post(rename_vault_item_ep))
         .route("/api/tts", post(tts_ep))

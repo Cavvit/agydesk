@@ -1170,42 +1170,48 @@ fn scan_dirs_merged(
     let mut items: Vec<Value> = Vec::new();
     let mut dir_groups: HashMap<String, Vec<PathBuf>> = HashMap::new();
     let mut merged: Vec<(String, bool, Option<PathBuf>)> = Vec::new();
+    let mut file_count: usize = 0;
+    let mut skip_bulk_files = false;
 
     for cur_dir in dirs {
-        for entry in fs::read_dir(cur_dir)
-            .ok()
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-        {
-            let fname = entry
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("")
-                .to_string();
-            if fname.is_empty() || fname.starts_with('.') {
+        let Ok(rd) = fs::read_dir(cur_dir) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            let Ok(ft) = entry.file_type() else {
                 continue;
-            }
-            if entry.is_dir() {
-                if should_skip_vault_dir(&fname) {
+            };
+            let is_dir = ft.is_dir() || (ft.is_symlink() && entry.path().is_dir());
+            if !is_dir {
+                if skip_bulk_files {
                     continue;
                 }
+                let raw_name = entry.file_name();
+                let fname = raw_name.to_string_lossy();
+                if fname.is_empty() || fname.starts_with('.') {
+                    continue;
+                }
+                file_count += 1;
+                if file_count > MAX_DIR_FILES_IN_VAULT_SCAN {
+                    skip_bulk_files = true;
+                    merged.retain(|(_, d, _)| *d);
+                    continue;
+                }
+                merged.push((fname.into_owned(), false, Some(entry.path())));
+            } else {
+                let raw_name = entry.file_name();
+                let fname = raw_name.to_string_lossy();
+                if fname.is_empty() || fname.starts_with('.') || should_skip_vault_dir(&fname) {
+                    continue;
+                }
+                let fname = fname.into_owned();
                 let is_new = !dir_groups.contains_key(&fname);
-                dir_groups.entry(fname.clone()).or_default().push(entry);
+                dir_groups.entry(fname.clone()).or_default().push(entry.path());
                 if is_new {
                     merged.push((fname, true, None));
                 }
-            } else {
-                merged.push((fname, false, Some(entry)));
             }
         }
-    }
-
-    let file_count = merged.iter().filter(|(_, is_dir, _)| !*is_dir).count();
-    let skip_bulk_files = file_count > MAX_DIR_FILES_IN_VAULT_SCAN;
-    if skip_bulk_files {
-        merged.retain(|(_, is_dir, _)| *is_dir);
     }
 
     sort_named_items(&mut merged, ctx.cfg.tree_order.get(cur_rel), true);
@@ -1370,6 +1376,181 @@ fn scan_dirs_merged(
         }));
     }
     items
+}
+
+pub fn scan_vault_summary() -> Value {
+    let cfg = load_spaces_cfg();
+    if !VAULT_DIR.exists() {
+        let spaces_empty: Vec<Value> = cfg
+            .spaces
+            .iter()
+            .map(|s| {
+                json!({
+                    "id": s.id,
+                    "title": s.title,
+                    "icon": s.icon,
+                    "accent": s.accent,
+                    "tag": s.tag,
+                    "desc": s.desc,
+                    "count_kasas": 0,
+                    "counts": { "notes": 0, "docs": 0, "images": 0, "total": 0 },
+                    "mtime": 0.0,
+                    "kasalar": []
+                })
+            })
+            .collect();
+        return json!({
+            "vault_path": VAULT_DIR.to_string_lossy(),
+            "partial": true,
+            "spaces": spaces_empty,
+            "kasalar": []
+        });
+    }
+
+    let alanlar = is_alanlar_vault();
+    let split = is_split_vault();
+    let mut kasa_disk_space: HashMap<String, String> = HashMap::new();
+    let mut kasa_seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut kasa_keys: Vec<(String, bool, ())> = Vec::new();
+
+    if alanlar {
+        let alanlar_root = VAULT_DIR.join(ALANLAR_DIR);
+        if let Ok(sp_rd) = fs::read_dir(&alanlar_root) {
+            for sp_e in sp_rd.flatten() {
+                let Ok(sp_ft) = sp_e.file_type() else {
+                    continue;
+                };
+                if !sp_ft.is_dir() {
+                    continue;
+                }
+                let sp_nm = sp_e.file_name().to_string_lossy().into_owned();
+                if sp_nm.is_empty() || sp_nm.starts_with('.') {
+                    continue;
+                }
+                let sp_id = space_id_for_dir_name(&sp_nm, &cfg);
+                if let Ok(k_rd) = fs::read_dir(sp_e.path()) {
+                    for k_e in k_rd.flatten() {
+                        let Ok(k_ft) = k_e.file_type() else {
+                            continue;
+                        };
+                        if !k_ft.is_dir() {
+                            continue;
+                        }
+                        let nm = k_e.file_name().to_string_lossy().into_owned();
+                        if nm.is_empty() || nm.starts_with('.') || nm == ORTAK_DIR {
+                            continue;
+                        }
+                        kasa_disk_space.entry(nm.clone()).or_insert_with(|| sp_id.clone());
+                        if kasa_seen.insert(nm.clone()) {
+                            kasa_keys.push((nm, true, ()));
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        let roots: Vec<PathBuf> = if split {
+            [VAULT_DIR.join(NOTLAR_DIR), VAULT_DIR.join(DOKUMAN_DIR)]
+                .into_iter()
+                .filter(|p| p.is_dir())
+                .collect()
+        } else {
+            vec![VAULT_DIR.clone()]
+        };
+        for root_dir in roots {
+            if let Ok(rd) = fs::read_dir(&root_dir) {
+                for e in rd.flatten() {
+                    let Ok(ft) = e.file_type() else {
+                        continue;
+                    };
+                    if !ft.is_dir() {
+                        continue;
+                    }
+                    let nm = e.file_name().to_string_lossy().into_owned();
+                    if nm.is_empty() || nm.starts_with('.') {
+                        continue;
+                    }
+                    if !split && (nm == NOTLAR_DIR || nm == DOKUMAN_DIR || nm == ALANLAR_DIR) {
+                        continue;
+                    }
+                    if kasa_seen.insert(nm.clone()) {
+                        kasa_keys.push((nm, true, ()));
+                    }
+                }
+            }
+        }
+    }
+
+    sort_named_items(&mut kasa_keys, cfg.tree_order.get("__kasas__"), false);
+
+    let mut kasalar: Vec<Value> = Vec::with_capacity(kasa_keys.len());
+    for (f_key, _, _) in kasa_keys {
+        let meta = folder_meta_for(&f_key, Some(&cfg));
+        let space_id = kasa_disk_space
+            .remove(&f_key)
+            .unwrap_or_else(|| resolve_kasa_space(&f_key, &cfg));
+        kasalar.push(json!({
+            "key": f_key,
+            "space": space_id,
+            "title": meta.label,
+            "icon": meta.icon,
+            "accent": meta.accent,
+            "tag": meta.tag,
+            "desc": meta.desc,
+            "mtime": 0.0,
+            "index_id": Value::Null,
+            "counts": {
+                "notes": 0,
+                "docs": 0,
+                "images": 0,
+                "total": 0
+            },
+            "previews": []
+        }));
+    }
+
+    let spaces_out: Vec<Value> = cfg
+        .spaces
+        .iter()
+        .map(|sp| {
+            let mut sp_list: Vec<Value> = Vec::new();
+            for k in &kasalar {
+                if k.get("space").and_then(|v| v.as_str()) == Some(sp.id.as_str()) {
+                    sp_list.push(json!({
+                        "key": k.get("key").and_then(|v| v.as_str()).unwrap_or(""),
+                        "title": k.get("title").and_then(|v| v.as_str()).unwrap_or(""),
+                        "icon": k.get("icon").and_then(|v| v.as_str()).unwrap_or("📘"),
+                        "accent": k.get("accent").and_then(|v| v.as_str()).unwrap_or("#e0a458"),
+                        "total": 0
+                    }));
+                }
+            }
+            json!({
+                "id": sp.id,
+                "title": sp.title,
+                "icon": sp.icon,
+                "accent": sp.accent,
+                "tag": sp.tag,
+                "desc": sp.desc,
+                "count_kasas": sp_list.len(),
+                "counts": {
+                    "notes": 0,
+                    "docs": 0,
+                    "images": 0,
+                    "total": 0
+                },
+                "mtime": 0.0,
+                "kasalar": sp_list
+            })
+        })
+        .collect();
+
+    json!({
+        "vault_path": VAULT_DIR.to_string_lossy(),
+        "partial": true,
+        "spaces": spaces_out,
+        "kasalar": kasalar
+    })
 }
 
 pub fn scan_vault() -> Value {
