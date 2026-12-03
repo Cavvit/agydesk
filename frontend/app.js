@@ -15226,7 +15226,7 @@ function renderSettingsPop(){
     <div class="tgrid">${lights.map(renderThemeCard).join('')}</div>
     <div class="tpop-sec" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center">
       <span>🚀 Başlangıç &amp; Güncelleme</span>
-      <span style="font:600 10.5px var(--mono);color:var(--cu)">v${esc(_appVersion)}</span>
+      <span style="font:600 10.5px var(--mono);color:var(--cu)">v${escHtml(_appVersion)}</span>
     </div>
     <div class="bat-seg" style="margin-top:4px">
       <button type="button" class="${_updIntervalDays===3?'active':''}" onclick="setUpdIntervalDays(3)" title="Haftada ~2 kez kontrol et (Önerilen)">3 günde bir</button>
@@ -16809,6 +16809,7 @@ const OB_THEME_PICKS=[
   {id:'eink',name:'E-Ink Kağıt',sub:'Sıfır parlama okuma',bg:'#f4f5f0',bar:'#d7dad0',dot:'#1b4a2c'}
 ];
 
+const _obEsc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 let _appVersion='2.0.0';
 let _updIntervalDays=(()=>{
   try{
@@ -16873,7 +16874,7 @@ function renderTopUpdatePill(){
       if(snooze && Date.now()<snooze){ btn.style.display='none'; return; }
     }catch(e){}
   }
-  btn.innerHTML=`<span class="dot"></span><span>v${esc(info.latest)}${info.simulated?' (Sim)':''}</span>`;
+  btn.innerHTML=`<span class="dot"></span><span>v${_obEsc(info.latest)}${info.simulated?' (Sim)':''}</span>`;
   btn.title=`Yeni AgyDesk sürümü hazır: v${info.latest} · Yenilikleri görmek için tıkla`;
   btn.style.display='inline-flex';
 }
@@ -16934,24 +16935,24 @@ function openUpdateModal(customInfo=null){
     <div class="ob-head">
       <div>
         <h3 class="ob-title">✨ Yeni AgyDesk Sürümü Hazır ${info.simulated?'<span class="ob-badge warn">Test Simülasyonu</span>':''}</h3>
-        <p class="ob-sub">${esc(info.title||('AgyDesk v'+info.latest))}${pubDate?' · '+esc(pubDate):''}</p>
+        <p class="ob-sub">${_obEsc(info.title||('AgyDesk v'+info.latest))}${pubDate?' · '+_obEsc(pubDate):''}</p>
       </div>
       <button class="ob-close" onclick="closeOnboardModal(false)" title="Kapat">✕</button>
     </div>
     <div class="upd-ver-row">
-      <span class="upd-pill">Mevcut: v${esc(info.current||_appVersion)}</span>
+      <span class="upd-pill">Mevcut: v${_obEsc(info.current||_appVersion)}</span>
       <span style="color:var(--mut)">→</span>
-      <span class="upd-pill new">Yeni: v${esc(info.latest)}</span>
+      <span class="upd-pill new">Yeni: v${_obEsc(info.latest)}</span>
     </div>
-    <div class="upd-notes">${esc((info.notes||'Bu sürümde performans ve kararlılık iyileştirmeleri yer alır.').trim())}</div>
+    <div class="upd-notes">${_obEsc((info.notes||'Bu sürümde performans ve kararlılık iyileştirmeleri yer alır.').trim())}</div>
     <div class="ob-foot">
       <span class="ob-foot-note">Yalnızca kararlı GitHub sürümleri bildirilir (günlük commit'ler rahatsız etmez).</span>
       <div class="ob-actions">
         ${info.simulated?`<button class="ob-btn" onclick="_latestUpdateInfo=null;renderTopUpdatePill();closeOnboardModal(false)">Simülasyonu Kapat</button>`:`
           <button class="ob-btn" onclick="snoozeUpdate(3)">3 Gün Sonra Hatırlat</button>
-          <button class="ob-btn" onclick="dismissUpdate('${esc(info.latest)}')">Bu Sürümü Atla</button>
+          <button class="ob-btn" onclick="dismissUpdate('${_obEsc(info.latest)}')">Bu Sürümü Atla</button>
         `}
-        <button class="ob-btn pri" onclick="openExternalUrl('${esc(info.html_url||'https://github.com/Cavvit/agydesk/releases')}')">⬇ GitHub'dan İndir</button>
+        <button class="ob-btn pri" onclick="openExternalUrl('${_obEsc(info.html_url||'https://github.com/Cavvit/agydesk/releases')}')">⬇ GitHub'dan İndir</button>
       </div>
     </div>`;
   $('#onboardModal')?.classList.add('show');
@@ -17128,7 +17129,7 @@ function renderOnboardingModal(){
       : live;
   const cliOk=!!st.agy_installed;
   const authOk=cliOk && !st.auth_needed;
-  const nameGreet=_obProfile.name?`, ${esc(_obProfile.name)}`:'';
+  const nameGreet=_obProfile.name?`, ${_obEsc(_obProfile.name)}`:'';
   const stepNames=['Tanışalım','AI & Giriş','Görünüm','Hazırsın'];
 
   let bodyHtml='';
@@ -17136,7 +17137,7 @@ function renderOnboardingModal(){
     bodyHtml=`
       <div class="ob-field">
         <label for="obNameInp">Sana nasıl hitap edelim? <small>İsteğe bağlı</small></label>
-        <input id="obNameInp" class="ob-input" type="text" maxlength="40" placeholder="Adın veya takma adın (ör. Ahmet)" value="${esc(_obProfile.name)}" oninput="setObName(this.value)">
+        <input id="obNameInp" class="ob-input" type="text" maxlength="40" placeholder="Adın veya takma adın (ör. Ahmet)" value="${_obEsc(_obProfile.name)}" oninput="setObName(this.value)">
       </div>
       <div class="ob-field">
         <label>AgyDesk'i en çok ne için kullanacaksın? <small>Sana göre ipuçları &amp; öğrenci fırsatları</small></label>
@@ -17155,7 +17156,7 @@ function renderOnboardingModal(){
         <div class="ob-step ${cliOk?'ok':'warn'}">
           <div class="ob-step-top">
             <div class="ob-step-name"><span class="ob-num">${cliOk?'✓':'1'}</span>Antigravity CLI (<code>agy</code>) Kurulumu</div>
-            <span class="ob-badge ${cliOk?'ok':'warn'}">${cliOk?('Kurulu'+(st.agy_version?' · v'+esc(st.agy_version):'')):'Kurulum Gerekli'}</span>
+            <span class="ob-badge ${cliOk?'ok':'warn'}">${cliOk?('Kurulu'+(st.agy_version?' · v'+_obEsc(st.agy_version):'')):'Kurulum Gerekli'}</span>
           </div>
           ${cliOk
             ? `<p class="ob-step-desc">Harika! Bilgisayarında <code>agy</code> bulundu. AI sohbeti ve belge analizi için motor hazır.</p>`
@@ -17164,7 +17165,7 @@ function renderOnboardingModal(){
                  <button type="button" class="ob-btn pri" onclick="triggerOneClickAgyInstall()">⚡ Tek Tıkla PowerShell'de Kur</button>
                  <button type="button" class="ob-btn" onclick="refreshOnboardingStatus()">🔄 Tekrar Kontrol Et</button>
                </div>
-               <div class="ob-cmd-box"><code>${esc(AGY_INSTALL_CMD)}</code><button type="button" class="ob-copy" onclick="copyAgyInstallCmd()">Kopyala</button></div>`
+               <div class="ob-cmd-box"><code>${_obEsc(AGY_INSTALL_CMD)}</code><button type="button" class="ob-copy" onclick="copyAgyInstallCmd()">Kopyala</button></div>`
           }
         </div>
 
@@ -17235,7 +17236,7 @@ function renderOnboardingModal(){
           ${roleObj?`<span class="ob-badge ok">${roleObj.ico} ${roleObj.title}</span>`:''}
         </div>
         <p class="ob-step-desc">
-          Tema: <b>${esc(themeObj?.name||curTheme)}</b> ·
+          Tema: <b>${_obEsc(themeObj?.name||curTheme)}</b> ·
           AI Motoru: <b>${cliOk&&authOk?'Bağlı ve hazır':(cliOk?'Giriş bekleniyor':'Sonra kurulabilir')}</b>
         </p>
       </div>
@@ -17247,7 +17248,7 @@ function renderOnboardingModal(){
   box.innerHTML=`
     <div class="ob-head">
       <div>
-        <h3 class="ob-title">👋 AgyDesk'e Hoş Geldin${_obStep>0?nameGreet:''} <span class="ob-badge mut">v${esc(st.version||_appVersion)}</span></h3>
+        <h3 class="ob-title">👋 AgyDesk'e Hoş Geldin${_obStep>0?nameGreet:''} <span class="ob-badge mut">v${_obEsc(st.version||_appVersion)}</span></h3>
         <p class="ob-sub">2 dakikada sana göre ayarlayalım — istersen her adımı tek tıkla geçebilirsin.</p>
       </div>
       <button type="button" class="ob-close" onclick="closeOnboardModal(true)" title="Kapat ve Geç">✕</button>
