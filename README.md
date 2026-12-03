@@ -59,6 +59,19 @@ Hepsi bu kadar! Kurulum sihirbazına veya güncelleme kontrolüne istediğin zam
 
 ---
 
+## 🧠 Zihin Ağacı & Sinaptik Hafıza (İkinci Beyin) *(Aktif Geliştirme)*
+
+AgyDesk, yalnızca düz not dosyaları saklamaz; notlarını ve sohbet oturumlarını canlı bir **zihin ağacına / sinaptik bilgi grafına** ([memory_graph.rs](src-rust/src/memory_graph.rs)) dönüştürür:
+
+- **Otomatik Düğüm & Bağlantı Çıkarımı:** Notlarındaki `[[wikilink]]` bağlantıları, `#etiket`ler, başlıklar (`#`–`###`), vurgulanan kavramlar ve kod parçaları taranarak SQLite + FTS5 tabanlı yerel bir düğüm–kenar (node–edge) grafı oluşturulur.
+- **Türkçe Morfoloji & Kök Eşleştirme:** Türkçe ekler ve karakterler normalize edilerek (`fold_tr` / `stem_tr`) doğal dilde doğru bağlam bulunur.
+- **Adaptif Kapı & Token Koruması:** Her soruda tüm notları modele göndermek yerine yalnızca skor eşiğini geçen en alakalı düğümleri ve kalıcı kayıtları seçer. Üst üste aynı bağlamı tekrar göndermemek için hash koruması kullanır; istersen tek tıkla (`🧠`) kapatıp **0 hafıza tokenı** harcayabilirsin.
+- **Şeffaf Hafıza Çipleri & Geri Bildirim Döngüsü:** AI yanıtının altında modele hangi düğümlerin ve yaklaşık kaç tokenın aktarıldığı (`🧠 ~tok · ms`) görünür. İlgisiz bir bağlamı `×` ile işaretlediğinde sistem bunu kara listeye alır ve ağırlıklarını zamanla sana göre kalibre eder.
+- **📌 Kalıcı Hafıza & 🩺 Hafıza Doktoru:** Önemli kararları tek tıkla hem SQLite hafızasına hem de Markdown kasasına kalıcı olarak sabitleyebilir; **Hafıza Doktoru** ile graf sağlığını denetleyip gürültülü kayıtları temizleyebilirsin.
+- **Bağımsız `agydesk-mem` CLI:** AgyDesk dışındaki terminal ve hook iş akışlarından da aynı yerel zihin ağacına doğrudan erişim sağlar ([mem_bin.rs](src-rust/src/mem_bin.rs)).
+
+---
+
 ## Güncelleme Nasıl Yapılır?
 
 Yeni sürüm bildirimi geldiğinde:
@@ -90,6 +103,9 @@ irm https://antigravity.google/cli/install.ps1 | iex
 ```powershell
 # Rust Release Derlemesi:
 cargo build --manifest-path src-rust/Cargo.toml --release --bin AgyDesk
+
+# Zihin Ağacı / Hafıza CLI Aracı:
+cargo build --manifest-path src-rust/Cargo.toml --release --bin agydesk-mem
 
 # Python Backend Alternatifi:
 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8765
