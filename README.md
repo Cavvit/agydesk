@@ -1,8 +1,26 @@
 # AgyDesk — Yerel-Öncelikli AI Çalışma İstasyonu
 
+[![Latest Release](https://img.shields.io/github/v/release/Cavvit/agydesk?label=S%C3%BCr%C3%BCm&color=8b5e34)](https://github.com/Cavvit/agydesk/releases/latest)
+[![License: MIT](https://img.shields.io/badge/Lisans-MIT-blue.svg)](LICENSE)
+[![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6.svg)](https://github.com/Cavvit/agydesk/releases/latest)
+[![Engine: Rust + WebView2](https://img.shields.io/badge/Motor-Rust%20%2B%20WebView2-DEA584.svg)](src-rust/)
+
 **AgyDesk**, notlarını, çalışma sekmelerini ve yapay zeka asistanını tek bir hızlı masaüstü uygulamasında (`AgyDesk.exe` — Native Rust + WebView2) birleştiren, verilerini tamamen kendi bilgisayarında tutan modern bir çalışma istasyonudur.
 
 Bulut AI modelleri doğrudan **Antigravity CLI (`agy`)** üzerinden çalışır; harici API anahtarı veya karmaşık yapılandırma gerekmez. İstersen yerel **Ollama** modelleriyle çevrimdışı da kullanabilirsin.
+
+---
+
+## Ekran Görüntüleri
+
+**Çalışma Alanları & Kasalar**
+![AgyDesk Çalışma Alanları](docs/screenshots/workspace.png)
+
+**Tam Ekran AI İstasyonu & Not Ağacı**
+![AgyDesk AI İstasyonu](docs/screenshots/ai-workstation.png)
+
+**İlk Açılışta Tek Seferlik Kurulum Sihirbazı**
+![AgyDesk İlk Kurulum Sihirbazı](docs/screenshots/setup-wizard.png)
 
 ---
 
@@ -15,11 +33,11 @@ Bulut AI modelleri doğrudan **Antigravity CLI (`agy`)** üzerinden çalışır;
 > **Not:** Windows SmartScreen ilk açılışta bilinmeyen yayıncı uyarısı gösterirse **Ek bilgi → Yine de çalıştır** seçeneğini kullanabilirsin.
 
 ### 2. `AgyDesk.exe` Dosyasına Çift Tıkla
-Uygulama ilk kez açıldığında **4 adımlı Kurulum Sihirbazı** otomatik başlar (istediğin adımı **"Şimdilik Geç"** ile atlayabilirsin):
+Uygulama ilk kez açıldığında bağımsız küçük bir pencerede **4 adımlı Kurulum Sihirbazı** yalnızca bir kez başlar (bitirdiğinde veya **"Şimdilik Geç"** dediğinde AgyDesk tam ekranda açılır ve bir daha otomatik çıkmaz):
 
 1. **Tanışalım (İsteğe Bağlı):** Adını ve kullanım amacını (Öğrenci, Yazılım, Araştırma, Kişisel) seç.
 2. **AI & Giriş (Tek Tık):**
-   - `agy` CLI bilgisayarında kurulu değilse **"⚡ Tek Tıkla PowerShell'de Kur"** butonuna bas — resmi kurulum otomatik çalışır.
+   - `agy` CLI bilgisayarında kurulu değilse **"⚡ Terminali Aç (Sadece Enter'a Bas)"** butonuna bas — terminal komutu hazır şekilde açar, sana sadece **Enter**'a basmak kalır.
    - Öğrenciysen ve henüz Gemini paketin yoksa sihirbaz seni doğrudan [**Google AI Öğrenci Planı**](https://gemini.google/students/) sayfasına yönlendirir.
    - **"🔑 Tarayıcıda Google ile Giriş Yap"** butonuna basıp hesabını bağla.
 3. **Görünüm:** Canlı önizlemeyle temanı ve yazı boyutunu (`%90` – `%120`) seç.
@@ -102,3 +120,10 @@ python -m uvicorn backend.main:app --host 127.0.0.1 --port 8765
 Her AI oturumu kendi `conversation_id` değerini SQLite'da saklar ve `--conversation <id>` ile çok turlu bağlamı korur (`/clear` ile sıfırlanır).
 
 </details>
+
+---
+
+## Lisans
+
+Bu proje [MIT Lisansı](LICENSE) ile lisanslanmıştır.
+*(Derlenmiş Windows ikili dosyaları Git geçmişinde tutulmaz; yalnızca [GitHub Releases](https://github.com/Cavvit/agydesk/releases/latest) üzerinden dağıtılır.)*

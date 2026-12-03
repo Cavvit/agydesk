@@ -21,3 +21,21 @@ src-rust/*.def
 frontend/*.bak*
 agydesk_mem_telemetry.jsonl
 *.running_old
+dist/
+
+# Compiled binaries (distributed via GitHub Releases, not tracked in Git)
+/*.exe
+/*.dll
+
+# Personal / course-specific utility scripts (kept local only)
+/convert_all_to_pdf.py
+/convert_ppt.ps1
+/create_convert_script.py
+/gen_hab_notes.py
+/gen_kon_notes.py
+/inspect_all_groups.py
+/inspect_details.py
+/inspect_foyu.py
+/parse_el_mak.py
+/scan_labs.py
+/test_com.py
