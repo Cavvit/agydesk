@@ -820,7 +820,7 @@ fn is_generic_concept(c: &str) -> bool {
         "analizi", "denklemi", "cozumlu", "cozumu", "cozulen", "amaci", "dur", "durumu",
         "indek", "kontrolu", "deger", "degeri", "farki", "farkli",
         // School / exam / doc / schedule / personal meta words
-        "ogrenci", "hoca", "cavit", "ozgen", "agydesk", "takvimi", "takvim", "tarih", "saat",
+        "ogrenci", "hoca", "agydesk", "takvimi", "takvim", "tarih", "saat",
         "gelecek", "dosya", "pdf", "rehberi", "rehber", "banka", "cikmis", "anahtari",
         "anahtar", "alistirma", "dakikalik", "hizli", "bilgi", "laboratuvar", "laboratuvari",
         "formul", "aciklayiniz", "bulma", "kurali", "adet", "birinci", "iki", "tek", "cift",

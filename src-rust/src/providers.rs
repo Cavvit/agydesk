@@ -376,6 +376,10 @@ fn spawn_warm_proc(
         cmd.env("AGYDESK_SCOPE", if study { "study" } else { "restricted" });
         cmd.env("AGYDESK_SESSION", session);
         cmd.env("AGYDESK_API_URL", "http://127.0.0.1:8780");
+        cmd.env(
+            "AGYDESK_GUARD_TOKEN",
+            &crate::config::AUTH_TOKENS.guard_req_token,
+        );
         if let Some(ref drive) = *DRIVE_DIR {
             if drive.exists() {
                 cmd.arg("--add-dir").arg(drive);

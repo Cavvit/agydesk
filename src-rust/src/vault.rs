@@ -4395,7 +4395,12 @@ pub fn xlsx_to_sheets(rel: &str) -> Result<Value, String> {
 
     if sheet_defs.is_empty() {
         let mut names: Vec<String> = (0..archive.len())
-            .filter_map(|i| archive.by_index(i).ok().map(|f| f.name().to_string()))
+            .filter_map(|i| {
+                archive
+                    .by_index(i)
+                    .ok()
+                    .and_then(|f| f.name().ok().map(|s| s.into_owned()))
+            })
             .filter(|n| n.starts_with("xl/worksheets/sheet") && n.ends_with(".xml"))
             .collect();
         names.sort();
@@ -4592,7 +4597,8 @@ pub fn pptx_to_slides(rel: &str) -> Result<Value, String> {
     let mut slide_entries: Vec<(usize, String, String)> = Vec::new();
     for i in 0..archive.len() {
         if let Ok(f) = archive.by_index(i) {
-            let name = f.name().to_string();
+            let Ok(name_cow) = f.name() else { continue };
+            let name = name_cow.into_owned();
             if let Some(cap) = slide_re.captures(&name) {
                 let snum_str = cap[1].to_string();
                 let num: usize = snum_str.parse().unwrap_or(0);

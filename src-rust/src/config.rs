@@ -246,6 +246,117 @@ pub fn model_for(provider: &str, effort: &str) -> String {
     format!("{}-{}", base, eff)
 }
 
+#[derive(Clone, Debug)]
+pub struct LocalAuthTokens {
+    pub session_token: String,
+    pub guard_ui_token: String,
+    pub guard_req_token: String,
+}
+
+#[cfg(target_os = "windows")]
+fn fill_os_random(buf: &mut [u8]) -> bool {
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn SystemFunction036(RandomBuffer: *mut u8, RandomBufferLength: u32) -> u8;
+    }
+    unsafe { SystemFunction036(buf.as_mut_ptr(), buf.len() as u32) != 0 }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn fill_os_random(buf: &mut [u8]) -> bool {
+    use std::io::Read;
+    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+        f.read_exact(buf).is_ok()
+    } else {
+        false
+    }
+}
+
+pub fn generate_random_hex_256() -> String {
+    let mut bytes = [0u8; 32];
+    if !fill_os_random(&mut bytes) {
+        use std::collections::hash_map::RandomState;
+        use std::hash::{BuildHasher, Hasher};
+        for chunk in bytes.chunks_mut(8) {
+            let mut h = RandomState::new().build_hasher();
+            h.write_u32(std::process::id());
+            if let Ok(d) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+                h.write_u128(d.as_nanos());
+            }
+            let val = h.finish().to_le_bytes();
+            chunk.copy_from_slice(&val[..chunk.len()]);
+        }
+    }
+    let mut out = String::with_capacity(64);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{:02x}", b);
+    }
+    out
+}
+
+pub fn ct_eq(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() || ab.is_empty() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in ab.iter().zip(bb.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+pub static AUTH_TOKENS: Lazy<LocalAuthTokens> = Lazy::new(|| LocalAuthTokens {
+    session_token: generate_random_hex_256(),
+    guard_ui_token: generate_random_hex_256(),
+    guard_req_token: generate_random_hex_256(),
+});
+
+pub fn ui_session_file_path() -> PathBuf {
+    env::var_os("LOCALAPPDATA")
+        .map(|d| PathBuf::from(d).join("AgyDesk").join("ui_session.json"))
+        .unwrap_or_else(|| env::temp_dir().join("agydesk_ui_session.json"))
+}
+
+pub fn write_ui_session_file() {
+    let p = ui_session_file_path();
+    if let Some(parent) = p.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let body = serde_json::json!({
+        "session_token": AUTH_TOKENS.session_token,
+        "guard_ui_token": AUTH_TOKENS.guard_ui_token,
+    });
+    let _ = std::fs::write(&p, body.to_string());
+}
+
+pub fn read_ui_session_tokens() -> (String, String) {
+    let p = ui_session_file_path();
+    if let Ok(raw) = std::fs::read_to_string(&p) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+            let st = val
+                .get("session_token")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            let gt = val
+                .get("guard_ui_token")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if st.len() >= 32 && gt.len() >= 32 {
+                return (st.to_string(), gt.to_string());
+            }
+        }
+    }
+    (
+        AUTH_TOKENS.session_token.clone(),
+        AUTH_TOKENS.guard_ui_token.clone(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

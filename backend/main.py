@@ -1,8 +1,10 @@
 """Atölye backend: görev yönlendirme, kota, izinler, checkpoint, SSE olayları."""
 import asyncio
 import hashlib
+import hmac
 import json
 import os
+import secrets
 import subprocess
 import time
 from pathlib import Path
@@ -10,7 +12,7 @@ from urllib.parse import unquote
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -46,12 +48,20 @@ def _ws_hint_for(session: str) -> str:
         "Not açmak için [[Dosya_Adi]] yaz. Matematik: $...$/$$...$$. ASCII çizme; devre için ```sema trafo-esdeger|trafo-bosta|trafo-kisadevre|trafo-baglanti|dc-sont```, akış için ```mermaid``` (alt çizgisiz etiket) kullan.]\n\n"
     )
 
+_ALLOWED_ORIGINS = (
+    "http://127.0.0.1:8780",
+    "http://localhost:8780",
+    "http://127.0.0.1:8765",
+    "http://localhost:8765",
+)
+_SESSION_TOKEN = secrets.token_hex(32)
+
 app = FastAPI(title="Atölye")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=list(_ALLOWED_ORIGINS),
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-AgyDesk-Token"],
 )
 store.init()
 
@@ -849,13 +859,52 @@ async def open_target_ep(r: OpenTargetReq):
     return await asyncio.to_thread(_open_external_target, r.target, r.reveal)
 
 
+def _has_valid_session(request: Request) -> bool:
+    hdr = (request.headers.get("x-agydesk-token") or "").strip()
+    if hdr and hmac.compare_digest(hdr, _SESSION_TOKEN):
+        return True
+    ck = (request.cookies.get("agydesk_session") or "").strip()
+    if ck and hmac.compare_digest(ck, _SESSION_TOKEN):
+        return True
+    return False
+
+
 @app.middleware("http")
-async def _no_cache(request, call_next):
-    resp = await call_next(request)
+async def _no_cache(request: Request, call_next):
+    host_hdr = (request.headers.get("host") or "").strip()
+    if host_hdr:
+        host_only = host_hdr.split(":")[0].lower()
+        if host_only not in ("127.0.0.1", "localhost", "testserver"):
+            return JSONResponse({"detail": "Yalnızca yerel erişime izin verilir"}, status_code=403)
+
+    origin = (request.headers.get("origin") or "").strip().lower()
+    if origin and origin not in _ALLOWED_ORIGINS:
+        return JSONResponse({"detail": "Çapraz kaynak (CORS) erişimi engellendi"}, status_code=403)
+
+    sfs = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if sfs and sfs not in ("same-origin", "none"):
+        return JSONResponse({"detail": "Siteler arası (cross-site) istek engellendi"}, status_code=403)
+
     path = request.url.path
+    if path.startswith("/api/"):
+        if request.method != "OPTIONS" and path not in ("/api/health", "/api/ping"):
+            if not _has_valid_session(request):
+                return JSONResponse({"detail": "Yetkisiz yerel API erişimi"}, status_code=403)
+
+    resp = await call_next(request)
     if not path.startswith("/api/"):
         # no-cache: ETag ile dogrula (degismediyse 304), her seferinde 570 KB indirme yok
         resp.headers["Cache-Control"] = "no-cache"
+        resp.headers["X-Frame-Options"] = "DENY"
+        resp.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+        if path in ("/", "/index.html"):
+            resp.set_cookie(
+                key="agydesk_session",
+                value=_SESSION_TOKEN,
+                httponly=True,
+                samesite="strict",
+                path="/",
+            )
     elif request.method not in ("GET", "HEAD", "OPTIONS"):
         _VAULT_CACHE["v"] = None  # yazma sonrasi kasa onbellegini gecersiz kil
     return resp

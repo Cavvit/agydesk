@@ -3511,6 +3511,148 @@ async fn no_cache_mw(req: axum::extract::Request, next: Next) -> Response {
     resp
 }
 
+fn extract_cookie_token<'a>(headers: &'a axum::http::HeaderMap, name: &str) -> Option<&'a str> {
+    for val in headers.get_all(header::COOKIE).iter() {
+        let Ok(raw) = val.to_str() else { continue };
+        for part in raw.split(';') {
+            let trimmed = part.trim();
+            if let Some((k, v)) = trimmed.split_once('=') {
+                if k.trim() == name {
+                    return Some(v.trim());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn has_valid_session(headers: &axum::http::HeaderMap) -> bool {
+    let expected = &config::AUTH_TOKENS.session_token;
+    if let Some(h) = headers.get("x-agydesk-token").and_then(|v| v.to_str().ok()) {
+        if config::ct_eq(h.trim(), expected) {
+            return true;
+        }
+    }
+    if let Some(c) = extract_cookie_token(headers, "agydesk_session") {
+        if config::ct_eq(c, expected) {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_valid_guard_ui(headers: &axum::http::HeaderMap) -> bool {
+    headers
+        .get("x-agydesk-guard-ui")
+        .and_then(|v| v.to_str().ok())
+        .map(|h| config::ct_eq(h.trim(), &config::AUTH_TOKENS.guard_ui_token))
+        .unwrap_or(false)
+}
+
+fn has_valid_guard_key(headers: &axum::http::HeaderMap) -> bool {
+    headers
+        .get("x-agydesk-guard-key")
+        .and_then(|v| v.to_str().ok())
+        .map(|h| config::ct_eq(h.trim(), &config::AUTH_TOKENS.guard_req_token))
+        .unwrap_or(false)
+}
+
+async fn local_auth_mw(req: axum::extract::Request, next: Next) -> Response {
+    let headers = req.headers();
+
+    // 1. Defeat DNS rebinding: Host header (when present) must be loopback.
+    if let Some(host_val) = headers.get(header::HOST) {
+        let Ok(host_str) = host_val.to_str() else {
+            return err_resp(StatusCode::FORBIDDEN, "Geçersiz Host başlığı".to_string());
+        };
+        let host_only = host_str
+            .trim()
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if host_only != "127.0.0.1" && host_only != "localhost" {
+            return err_resp(StatusCode::FORBIDDEN, "Yalnızca yerel erişime izin verilir".to_string());
+        }
+    }
+
+    // 2. Defeat cross-origin / cross-site browser requests.
+    if let Some(orig_val) = headers.get(header::ORIGIN) {
+        let Ok(orig_str) = orig_val.to_str() else {
+            return err_resp(StatusCode::FORBIDDEN, "Geçersiz Origin başlığı".to_string());
+        };
+        let orig_low = orig_str.trim().to_ascii_lowercase();
+        if orig_low != "http://127.0.0.1:8780" && orig_low != "http://localhost:8780" {
+            return err_resp(StatusCode::FORBIDDEN, "Çapraz kaynak (CORS) erişimi engellendi".to_string());
+        }
+    }
+    if let Some(sfs_val) = headers.get("sec-fetch-site") {
+        let Ok(sfs_str) = sfs_val.to_str() else {
+            return err_resp(StatusCode::FORBIDDEN, "Geçersiz Sec-Fetch-Site başlığı".to_string());
+        };
+        let sfs_low = sfs_str.trim().to_ascii_lowercase();
+        if sfs_low != "same-origin" && sfs_low != "none" {
+            return err_resp(StatusCode::FORBIDDEN, "Siteler arası (cross-site) istek engellendi".to_string());
+        }
+    }
+
+    let path = req.uri().path().to_string();
+    if !path.starts_with("/api/") {
+        let is_doc_nav = (path == "/" || path == "/index.html")
+            && headers
+                .get("sec-fetch-dest")
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.eq_ignore_ascii_case("document"))
+                .unwrap_or(false);
+        let mut resp = next.run(req).await;
+        resp.headers_mut()
+            .insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+        resp.headers_mut().insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("frame-ancestors 'none'"),
+        );
+        if is_doc_nav {
+            if let Ok(cv) = HeaderValue::from_str(&format!(
+                "agydesk_session={}; HttpOnly; SameSite=Strict; Path=/",
+                config::AUTH_TOKENS.session_token
+            )) {
+                resp.headers_mut().insert(header::SET_COOKIE, cv);
+            }
+        }
+        return resp;
+    }
+
+    if req.method() == axum::http::Method::OPTIONS
+        || path == "/api/health"
+        || path == "/api/ping"
+    {
+        return next.run(req).await;
+    }
+
+    if path == "/api/guard/approve" {
+        if !(has_valid_guard_key(headers) || (has_valid_session(headers) && has_valid_guard_ui(headers))) {
+            return err_resp(StatusCode::FORBIDDEN, "Yetkisiz guard onay isteği".to_string());
+        }
+        return next.run(req).await;
+    }
+
+    if path == "/api/guard/decide" || path == "/api/guard/pending" {
+        if !(has_valid_session(headers) && has_valid_guard_ui(headers)) {
+            return err_resp(
+                StatusCode::FORBIDDEN,
+                "Guard kararları yalnızca yerel AgyDesk arayüzünden verilebilir".to_string(),
+            );
+        }
+        return next.run(req).await;
+    }
+
+    if !has_valid_session(headers) {
+        return err_resp(StatusCode::FORBIDDEN, "Yetkisiz yerel API erişimi".to_string());
+    }
+
+    next.run(req).await
+}
+
 fn load_window_icon() -> Option<tao::window::Icon> {
     let icon_path = ROOT.join("frontend").join("agydesk_logo.png");
     let img = image::open(icon_path).ok()?.into_rgba8();
@@ -3871,6 +4013,28 @@ fn run_native_window() {
         }
     };
 
+    let (ui_sess_tok, ui_guard_tok) = config::read_ui_session_tokens();
+    let init_auth_js = format!(
+        r#"(function(){{
+  const ST = "{st}", GT = "{gt}";
+  try {{ document.cookie = "agydesk_session=" + ST + "; SameSite=Strict; Path=/"; }} catch(_) {{}}
+  const origFetch = window.fetch.bind(window);
+  window.fetch = function(input, init) {{
+    const url = typeof input === "string" ? input : ((input && input.url) || "");
+    if (url.startsWith("/api/") || url.startsWith("http://127.0.0.1:8780/api/") || url.startsWith("http://localhost:8780/api/")) {{
+      init = Object.assign({{}}, init);
+      const h = new Headers(init.headers || (typeof input !== "string" && input ? input.headers : undefined) || {{}});
+      if (!h.has("X-AgyDesk-Token")) h.set("X-AgyDesk-Token", ST);
+      if (url.indexOf("/api/guard/") !== -1) h.set("X-AgyDesk-Guard-UI", GT);
+      init.headers = h;
+    }}
+    return origFetch(input, init);
+  }};
+}})();"#,
+        st = ui_sess_tok,
+        gt = ui_guard_tok
+    );
+
     let primary_dir = std::env::var_os("LOCALAPPDATA")
         .map(|d| std::path::PathBuf::from(d).join("AgyDesk").join("webview2_data"))
         .unwrap_or_else(|| std::env::temp_dir().join("agydesk_webview2_data"));
@@ -3879,6 +4043,7 @@ fn run_native_window() {
     let build_primary = WebViewBuilder::new(&window)
         .with_web_context(&mut web_context)
         .with_additional_browser_args(WEBVIEW_ARGS)
+        .with_initialization_script(&init_auth_js)
         .with_url(&url)
         .with_devtools(true)
         .with_ipc_handler(make_ipc(proxy.clone()))
@@ -3911,6 +4076,7 @@ fn run_native_window() {
             let wv = WebViewBuilder::new(&window)
                 .with_web_context(&mut fb_ctx)
                 .with_additional_browser_args(WEBVIEW_ARGS)
+                .with_initialization_script(&init_auth_js)
                 .with_url(&url)
                 .with_devtools(true)
                 .with_ipc_handler(make_ipc(proxy.clone()))
@@ -4222,7 +4388,26 @@ fn build_router() -> Router {
         .fallback_service(ServeDir::new(frontend_dir).append_index_html_on_directories(true))
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
         .layer(middleware::from_fn(no_cache_mw))
-        .layer(CorsLayer::permissive())
+        .layer(middleware::from_fn(local_auth_mw))
+        .layer(
+            CorsLayer::new()
+                .allow_origin([
+                    HeaderValue::from_static("http://127.0.0.1:8780"),
+                    HeaderValue::from_static("http://localhost:8780"),
+                ])
+                .allow_methods([
+                    axum::http::Method::GET,
+                    axum::http::Method::POST,
+                    axum::http::Method::DELETE,
+                    axum::http::Method::OPTIONS,
+                ])
+                .allow_headers([
+                    header::CONTENT_TYPE,
+                    header::HeaderName::from_static("x-agydesk-token"),
+                    header::HeaderName::from_static("x-agydesk-guard-ui"),
+                    header::HeaderName::from_static("x-agydesk-guard-key"),
+                ]),
+        )
         .with_state(state)
 }
 
@@ -4247,6 +4432,7 @@ fn main() {
         rt.block_on(async {
             let app = build_router();
             if let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:8780").await {
+                config::write_ui_session_file();
                 let _ = axum::serve(listener, app).await;
             }
         });
@@ -4259,6 +4445,7 @@ fn main() {
             rt.block_on(async {
                 let app = build_router();
                 if let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:8780").await {
+                    config::write_ui_session_file();
                     let _ = axum::serve(listener, app).await;
                 }
             });
@@ -4292,6 +4479,7 @@ mod tests {
             .method("POST")
             .uri("/api/upload?name=agydesk_test_large.png&note=.chat_images")
             .header("content-type", "image/png")
+            .header("x-agydesk-token", &config::AUTH_TOKENS.session_token)
             .body(Body::from(payload.clone()))
             .unwrap();
         let resp = app.clone().oneshot(req).await.unwrap();
@@ -4307,6 +4495,7 @@ mod tests {
         let get_req = Request::builder()
             .method("GET")
             .uri(format!("/api/raw/{}", rel))
+            .header("x-agydesk-token", &config::AUTH_TOKENS.session_token)
             .body(Body::empty())
             .unwrap();
         let get_resp = app.oneshot(get_req).await.unwrap();
@@ -4328,6 +4517,7 @@ mod tests {
             .method("POST")
             .uri("/api/client/focus")
             .header("content-type", "application/json")
+            .header("x-agydesk-token", &config::AUTH_TOKENS.session_token)
             .body(Body::from(r#"{"win_id":"w_test_1","focused":true}"#))
             .unwrap();
         let resp_on = app.clone().oneshot(req_on).await.unwrap();
@@ -4340,6 +4530,7 @@ mod tests {
             .method("POST")
             .uri("/api/client/focus")
             .header("content-type", "application/json")
+            .header("x-agydesk-token", &config::AUTH_TOKENS.session_token)
             .body(Body::from(r#"{"win_id":"w_test_1","focused":false}"#))
             .unwrap();
         let resp_off = app.oneshot(req_off).await.unwrap();
@@ -4347,5 +4538,89 @@ mod tests {
         let b_off = axum::body::to_bytes(resp_off.into_body(), 4096).await.unwrap();
         let v_off: Value = serde_json::from_slice(&b_off).unwrap();
         assert_eq!(v_off["focused_count"], 0);
+    }
+
+    #[tokio::test]
+    async fn blocks_cross_origin_unauthenticated_and_guard_self_approval() {
+        let app = build_router();
+
+        // 1. Unauthenticated /api/open must be rejected (403).
+        let unauth_open = Request::builder()
+            .method("POST")
+            .uri("/api/open")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"target":"calc.exe","reveal":false}"#))
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(unauth_open).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+
+        // 2. Cross-origin request must be rejected even with session token.
+        let evil_origin = Request::builder()
+            .method("GET")
+            .uri("/api/vault")
+            .header("origin", "https://evil.example")
+            .header("x-agydesk-token", &config::AUTH_TOKENS.session_token)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(evil_origin).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+
+        // 3. Cross-site Sec-Fetch-Site must be rejected.
+        let cross_site = Request::builder()
+            .method("POST")
+            .uri("/api/open")
+            .header("sec-fetch-site", "cross-site")
+            .header("x-agydesk-token", &config::AUTH_TOKENS.session_token)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"target":"https://example.com","reveal":false}"#))
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(cross_site).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+
+        // 4. DNS rebinding Host header must be rejected.
+        let rebind = Request::builder()
+            .method("GET")
+            .uri("/api/vault")
+            .header("host", "attacker-rebind.example:8780")
+            .header("x-agydesk-token", &config::AUTH_TOKENS.session_token)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(rebind).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+
+        // 5. /api/guard/decide without UI-only guard token must be rejected (prevents sandbox self-approval).
+        let self_approve = Request::builder()
+            .method("POST")
+            .uri("/api/guard/decide")
+            .header("content-type", "application/json")
+            .header("x-agydesk-token", &config::AUTH_TOKENS.session_token)
+            .body(Body::from(r#"{"id":"g_1","allow":true,"remember":true}"#))
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(self_approve).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+
+        // 6. /api/guard/decide WITH both session token and UI-only guard token succeeds.
+        let legit_decide = Request::builder()
+            .method("POST")
+            .uri("/api/guard/decide")
+            .header("content-type", "application/json")
+            .header("x-agydesk-token", &config::AUTH_TOKENS.session_token)
+            .header("x-agydesk-guard-ui", &config::AUTH_TOKENS.guard_ui_token)
+            .body(Body::from(r#"{"id":"g_1","allow":false,"remember":false}"#))
+            .unwrap();
+        assert_eq!(
+            app.oneshot(legit_decide).await.unwrap().status(),
+            StatusCode::OK
+        );
     }
 }

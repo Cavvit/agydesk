@@ -5,6 +5,20 @@ import pytest
 from backend import checkpoints, permissions, router
 
 
+@pytest.fixture(autouse=True)
+def _inject_testclient_local_token(monkeypatch):
+    from fastapi.testclient import TestClient
+    from backend import main as bmain
+
+    orig_init = TestClient.__init__
+
+    def _wrapped_init(self, *args, **kwargs):
+        orig_init(self, *args, **kwargs)
+        self.headers.setdefault("X-AgyDesk-Token", bmain._SESSION_TOKEN)
+
+    monkeypatch.setattr(TestClient, "__init__", _wrapped_init)
+
+
 # ---- izinler ----
 @pytest.mark.parametrize("text,skill,exp", [
     ("eski klasörü sil", None, "risky"),
@@ -730,6 +744,36 @@ def test_root_docs_workspace_scoping_and_global(tmp_path, monkeypatch):
     assert d_lab["space"] == "donem_7"
     assert d_lab["global"] is False
     assert d_lab["scope_source"] == "config"
+
+
+def test_local_api_blocks_cross_origin_and_unauthenticated_access():
+    from fastapi.testclient import TestClient
+    from backend import main as bmain
+
+    client = TestClient(bmain.app)
+    client.headers.pop("X-AgyDesk-Token", None)
+    client.cookies.clear()
+
+    # Unauthenticated calls must be blocked (403), while /api/ping stays public.
+    assert client.get("/api/ping").status_code == 200
+    assert client.post("/api/open", json={"target": "calc.exe", "reveal": False}).status_code == 403
+    assert client.get("/api/vault").status_code == 403
+
+    # Navigating to / issues HttpOnly SameSite=Strict session cookie.
+    home = client.get("/")
+    assert home.status_code == 200
+    assert "agydesk_session=" in home.headers.get("set-cookie", "")
+    assert client.get("/api/vault").status_code == 200
+
+    # Cross-origin, cross-site, and DNS-rebinding Host headers must be rejected even with cookie.
+    assert client.get("/api/vault", headers={"Origin": "https://evil.example"}).status_code == 403
+    assert client.post(
+        "/api/open",
+        json={"target": "https://example.com", "reveal": False},
+        headers={"Sec-Fetch-Site": "cross-site"},
+    ).status_code == 403
+    assert client.get("/api/vault", headers={"Host": "evil-rebind.example:8780"}).status_code == 403
+
 
 
 

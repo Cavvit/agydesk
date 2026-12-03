@@ -109,7 +109,11 @@ fn touches_forbidden_cmd(cmdline: &str, cwd: &Path, policy: &GuardPolicy) -> boo
             return true;
         }
     }
-    if low.contains("agydesk-guard") || low.contains("agydesk.db") || low.contains("atolye.db") {
+    if low.contains("agydesk-guard")
+        || low.contains("agydesk.db")
+        || low.contains("atolye.db")
+        || low.contains("ui_session.json")
+    {
         return true;
     }
     const SENSITIVE: &[&str] = &[".agents", ".agent", ".gemini", ".git", ".ssh"];
@@ -825,10 +829,13 @@ fn parse_safe_guard_cmd(
         .to_string_lossy()
         .replace('/', "\\")
         .to_ascii_lowercase();
-    if exe_norm != expected_exe
-        && exe_norm != r"c:\users\demo\agydesk\agydesk-guard.exe"
-        && exe_norm != r"c:\users\demo\ai-workstation\agydesk-guard.exe"
-    {
+    let policy_exe = policy
+        .project_dir
+        .join("agydesk-guard.exe")
+        .to_string_lossy()
+        .replace('/', "\\")
+        .to_ascii_lowercase();
+    if exe_norm != expected_exe && exe_norm != policy_exe {
         return None;
     }
     let mode = tokens[1].as_str();
@@ -1721,7 +1728,8 @@ fn extract_docx_text(path: &Path) -> Result<String, String> {
     let mut has_footnotes = false;
     for i in 0..archive.len() {
         if let Ok(f) = archive.by_index(i) {
-            let n = f.name().to_string();
+            let Ok(n_cow) = f.name() else { continue };
+            let n = n_cow.into_owned();
             if n.starts_with("word/header") && n.ends_with(".xml") {
                 headers.push(n);
             } else if n.starts_with("word/footer") && n.ends_with(".xml") {
@@ -1829,7 +1837,8 @@ fn extract_pptx_text(path: &Path) -> Result<String, String> {
     let mut slides: Vec<(u32, String)> = Vec::new();
     for i in 0..archive.len() {
         if let Ok(f) = archive.by_index(i) {
-            let n = f.name().to_string();
+            let Ok(n_cow) = f.name() else { continue };
+            let n = n_cow.into_owned();
             if n.starts_with("ppt/slides/slide") && n.ends_with(".xml") {
                 let num = trailing_num(&n);
                 if num > 0 {
@@ -1949,7 +1958,8 @@ fn extract_xlsx_text(path: &Path) -> Result<String, String> {
     let mut sheets: Vec<(u32, String)> = Vec::new();
     for i in 0..archive.len() {
         if let Ok(f) = archive.by_index(i) {
-            let n = f.name().to_string();
+            let Ok(n_cow) = f.name() else { continue };
+            let n = n_cow.into_owned();
             if n.starts_with("xl/worksheets/sheet") && n.ends_with(".xml") {
                 sheets.push((trailing_num(&n), n));
             }
@@ -2127,7 +2137,8 @@ fn extract_slx_text(path: &Path) -> Result<String, String> {
     let mut xml_files: Vec<String> = Vec::new();
     for i in 0..archive.len() {
         if let Ok(f) = archive.by_index(i) {
-            let n = f.name().to_string();
+            let Ok(n_cow) = f.name() else { continue };
+            let n = n_cow.into_owned();
             if n == "simulink/blockdiagram.xml"
                 || (n.starts_with("simulink/systems/") && n.ends_with(".xml"))
             {
@@ -2481,9 +2492,11 @@ fn request_ui_approval(
     let _ = stream.set_read_timeout(Some(Duration::from_secs(125)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
 
+    let guard_key = std::env::var("AGYDESK_GUARD_TOKEN").unwrap_or_default();
     let req = format!(
-        "POST /api/guard/approve HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "POST /api/guard/approve HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nX-AgyDesk-Guard-Key: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         host_port,
+        guard_key.trim(),
         body.len(),
         body
     );
@@ -2894,7 +2907,7 @@ mod tests {
         {
             let f = std::fs::File::create(&tmp).unwrap();
             let mut zw = zip::ZipWriter::new(f);
-            let opts = zip::write::FileOptions::default();
+            let opts = zip::write::SimpleFileOptions::default();
             zw.start_file("word/document.xml", opts).unwrap();
             let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
