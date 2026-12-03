@@ -28,6 +28,7 @@
     <button class="rbtn mbtn-rail" id="mediaBtn" data-tip="AgyPlay"></button>
     <button class="rbtn" id="fontBtn" data-tip="AgyType (Ctrl +/−)" style="font:600 13px var(--sans)">Aa</button>
     <button class="rbtn" id="zenBtn" data-tip="AgyZen (Ctrl+.)">◐</button>
+    <button class="rbtn" id="memDrawerBtn" data-tip="İkinci Beyin &amp; Hafıza Doktoru" onclick="openMemoryModal()">🧠</button>
     <button class="rbtn" id="settingsBtn" data-tip="Ayarlar">⚙</button>
     <div class="rail-pomo" id="railPomo" style="--p:100;display:none" onclick="togglePomoPop(event)" oncontextmenu="event.preventDefault();gcalPomoToggle()" title="Pomodoro · Tıkla: Mini kontrol · Sağ tık: Duraklat/Başlat">
       <div class="rail-pomo-ring"><span id="railPomoMin">25m</span></div>
@@ -176,6 +177,7 @@
           <button class="gem-ic gem-plus" type="button" title="Ekle: Görsel, Skill veya Bağlam" onclick="toggleGemPlusMenu(this,'side_ai','chatIn')"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
           <div class="gem-right">
             <button type="button" class="gem-eff-pill gem-unified-pill" data-msess="side_ai" data-showmode="0" onclick="toggleGemModelMenu(this,'side_ai',false)" title="Model &amp; Düşünme Derinliği (Effort)"><span class="gem-u-eff">Oto · Low</span><svg class="gem-chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+            <button class="gem-ic mem-toggle on" type="button" title="Hafıza Grafı (açık/kapalı)" onclick="toggleMemoryEnabled(event)">🧠</button>
             <button class="gem-ic gem-mic" type="button" title="Sesle yaz (Türkçe dikte)" onclick="toggleGemMic(this,'chatIn')"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v4M8 21h8"/></svg></button>
             <button class="gem-send" id="send" type="button" title="Gönder (Enter)"><svg class="ic-up" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg><svg class="ic-stop" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" style="display:none"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg></button>
           </div>
@@ -210,6 +212,7 @@
 <!-- MODAL & MENÜ -->
 <div class="kmodal-bg" id="kasaModal"><div class="kmodal" id="kasaModalBox"></div></div>
 <div class="kmodal-bg" id="onboardModal"><div class="kmodal ob-modal" id="onboardModalBox"></div></div>
+<div class="kmodal-bg" id="memModal"><div class="kmodal mem-modal" id="memModalBox"></div></div>
 <div class="notion-tmenu" id="notionTreeMenu" role="menu"></div>
 <div class="agydrop-pop" id="agyDropMenu" role="listbox"></div>
 

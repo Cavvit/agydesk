@@ -346,6 +346,12 @@ struct RunReq {
     active_note: Option<String>,
     #[serde(default)]
     force_provider: Option<String>,
+    #[serde(default = "default_true")]
+    memory_enabled: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_mode() -> String {
@@ -704,15 +710,28 @@ async fn system_setup_status_ep(State(st): State<AppState>) -> Json<Value> {
 async fn system_install_agy_ep() -> Json<Value> {
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_CONSOLE: u32 = 0x00000010;
         let script = concat!(
-            "Write-Host '=== AgyDesk · Antigravity CLI (agy) Kurulumu ===' -ForegroundColor Cyan; ",
-            "Write-Host 'Resmi Google Antigravity CLI kurulumu baslatiliyor...' -ForegroundColor Gray; ",
+            "$Host.UI.RawUI.WindowTitle = 'AgyDesk - Antigravity CLI Kurulumu'; ",
+            "Clear-Host; ",
+            "Write-Host '========================================================' -ForegroundColor Cyan; ",
+            "Write-Host '   AgyDesk - Antigravity CLI (agy) Kolay Kurulum' -ForegroundColor Cyan; ",
+            "Write-Host '========================================================' -ForegroundColor Cyan; ",
+            "Write-Host ''; ",
+            "Write-Host 'Hazir komut:' -ForegroundColor Gray; ",
+            "Write-Host '  > irm https://antigravity.google/cli/install.ps1 | iex' -ForegroundColor Yellow; ",
+            "Write-Host ''; ",
+            "Read-Host 'Kurulumu baslatmak icin sadece ENTER tusuna basin (iptal icin pencereyi kapatin)' | Out-Null; ",
+            "Write-Host ''; ",
+            "Write-Host 'Kurulum baslatiliyor...' -ForegroundColor Cyan; ",
             "irm https://antigravity.google/cli/install.ps1 | iex; ",
             "Write-Host ''; ",
-            "Write-Host 'Kurulum tamamlandi! Bu pencereyi kapatip AgyDesk icinde Tekrar Kontrol Et butonuna basin.' -ForegroundColor Green"
+            "Write-Host 'Kurulum tamamlandi! Pencereyi kapatip AgyDesk icinde Tekrar Kontrol Et butonuna basin.' -ForegroundColor Green"
         );
         let res = std::process::Command::new("powershell.exe")
             .args(["-NoExit", "-ExecutionPolicy", "Bypass", "-Command", script])
+            .creation_flags(CREATE_NEW_CONSOLE)
             .spawn();
         match res {
             Ok(_) => {
@@ -1686,22 +1705,47 @@ async fn run_job(st: AppState, r: RunReq, mut dec: router::Decision) {
 
     let conv_id = store::get_conv_id(&sess);
     let restricted_sess = config::is_restricted_session(&sess);
+    let mem_enabled = r.memory_enabled;
+    let mem_scope = if restricted_sess { "study" } else { "full" };
+    let mem_surface: &'static str = if sess == "note" || sess.starts_with("note") {
+        "agydesk_note"
+    } else if restricted_sess {
+        "agydesk_study"
+    } else {
+        "agydesk_ai"
+    };
     let sources_c = r.sources.clone();
     let active_c = r.active_note.clone();
     let images_c = r.images.clone();
     let query_c = r.text.clone();
-    let (raw_src_ctx, img_paths, raw_mem_ctx) = tokio::task::spawn_blocking(move || {
+    let sess_c = sess.clone();
+    let (raw_src_ctx, img_paths, mem_res_opt) = tokio::task::spawn_blocking(move || {
         let sc = vault::build_context_from_sources(&sources_c, active_c.as_deref());
         let imgs = vault::resolve_chat_images(&images_c);
-        let mc = if restricted_sess {
-            memory_graph::query_memory_context(&query_c, active_c.as_deref(), 1400)
+        let mres = if mem_enabled {
+            Some(memory_graph::query_memory_adaptive(
+                &query_c,
+                active_c.as_deref(),
+                Some(&sess_c),
+                mem_scope,
+                mem_surface,
+                1400,
+                &std::collections::HashSet::new(),
+                false,
+                1.75,
+            ))
         } else {
-            String::new()
+            None
         };
-        (sc, imgs, mc)
+        (sc, imgs, mres)
     })
     .await
-    .unwrap_or_default();
+    .unwrap_or_else(|_| (String::new(), Vec::new(), None));
+    let raw_mem_ctx = mem_res_opt
+        .as_ref()
+        .filter(|m| m.gate_open)
+        .map(|m| m.context.clone())
+        .unwrap_or_default();
 
     // Token guard: skip resending identical source context when continuing an existing conversation.
     let src_ctx = if raw_src_ctx.is_empty() {
@@ -1747,9 +1791,75 @@ async fn run_job(st: AppState, r: RunReq, mut dec: router::Decision) {
         if unchanged {
             String::new()
         } else {
+            if let Some(ref mres) = mem_res_opt {
+                if mres.gate_open {
+                    st.emit(
+                        "memory_hit",
+                        json!({
+                            "session": sess,
+                            "surface": mem_surface,
+                            "chars": mres.chars,
+                            "est_tokens": mres.est_tokens,
+                            "latency_ms": mres.latency_ms,
+                            "top_score": mres.top_score,
+                            "nodes": mres.fired_nodes,
+                            "memories": mres.memories,
+                            "pinned": mres.pinned
+                        }),
+                    );
+                }
+            }
             raw_mem_ctx
         }
     };
+    if let Some(ref mres) = mem_res_opt {
+        if !mres.gate_open && mres.decision_zone == "gray_zone" && !mres.suggestions.is_empty() {
+            st.emit(
+                "memory_suggest",
+                json!({
+                    "session": sess,
+                    "surface": mem_surface,
+                    "top_score": mres.top_score,
+                    "threshold": mres.effective_threshold,
+                    "suggestions": mres.suggestions
+                }),
+            );
+        }
+        let q_prev: String = r.text.trim().chars().take(64).collect();
+        let top_n = mres
+            .fired_nodes
+            .first()
+            .and_then(|n| n.get("title").and_then(|v| v.as_str()))
+            .unwrap_or("")
+            .to_string();
+        let (g_open, e_tok, s_reason) = if !mres.gate_open {
+            let sr = if mres.decision_zone == "gray_zone" {
+                "gray_zone"
+            } else {
+                "below_threshold"
+            };
+            (false, 0usize, sr)
+        } else if mem_ctx.is_empty() {
+            (false, 0usize, "dedup")
+        } else {
+            (true, mres.est_tokens, "ok")
+        };
+        let ts_now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        memory_graph::log_telemetry_event(&memory_graph::TelemetryEvent {
+            ts: ts_now,
+            source: "agydesk".into(),
+            query_preview: q_prev,
+            gate_open: g_open,
+            top_score: mres.top_score,
+            est_tokens: e_tok,
+            latency_ms: mres.latency_ms,
+            top_node: top_n,
+            skip_reason: s_reason.into(),
+        });
+    }
 
     let img_ctx = vault::build_image_prompt_block(&img_paths);
     let trimmed_req = r.text.trim();
@@ -1874,13 +1984,42 @@ async fn run_job(st: AppState, r: RunReq, mut dec: router::Decision) {
             }
             if real {
                 store::record_usage(&dec.provider, tokens, true);
-                if restricted_sess {
+                if mem_enabled {
                     let s_m = sess.clone();
                     let u_m = user_text.clone();
                     let a_m = text.clone();
                     let n_m = r.active_note.clone();
+                    let turn_scope = if restricted_sess {
+                        "study"
+                    } else if n_m.is_some() {
+                        "global"
+                    } else {
+                        "project"
+                    };
+                    let ov_pack = if !mem_ctx.is_empty() {
+                        mem_res_opt.as_ref().filter(|m| m.gate_open).map(|m| {
+                            (m.fired_nodes.clone(), m.memories.clone(), m.pinned.clone())
+                        })
+                    } else {
+                        None
+                    };
                     std::thread::spawn(move || {
-                        memory_graph::record_turn_memory(&s_m, &u_m, &a_m, n_m.as_deref());
+                        memory_graph::record_turn_memory_scoped(
+                            &s_m,
+                            turn_scope,
+                            &u_m,
+                            &a_m,
+                            n_m.as_deref(),
+                        );
+                        if let Some((ov_nodes, ov_mems, ov_pins)) = ov_pack {
+                            let _ = memory_graph::record_reply_overlap(
+                                mem_surface,
+                                &a_m,
+                                &ov_nodes,
+                                &ov_mems,
+                                &ov_pins,
+                            );
+                        }
                     });
                 }
             }
@@ -2596,6 +2735,44 @@ struct MemoryQueryParams {
     q: String,
     #[serde(default)]
     active: Option<String>,
+    #[serde(default)]
+    scope: Option<String>,
+    #[serde(default)]
+    threshold: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct MemoryDoctorParams {
+    #[serde(default)]
+    prune: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct MemoryPinReq {
+    #[serde(default)]
+    scope: String,
+    topic: String,
+    content: String,
+    #[serde(default)]
+    tags: String,
+    #[serde(default = "default_true")]
+    write_md: bool,
+}
+
+#[derive(Deserialize)]
+struct MemoryDeleteReq {
+    kind: String,
+    id: i64,
+}
+
+#[derive(Deserialize)]
+struct MemoryBlockReq {
+    kind: String,
+    key: String,
+    #[serde(default)]
+    reason: String,
+    #[serde(default = "default_true")]
+    add: bool,
 }
 
 async fn memory_stats_ep() -> Json<Value> {
@@ -2611,12 +2788,175 @@ async fn memory_reindex_ep() -> Json<Value> {
 }
 
 async fn memory_query_ep(Query(p): Query<MemoryQueryParams>) -> Json<Value> {
+    let scope = p.scope.unwrap_or_else(|| "full".to_string());
+    let thresh = p.threshold.unwrap_or(1.65);
     let res = tokio::task::spawn_blocking(move || {
-        memory_graph::debug_query(&p.q, p.active.as_deref())
+        memory_graph::debug_query_scoped(&p.q, p.active.as_deref(), &scope, thresh)
     })
     .await
     .unwrap_or_else(|e| json!({ "ok": false, "error": e.to_string() }));
     Json(res)
+}
+
+async fn memory_doctor_ep(Query(p): Query<MemoryDoctorParams>) -> Json<Value> {
+    let prune = matches!(p.prune.as_deref(), Some("1") | Some("true"));
+    let res = tokio::task::spawn_blocking(move || memory_graph::run_doctor(prune))
+        .await
+        .unwrap_or_else(|e| json!({ "ok": false, "error": e.to_string() }));
+    Json(res)
+}
+
+async fn memory_recent_ep() -> Json<Value> {
+    let res = tokio::task::spawn_blocking(|| memory_graph::list_recent_memories(40))
+        .await
+        .unwrap_or_else(|_| json!({ "pinned": [], "sessions": [], "blocklist": [] }));
+    Json(res)
+}
+
+async fn memory_pin_ep(Json(req): Json<MemoryPinReq>) -> Json<Value> {
+    let res = tokio::task::spawn_blocking(move || {
+        memory_graph::pin_memory(&req.scope, &req.topic, &req.content, &req.tags, req.write_md)
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    match res {
+        Ok(v) => Json(v),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn memory_delete_ep(Json(req): Json<MemoryDeleteReq>) -> Json<Value> {
+    let res = tokio::task::spawn_blocking(move || {
+        memory_graph::delete_memory_item(&req.kind, req.id)
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    match res {
+        Ok(deleted) => Json(json!({ "ok": true, "deleted": deleted })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn memory_block_ep(Json(req): Json<MemoryBlockReq>) -> Json<Value> {
+    let res = tokio::task::spawn_blocking(move || {
+        memory_graph::set_blocklist(&req.kind, &req.key, &req.reason, req.add)
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    match res {
+        Ok(v) => Json(v),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+#[derive(Deserialize)]
+struct MemoryTelemetryActionReq {
+    action: String,
+}
+
+async fn memory_telemetry_get_ep() -> Json<Value> {
+    let res = tokio::task::spawn_blocking(|| memory_graph::get_telemetry_report(40))
+        .await
+        .unwrap_or_else(|e| json!({ "ok": false, "error": e.to_string() }));
+    Json(res)
+}
+
+async fn memory_telemetry_post_ep(Json(req): Json<MemoryTelemetryActionReq>) -> Json<Value> {
+    let res = tokio::task::spawn_blocking(move || match req.action.as_str() {
+        "on" => match memory_graph::set_telemetry_enabled(true) {
+            Ok(en) => json!({ "ok": true, "enabled": en }),
+            Err(e) => json!({ "ok": false, "error": e }),
+        },
+        "off" => match memory_graph::set_telemetry_enabled(false) {
+            Ok(en) => json!({ "ok": true, "enabled": en }),
+            Err(e) => json!({ "ok": false, "error": e }),
+        },
+        "clear" => match memory_graph::clear_telemetry() {
+            Ok(()) => json!({ "ok": true, "cleared": true }),
+            Err(e) => json!({ "ok": false, "error": e }),
+        },
+        _ => json!({ "ok": false, "error": "Geçersiz action" }),
+    })
+    .await
+    .unwrap_or_else(|e| json!({ "ok": false, "error": e.to_string() }));
+    Json(res)
+}
+
+async fn memory_restore_ep() -> Json<Value> {
+    let res = tokio::task::spawn_blocking(memory_graph::restore_curated_backup)
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r);
+    match res {
+        Ok(v) => Json(v),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+#[derive(Deserialize)]
+struct MemoryFeedbackReq {
+    #[serde(default)]
+    surface: String,
+    #[serde(default)]
+    area: String,
+    #[serde(default)]
+    concept: String,
+    item_kind: String,
+    item_key: String,
+    signal: String,
+    #[serde(default)]
+    reason: String,
+}
+
+#[derive(Deserialize)]
+struct MemoryAdaptActionReq {
+    #[serde(default)]
+    action: String,
+}
+
+async fn memory_feedback_ep(Json(req): Json<MemoryFeedbackReq>) -> Json<Value> {
+    let res = tokio::task::spawn_blocking(move || {
+        memory_graph::apply_feedback(
+            &req.surface,
+            &req.area,
+            &req.concept,
+            &req.item_kind,
+            &req.item_key,
+            &req.signal,
+            &req.reason,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    match res {
+        Ok(v) => Json(v),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn memory_adapt_get_ep() -> Json<Value> {
+    let res = tokio::task::spawn_blocking(memory_graph::get_adaptive_report)
+        .await
+        .unwrap_or_else(|e| json!({ "ok": false, "error": e.to_string() }));
+    Json(res)
+}
+
+async fn memory_adapt_post_ep(Json(req): Json<MemoryAdaptActionReq>) -> Json<Value> {
+    let res = tokio::task::spawn_blocking(move || match req.action.as_str() {
+        "reset" => memory_graph::reset_adaptive_params(),
+        _ => Err("Geçersiz action".to_string()),
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    match res {
+        Ok(v) => Json(v),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
 }
 
 #[derive(Deserialize)]
@@ -3202,6 +3542,7 @@ enum WinCmd {
     Detach(DetachReq),
     SetTitle(String),
     SyncDisplay,
+    FinishSetup,
 }
 
 #[cfg(target_os = "windows")]
@@ -3430,6 +3771,11 @@ fn run_native_window() {
 
     let detach_cli = parse_detach_cli_args();
     let is_detached = detach_cli.is_some();
+    let onboarding_done = store::get_ui_state()
+        .get("onboarding_done")
+        .and_then(|v| v.as_str())
+        == Some("1");
+    let mut in_setup_mode = !is_detached && !onboarding_done;
 
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -3442,6 +3788,8 @@ fn run_native_window() {
             percent_encode_query(&req.tab),
             percent_encode_query(&req.token)
         )
+    } else if in_setup_mode {
+        format!("http://127.0.0.1:8780/?v={}&setup=1", ts)
     } else {
         format!("http://127.0.0.1:8780/?v={}", ts)
     };
@@ -3474,13 +3822,23 @@ fn run_native_window() {
         }
     }
 
+    let (init_w, init_h, init_x, init_y, init_max, init_title) = if in_setup_mode {
+        let sw_c = 720.0_f64.min((sw - 40.0).max(560.0));
+        let sh_c = 620.0_f64.min((sh - 60.0).max(480.0));
+        let sx_c = ((sw - sw_c) / 2.0).max(16.0);
+        let sy_c = ((sh - sh_c) / 2.0).max(16.0);
+        (sw_c, sh_c, sx_c, sy_c, false, "AgyDesk — Kurulum")
+    } else {
+        (bounds.w, bounds.h, bounds.x, bounds.y, bounds.max, "AgyDesk — EEM Çalışma İstasyonu")
+    };
+
     let window = WindowBuilder::new()
-        .with_title("AgyDesk — EEM Çalışma İstasyonu")
+        .with_title(init_title)
         .with_decorations(false)
         .with_undecorated_shadow(true)
-        .with_inner_size(LogicalSize::new(bounds.w, bounds.h))
-        .with_position(LogicalPosition::new(bounds.x, bounds.y))
-        .with_maximized(bounds.max)
+        .with_inner_size(LogicalSize::new(init_w, init_h))
+        .with_position(LogicalPosition::new(init_x, init_y))
+        .with_maximized(init_max)
         .with_window_icon(load_window_icon())
         .build(&event_loop)
         .expect("Win32 penceresi oluşturulamadı");
@@ -3504,6 +3862,7 @@ fn run_native_window() {
                 "max" => Some(WinCmd::ToggleMaximize),
                 "close" => Some(WinCmd::Close),
                 "sync_display" => Some(WinCmd::SyncDisplay),
+                "finish_setup" => Some(WinCmd::FinishSetup),
                 _ => None,
             };
             if let Some(c) = cmd {
@@ -3604,6 +3963,21 @@ fn run_native_window() {
                 WinCmd::SyncDisplay => {
                     push_display(true, &mut last_hmon, &webview_opt, window.hwnd());
                 }
+                WinCmd::FinishSetup => {
+                    let mut map = serde_json::Map::new();
+                    map.insert("onboarding_done".to_string(), Value::String("1".to_string()));
+                    store::set_ui_state(&map);
+                    if in_setup_mode {
+                        in_setup_mode = false;
+                        window.set_title("AgyDesk — EEM Çalışma İstasyonu");
+                        window.set_inner_size(LogicalSize::new(bounds.w, bounds.h));
+                        window.set_outer_position(LogicalPosition::new(bounds.x, bounds.y));
+                        if bounds.max {
+                            window.set_maximized(true);
+                        }
+                        push_display(true, &mut last_hmon, &webview_opt, window.hwnd());
+                    }
+                }
                 WinCmd::Drag => {
                     let _ = window.drag_window();
                 }
@@ -3613,15 +3987,21 @@ fn run_native_window() {
                 WinCmd::ToggleMaximize => {
                     let next_max = !window.is_maximized();
                     window.set_maximized(next_max);
-                    bounds.max = next_max;
-                    if !is_detached {
-                        save_win_bounds(&bounds);
+                    if !in_setup_mode {
+                        bounds.max = next_max;
+                        if !is_detached {
+                            save_win_bounds(&bounds);
+                        }
                     }
                 }
                 WinCmd::Close => {
-                    bounds.max = window.is_maximized();
+                    if !in_setup_mode {
+                        bounds.max = window.is_maximized();
+                    }
                     if !is_detached {
-                        save_win_bounds(&bounds);
+                        if !in_setup_mode {
+                            save_win_bounds(&bounds);
+                        }
                         providers::kill_all_procs();
                     }
                     drop(webview_opt.take());
@@ -3662,7 +4042,7 @@ fn run_native_window() {
                 event: WindowEvent::Resized(sz),
                 ..
             } => {
-                if !window.is_maximized() {
+                if !in_setup_mode && !window.is_maximized() {
                     let ls = sz.to_logical::<f64>(window.scale_factor());
                     if ls.width >= 400.0 && ls.height >= 300.0 {
                         bounds.w = ls.width;
@@ -3674,7 +4054,7 @@ fn run_native_window() {
                 event: WindowEvent::Moved(pos),
                 ..
             } => {
-                if !window.is_maximized() {
+                if !in_setup_mode && !window.is_maximized() {
                     let lp = pos.to_logical::<f64>(window.scale_factor());
                     if lp.x > -10000.0 && lp.y > -10000.0 {
                         bounds.x = lp.x;
@@ -3693,9 +4073,13 @@ fn run_native_window() {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                bounds.max = window.is_maximized();
+                if !in_setup_mode {
+                    bounds.max = window.is_maximized();
+                }
                 if !is_detached {
-                    save_win_bounds(&bounds);
+                    if !in_setup_mode {
+                        save_win_bounds(&bounds);
+                    }
                     providers::kill_all_procs();
                 }
                 drop(webview_opt.take());
@@ -3826,6 +4210,15 @@ fn build_router() -> Router {
         .route("/api/memory/stats", get(memory_stats_ep))
         .route("/api/memory/reindex", post(memory_reindex_ep))
         .route("/api/memory/query", get(memory_query_ep))
+        .route("/api/memory/doctor", get(memory_doctor_ep))
+        .route("/api/memory/recent", get(memory_recent_ep))
+        .route("/api/memory/pin", post(memory_pin_ep))
+        .route("/api/memory/delete", post(memory_delete_ep))
+        .route("/api/memory/block", post(memory_block_ep))
+        .route("/api/memory/telemetry", get(memory_telemetry_get_ep).post(memory_telemetry_post_ep))
+        .route("/api/memory/feedback", post(memory_feedback_ep))
+        .route("/api/memory/adapt", get(memory_adapt_get_ep).post(memory_adapt_post_ep))
+        .route("/api/memory/restore", post(memory_restore_ep))
         .fallback_service(ServeDir::new(frontend_dir).append_index_html_on_directories(true))
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
         .layer(middleware::from_fn(no_cache_mw))

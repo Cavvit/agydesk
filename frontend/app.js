@@ -5775,6 +5775,94 @@ function toggleGemModelMenu(btn,sid,showMode=true){
     document.addEventListener('keydown',onKey);
   },0);
 }
+let memoryEnabled=true;
+try{ memoryEnabled=localStorage.getItem('agydesk_memory_enabled')!=='0'; }catch(e){}
+function syncMemoryTogglePills(){
+  $$('.mem-toggle').forEach(btn=>{
+    btn.classList.toggle('on',memoryEnabled);
+    btn.title=memoryEnabled
+      ?'İkinci Beyin Hafızası AÇIK (Tıkla: Kapatıp 0 token harca)'
+      :'İkinci Beyin Hafızası KAPALI (Tıkla: Aç)';
+  });
+}
+function toggleMemoryEnabled(e){
+  if(e) e.stopPropagation();
+  memoryEnabled=!memoryEnabled;
+  try{ localStorage.setItem('agydesk_memory_enabled',memoryEnabled?'1':'0'); }catch(err){}
+  syncMemoryTogglePills();
+  toast(memoryEnabled?'🧠 İkinci Beyin hafızası açıldı':'🧠 İkinci Beyin hafızası kapatıldı (0 hafıza tokenı)');
+}
+function openNoteFromMem(rel,title){
+  closeMemoryModal();
+  if(typeof openDocInTab==='function') openDocInTab(rel,title||rel.split('/').pop());
+}
+function encodeMemFbAttr(obj){
+  return encodeURIComponent(JSON.stringify(obj||{}));
+}
+async function sendMemFeedbackEl(ev, el, signal, openAfter){
+  if(ev) ev.stopPropagation();
+  let p={};
+  try{ p=JSON.parse(decodeURIComponent(el.dataset.fb||'')); }catch(_){}
+  p.signal=signal;
+  try{
+    const r=await api('/api/memory/feedback', p);
+    const wrap=el.closest('.mem-chip-wrap, .mem-sug-item');
+    if(wrap){
+      if(signal==='reject'){
+        wrap.classList.add('mem-chip-rejected');
+        if(wrap.classList.contains('mem-sug-item')) wrap.style.display='none';
+      }else{
+        wrap.classList.add('mem-sug-confirmed');
+        el.disabled=true;
+      }
+    }
+    const autoTxt=r&&r.auto_action?(r.auto_action==='pair_blocked'?' (çift otomatik bloklandı)':' (otomatik ayıklandı)'):'';
+    toast(signal==='reject'?`✓ İlgisiz işaretlendi${autoTxt}`:'✓ Onaylandı · bağ güçlendi');
+    if(openAfter&&p.item_kind==='node'&&p.item_key&&typeof openDocInTab==='function'){
+      openDocInTab(p.item_key, p.title||p.item_key.split('/').pop());
+    }else if(openAfter&&p.item_kind==='pin'){
+      openMemoryModal('recent');
+    }
+  }catch(e){ toast('⚠ '+e.message); }
+}
+function renderMemoryHitChipsHtml(mh){
+  if(!mh||(!Array.isArray(mh.nodes)&&!Array.isArray(mh.memories)&&!Array.isArray(mh.pinned))) return '';
+  const nodes=Array.isArray(mh.nodes)?mh.nodes:[];
+  const mems=Array.isArray(mh.memories)?mh.memories:[];
+  const pins=Array.isArray(mh.pinned)?mh.pinned:[];
+  const total=nodes.length+mems.length+pins.length;
+  if(!total) return '';
+  const surf=mh.surface||'agydesk_ai';
+  const chips=[];
+  pins.forEach(p=>{
+    const fb=encodeMemFbAttr({surface:surf,area:p.scope||'',concept:'',item_kind:'pin',item_key:String(p.id||p.topic||''),reason:'chip'});
+    chips.push(`<span class="mem-chip-wrap"><span class="mem-chip" onclick="openMemoryModal('recent')" title="Kalıcı hafıza">📌 ${escHtml(p.topic||'Kalıcı')}</span><button type="button" class="mem-chip-x" data-fb="${fb}" onclick="sendMemFeedbackEl(event,this,'reject',false)" title="Bu kalıcı hafıza konuyla ilgisizdi">×</button></span>`);
+  });
+  nodes.forEach(n=>{
+    const r=escAttr(n.path||''), t=escAttr(n.title||'Not');
+    const hopTag=n.hop>0?`<small style="opacity:.7">${n.hop}·</small>`:'';
+    const rsn=n.hop>=2?'hop2':((nodes[0]&&nodes[0].path&&nodes[0].path!==n.path&&n.domain!==nodes[0].domain)?`pair:${nodes[0].path}::${n.path}`:'chip');
+    const fb=encodeMemFbAttr({surface:surf,area:n.domain||'',concept:n.via||'',item_kind:'node',item_key:n.path||'',reason:rsn});
+    chips.push(`<span class="mem-chip-wrap"><button type="button" class="mem-chip" onclick="openNoteFromMem('${r}','${t}')" title="${escAttr(n.path||'')} (skor ${n.score||0})">🔗 ${hopTag}${escHtml(n.title||n.path)}</button><button type="button" class="mem-chip-x" data-fb="${fb}" onclick="sendMemFeedbackEl(event,this,'reject',false)" title="Bu not konuyla ilgisizdi">×</button></span>`);
+  });
+  mems.forEach(m=>{
+    const fb=encodeMemFbAttr({surface:surf,area:'',concept:'',item_kind:'mem',item_key:String(m.id||''),reason:'chip'});
+    chips.push(`<span class="mem-chip-wrap"><span class="mem-chip" onclick="openMemoryModal('recent')" title="${escAttr(m.summary||'')}">💬 ${escHtml(m.session||'Geçmiş')}</span><button type="button" class="mem-chip-x" data-fb="${fb}" onclick="sendMemFeedbackEl(event,this,'reject',false)" title="Bu geçmiş konuşma ilgisizdi">×</button></span>`);
+  });
+  return `<div class="mem-chip-bar" title="Bu yanıtta modele verilen hafıza bağlamı (× ilgisiz bildir)"><span>🧠 ~${mh.est_tokens||0} tok · ${mh.latency_ms||0} ms</span>${chips.join('')}</div>`;
+}
+function renderMemorySuggestHtml(ms){
+  if(!ms||!Array.isArray(ms.suggestions)||!ms.suggestions.length) return '';
+  const surf=ms.surface||'agydesk_ai';
+  const items=ms.suggestions.slice(0,2).map(sg=>{
+    const rsn=sg.hop>=2?'hop2':(sg.reason||'gray_zone');
+    const fb=encodeMemFbAttr({surface:surf,area:sg.area||'',concept:sg.via||'',item_kind:sg.kind||'node',item_key:sg.key||sg.path||'',title:sg.title||'',reason:rsn});
+    const openFn=sg.kind==='pin'?"openMemoryModal('recent')":`openNoteFromMem('${escAttr(sg.path||'')}','${escAttr(sg.title||'Not')}')`;
+    const tag=sg.reason==='conflict'?'⚖ çakışma':'❓ gri bölge';
+    return `<span class="mem-sug-item"><button type="button" class="mem-chip" onclick="${openFn}" title="${escAttr(sg.path||sg.area||'')} · skor ${sg.score||0} (${tag})">${sg.kind==='pin'?'📌':'📄'} ${escHtml(sg.title||sg.key)}</button><button type="button" class="mem-sug-btn ok" data-fb="${fb}" onclick="sendMemFeedbackEl(event,this,'confirm',true)" title="İlgili bağlam — onayla ve aç">Evet ✓</button><button type="button" class="mem-sug-btn no" data-fb="${fb}" onclick="sendMemFeedbackEl(event,this,'reject',false)" title="İlgisiz — zayıflat">İlgisiz ×</button></span>`;
+  }).join('');
+  return `<div class="mem-suggest-bar" title="Eşik altı belirsiz öneri (ekstra token yakmaz)"><span>🧭 İlgili bağlam mı?</span>${items}</div>`;
+}
 function gemComposerHtml(opts){
   const sid=escAttr(opts.sessId);
   const cls='gem-box'+(opts.compact?' exp gem-compact':'');
@@ -5788,6 +5876,7 @@ function gemComposerHtml(opts){
     <button class="gem-ic gem-plus" type="button" title="Ekle: Görsel, Skill veya Bağlam" onclick="toggleGemPlusMenu(this,'${sid}','${opts.inputId}')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
     <div class="gem-right">
       ${effControl}
+      <button class="gem-ic mem-toggle${memoryEnabled?' on':''}" type="button" title="İkinci Beyin Hafızası (açık/kapalı)" onclick="toggleMemoryEnabled(event)">🧠</button>
       <button class="gem-ic gem-mic" type="button" title="Sesle yaz (Türkçe dikte)" onclick="toggleGemMic(this,'${opts.inputId}')"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v4M8 21h8"/></svg></button>
       <button class="gem-send" id="${opts.sendId}" type="button" title="Gönder (Enter)"><svg class="ic-up" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg><svg class="ic-stop" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" style="display:none"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg></button>
     </div>
@@ -6492,6 +6581,7 @@ async function aiSend(id,text,skill,ok,resume,explicitImgs,extraOpts){
       approved:!!ok,
       sources:reqSources,
       active_note:actNote,
+      memory_enabled:memoryEnabled,
       force_provider:(extraOpts&&extraOpts.force_provider)||(curModelPref!=='auto'?curModelPref:null),
       win_id:WIN_ID
     });
@@ -6738,6 +6828,12 @@ function startEvents(){
       s.step=d.step;
       if(!updateChatStepInPlace(d.session,d.step)) aiRefresh(d.session);
     }
+    else if(d.event==='memory_hit'&&s){
+      s._lastMemHit=d;
+    }
+    else if(d.event==='memory_suggest'&&s){
+      s._lastMemSuggest=d;
+    }
     else if(d.event==='guard_approval'){
       const isShell=d.root_key==='shell';
       const isBrowser=d.root_key==='browser';
@@ -6774,7 +6870,10 @@ function startEvents(){
       const tok=d.tokens?`<span class="chip">${d.tokens} token</span>`:'';
       const badge=d.real?(r.provider==='local'?'':'<span class="chip c">agy CLI</span>'):'<span class="chip">Yerel</span>';
       const printBtn=`<button class="hb" style="padding:1px 7px;font-size:10.5px" onclick="window.print()" title="Canon G3080 A4 Çift Yüz Renkli Yazdır">🖨 Yazdır</button>`;
-      const h=`${safe}<div class="route"><span class="chip ${c}">${r.label}</span>${effChip}<span>${r.reason}</span>${badge}${tok}${printBtn}</div>`;
+      const memHtml=renderMemoryHitChipsHtml(s._lastMemHit)+renderMemorySuggestHtml(s._lastMemSuggest);
+      s._lastMemHit=null;
+      s._lastMemSuggest=null;
+      const h=`${safe}<div class="route"><span class="chip ${c}">${r.label}</span>${effChip}<span>${r.reason}</span>${badge}${tok}${printBtn}</div>${memHtml}`;
       s.msgs.push({w:'a',h,raw:d.reply});
       s._scrollToLastReply=true;
       if(isStudySessId(d.session)&&studioPendingTitle){ studioAdd(studioPendingTitle,d.reply,safe,getStudyKasaKey(d.session)); studioPendingTitle=null; }
@@ -16916,12 +17015,22 @@ function openExternalUrl(url){
     .catch(()=>window.open(url,'_blank','noopener'));
 }
 
+const _isSetupLaunch = new URLSearchParams(location.search).get('setup') === '1';
+if(_isSetupLaunch) document.body.classList.add('setup-mode');
+
 function closeOnboardModal(markDone=false){
-  if(markDone){
+  const inSetup=document.body.classList.contains('setup-mode');
+  if(markDone || inSetup){
     saveObProfile();
     try{ localStorage.setItem(OB_DONE_KEY,'1'); }catch(e){}
+    fetch('/api/ui_state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({onboarding_done:'1'})}).catch(()=>{});
   }
   $('#onboardModal')?.classList.remove('show');
+  if(inSetup){
+    document.body.classList.remove('setup-mode');
+    try{ history.replaceState(null,'',location.pathname); }catch(e){}
+    try{ window.ipc?.postMessage('finish_setup'); }catch(e){}
+  }
 }
 
 function openUpdateModal(customInfo=null){
@@ -16981,15 +17090,15 @@ function copyAgyInstallCmd(){
 }
 
 async function triggerOneClickAgyInstall(){
-  if(_obSimMode!=='live'){
-    if(typeof toast==='function') toast('Test simülasyonundasınız — Gerçek kurulum için "Gerçek Sistem" seçin');
-    return;
-  }
   try{
     const r=await fetch('/api/system/install-agy',{method:'POST'});
+    if(!r.ok){
+      if(typeof toast==='function') toast('Güncel AgyDesk.exe gerekli (HTTP '+r.status+')');
+      return;
+    }
     const d=await r.json();
     if(d && d.ok){
-      if(typeof toast==='function') toast('PowerShell kurulum penceresi açıldı — bitince "Tekrar Kontrol Et"e basın');
+      if(typeof toast==='function') toast('Terminal komut hazır şekilde açıldı — sadece Enter\'a basın');
     }else{
       if(typeof toast==='function') toast('Kurulum penceresi açılamadı: '+(d?.error||'Bilinmeyen hata'));
     }
@@ -17160,12 +17269,12 @@ function renderOnboardingModal(){
           </div>
           ${cliOk
             ? `<p class="ob-step-desc">Harika! Bilgisayarında <code>agy</code> bulundu. AI sohbeti ve belge analizi için motor hazır.</p>`
-            : `<p class="ob-step-desc">Terminal bilmene gerek yok. Tek tıkla kurulumu başlat — açılan pencere bitince kapatıp <b>Tekrar Kontrol Et</b>'e bas.</p>
+            : `<p class="ob-step-desc">Kopyala-yapıştır yok. Butona basınca PowerShell komut hazır şekilde açılır — sana sadece <b>Enter</b>'a basmak kalır. Bitince <b>Tekrar Kontrol Et</b>'e tıkla.</p>
                <div class="ob-actions">
-                 <button type="button" class="ob-btn pri" onclick="triggerOneClickAgyInstall()">⚡ Tek Tıkla PowerShell'de Kur</button>
+                 <button type="button" class="ob-btn pri" onclick="triggerOneClickAgyInstall()">⚡ Terminali Aç (Sadece Enter'a Bas)</button>
                  <button type="button" class="ob-btn" onclick="refreshOnboardingStatus()">🔄 Tekrar Kontrol Et</button>
                </div>
-               <div class="ob-cmd-box"><code>${_obEsc(AGY_INSTALL_CMD)}</code><button type="button" class="ob-copy" onclick="copyAgyInstallCmd()">Kopyala</button></div>`
+               <details class="ob-manual-cmd"><summary>Manuel komutu göster</summary><div class="ob-cmd-box"><code>${_obEsc(AGY_INSTALL_CMD)}</code><button type="button" class="ob-copy" onclick="copyAgyInstallCmd()">Kopyala</button></div></details>`
           }
         </div>
 
@@ -17245,13 +17354,17 @@ function renderOnboardingModal(){
       </div>`;
   }
 
+  const inSetup=document.body.classList.contains('setup-mode');
   box.innerHTML=`
-    <div class="ob-head">
+    <div class="ob-head" ${inSetup?`onmousedown="if(!event.target.closest('button'))try{window.ipc?.postMessage('drag')}catch(e){}"`:''}>
       <div>
         <h3 class="ob-title">👋 AgyDesk'e Hoş Geldin${_obStep>0?nameGreet:''} <span class="ob-badge mut">v${_obEsc(st.version||_appVersion)}</span></h3>
         <p class="ob-sub">2 dakikada sana göre ayarlayalım — istersen her adımı tek tıkla geçebilirsin.</p>
       </div>
-      <button type="button" class="ob-close" onclick="closeOnboardModal(true)" title="Kapat ve Geç">✕</button>
+      <div class="ob-win-btns">
+        ${inSetup?`<button type="button" class="ob-close" onclick="try{window.ipc?.postMessage('min')}catch(e){}" title="Küçült">—</button>`:''}
+        <button type="button" class="ob-close" onclick="closeOnboardModal(true)" title="Kapat ve AgyDesk'e Geç">✕</button>
+      </div>
     </div>
 
     <div class="ob-prog">
@@ -17300,28 +17413,40 @@ async function openOnboardingModal(simMode='live',startStep=0){
 function initOnboardingAndUpdates(){
   const bg=$('#onboardModal');
   if(bg){
-    bg.addEventListener('click',e=>{ if(e.target===bg) closeOnboardModal(_obModalMode==='onboard'); });
+    bg.addEventListener('click',e=>{ if(e.target===bg && !document.body.classList.contains('setup-mode')) closeOnboardModal(_obModalMode==='onboard'); });
   }
-  setTimeout(async ()=>{
-    const st=await refreshOnboardingStatus();
-    let seen=false;
-    try{ seen=localStorage.getItem(OB_DONE_KEY)==='1'; }catch(e){}
-    const qp=new URLSearchParams(location.search);
-    const forceOb=qp.get('onboarding');
-    if(forceOb){
-      openOnboardingModal(forceOb==='1'?'live':forceOb,0);
-    } else if(!seen || (st && !st.agy_installed)){
-      _obStep=seen?1:0;
+  const qp=new URLSearchParams(location.search);
+  const forceOb=qp.get('onboarding');
+  if(_isSetupLaunch){
+    _obStep=0;
+    renderOnboardingModal();
+    refreshOnboardingStatus().then(()=>{ if(document.body.classList.contains('setup-mode')) renderOnboardingModal(); });
+  } else if(forceOb){
+    setTimeout(()=>openOnboardingModal(forceOb==='1'?'live':forceOb,0),400);
+  } else if(!window.ipc){
+    setTimeout(async ()=>{
+      let seen=false;
+      try{ seen=localStorage.getItem(OB_DONE_KEY)==='1'; }catch(e){}
+      if(seen) return;
+      try{
+        const ui=await fetch('/api/ui_state').then(r=>r.ok?r.json():null);
+        if(ui && ui.onboarding_done==='1'){
+          try{ localStorage.setItem(OB_DONE_KEY,'1'); }catch(e){}
+          return;
+        }
+      }catch(e){}
+      await refreshOnboardingStatus();
+      _obStep=0;
       renderOnboardingModal();
-    }
-  },900);
+    },600);
+  }
   setTimeout(()=>checkAppUpdates(false),5500);
 }
 
 /* ---------- Başlat (Son açık sekmeleri geri yükle; yoksa Kasalar ana ekranı) ---------- */
 hydrateVaultSummaryCache();
 initMainScrollTracking();
-initThemes(); initTextPrefs(); initSmoothScroll(); initRailDrag(); initAppClock(); initAppBattery(); initMediaHub(); initPomoPop(); initGcalPomo(); initNoteContextMenu(); syncEffortSelects(); syncAllGemBoxes(); initOnboardingAndUpdates();
+initThemes(); initTextPrefs(); initSmoothScroll(); initRailDrag(); initAppClock(); initAppBattery(); initMediaHub(); initPomoPop(); initGcalPomo(); initNoteContextMenu(); syncEffortSelects(); syncAllGemBoxes(); syncMemoryTogglePills(); initOnboardingAndUpdates();
 let _bootFresh=false; try{ _bootFresh=!sessionStorage.getItem(TAB_STORE_KEY)&&!new URLSearchParams(location.search).get('detach_tab'); }catch(e){}
 if(!restoreSessionTabs()){
   _restoringSession=true;
@@ -17353,3 +17478,271 @@ hydrateUiState();
 loadCalEvents(false).then(()=>renderTabs());
 if(isAI(active)||active==='studychat') loadChats();
 else _bootSummaryP.finally(()=>{ setTimeout(()=>loadChats(),120); });
+
+/* ---------- İkinci Beyin / Sinaptik Hafıza Grafı & Doktor Modalı ---------- */
+let _memModalTab='search';
+let _memLastQuery='';
+function closeMemoryModal(){
+  const bg=$('#memModal'); if(bg) bg.classList.remove('open');
+}
+async function openMemoryModal(tab){
+  if(tab) _memModalTab=tab;
+  const bg=$('#memModal'), box=$('#memModalBox');
+  if(!bg||!box) return;
+  bg.onclick=e=>{ if(e.target===bg) closeMemoryModal(); };
+  bg.classList.add('open');
+  await renderMemoryModal();
+}
+async function renderMemoryModal(){
+  const box=$('#memModalBox'); if(!box) return;
+  let stats={nodes:0,edges:0,session_memories:0,pinned_memories:0,blocklist_count:0};
+  try{ stats=await api('/api/memory/stats'); }catch(_){}
+  box.innerHTML=`
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+      <div>
+        <b style="font-size:15px">🧠 İkinci Beyin · Sinaptik Hafıza Grafı</b>
+        <div style="font:11px var(--mono);color:var(--mut);margin-top:2px">
+          ${stats.nodes||0} not · ${stats.edges||0} sinaps · ${stats.pinned_memories||0} kalıcı · ${stats.session_memories||0} oturum · ${stats.blocklist_count||0} yasak
+        </div>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center">
+        <button type="button" class="hb" onclick="toggleMemoryEnabled(event);renderMemoryModal()">${memoryEnabled?'🧠 Açık':'🧠 Kapalı'}</button>
+        <button type="button" class="hb" onclick="reindexMemoryFromModal()" title="Kasayı yeniden indeksle">↻ Senkronize</button>
+        <button type="button" class="hb" onclick="closeMemoryModal()">✕</button>
+      </div>
+    </div>
+    <div class="mem-tabs">
+      <button type="button" class="mem-tab${_memModalTab==='search'?' on':''}" onclick="switchMemTab('search')">🔍 Ara &amp; Pinle</button>
+      <button type="button" class="mem-tab${_memModalTab==='doctor'?' on':''}" onclick="switchMemTab('doctor')">🩺 Hafıza Doktoru</button>
+      <button type="button" class="mem-tab${_memModalTab==='recent'?' on':''}" onclick="switchMemTab('recent')">📌 Kalıcı &amp; Geçmiş</button>
+      <button type="button" class="mem-tab${_memModalTab==='telemetry'?' on':''}" onclick="switchMemTab('telemetry')">📊 Gözlem</button>
+    </div>
+    <div id="memTabBody" class="mem-scroll"><div style="color:var(--mut);font-size:12px">Yükleniyor…</div></div>`;
+  const body=$('#memTabBody');
+  if(_memModalTab==='search') renderMemSearchTab(body);
+  else if(_memModalTab==='doctor') await renderMemDoctorTab(body,false);
+  else if(_memModalTab==='telemetry') await renderMemTelemetryTab(body);
+  else await renderMemRecentTab(body);
+}
+function switchMemTab(t){ _memModalTab=t; renderMemoryModal(); }
+async function reindexMemoryFromModal(){
+  try{
+    const r=await fetch('/api/memory/reindex',{method:'POST'}).then(x=>x.json());
+    if(r.ok) toast(`✓ Senkronize edildi (${r.stats.indexed_now} güncellendi, ${r.stats.nodes} not)`);
+    renderMemoryModal();
+  }catch(e){ toast('⚠ '+e.message); }
+}
+function renderMemSearchTab(body){
+  body.innerHTML=`
+    <div style="display:flex;gap:6px">
+      <input id="memQIn" class="mem-in" placeholder="Sorgu test et (örn. Laplace dönüşümünü açıkla, PID faz payı)…" value="${escAttr(_memLastQuery)}" onkeydown="if(event.key==='Enter')runMemQuery()">
+      <select id="memQScope" class="mem-in" style="width:auto">
+        <option value="full">AgyAI / CLI (Tümü)</option>
+        <option value="study">AgyStudy / AgyNote</option>
+      </select>
+      <button type="button" class="ob-btn pri" onclick="runMemQuery()">Test Et</button>
+    </div>
+    <div id="memQOut" style="display:flex;flex-direction:column;gap:6px"></div>
+    <div class="mem-card" style="margin-top:6px">
+      <b>📌 Kalıcı Hafızaya Kaydet (Markdown + SQLite)</b>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <input id="memPinTopic" class="mem-in" style="flex:2;min-width:160px" placeholder="Konu başlığı (örn. Kontrol Lab PID Kararı)">
+        <select id="memPinScope" class="mem-in" style="flex:1;min-width:120px">
+          <option value="global">Global (Hepsi)</option>
+          <option value="study">Ders (Study/Note)</option>
+          <option value="project">Proje (AgyAI/CLI)</option>
+        </select>
+        <input id="memPinTags" class="mem-in" style="flex:1;min-width:120px" placeholder="Etiketler (opsiyonel)">
+      </div>
+      <textarea id="memPinBody" class="mem-in" rows="2" placeholder="Kalıcı formül, karar veya not…"></textarea>
+      <div style="display:flex;justify-content:flex-end">
+        <button type="button" class="ob-btn pri" onclick="pinMemoryFromModal()">Kaydet</button>
+      </div>
+    </div>`;
+  if(_memLastQuery) runMemQuery();
+}
+async function runMemQuery(){
+  const q=($('#memQIn')&&$('#memQIn').value||'').trim();
+  const sc=($('#memQScope')&&$('#memQScope').value)||'full';
+  const out=$('#memQOut'); if(!out) return;
+  _memLastQuery=q;
+  if(!q){ out.innerHTML=''; return; }
+  try{
+    const r=await fetch(`/api/memory/query?q=${encodeURIComponent(q)}&scope=${encodeURIComponent(sc)}`).then(x=>x.json());
+    const gateBadge=r.gate_open
+      ?`<span class="mem-badge" style="color:#7bc47f;border-color:#7bc47f">KAPI AÇIK</span>`
+      :`<span class="mem-badge">KAPI KAPALI (0 token)</span>`;
+    let html=`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font:11px var(--mono);color:var(--mut)">
+      ${gateBadge}<span>skor: <b>${r.top_score||0}</b> / eşik ${r.threshold||1.15}</span><span>~${r.est_tokens||0} token</span><span>${r.latency_ms||0} ms</span>
+    </div>`;
+    (r.pinned||[]).forEach(p=>{
+      html+=`<div class="mem-card"><div class="mem-card-hd"><b>📌 ${escHtml(p.topic)}</b><span class="mem-badge">${escHtml(p.scope)} · skor ${p.score}</span></div></div>`;
+    });
+    (r.notes||[]).forEach(n=>{
+      html+=`<div class="mem-card"><div class="mem-card-hd"><a href="#" onclick="event.preventDefault();openNoteFromMem('${escAttr(n.path)}','${escAttr(n.title)}')" style="color:var(--cu);font-weight:600">${escHtml(n.title)}</a><span class="mem-badge">hop ${n.hop} · ${escHtml(n.via)} · skor ${n.score}</span></div><div style="color:var(--mut);font-size:11.5px">${escHtml(n.snippet||'')}</div></div>`;
+    });
+    (r.memories||[]).forEach(m=>{
+      html+=`<div class="mem-card"><div class="mem-card-hd"><b>💬 ${escHtml(m.topic)}</b><span class="mem-badge">${escHtml(m.session)} · skor ${m.score}</span></div><div style="color:var(--mut);font-size:11.5px">${escHtml(m.summary||'')}</div></div>`;
+    });
+    out.innerHTML=html;
+  }catch(e){ out.innerHTML=`<div style="color:#f77">⚠ ${escHtml(e.message)}</div>`; }
+}
+async function pinMemoryFromModal(){
+  const topic=($('#memPinTopic')&&$('#memPinTopic').value||'').trim();
+  const content=($('#memPinBody')&&$('#memPinBody').value||'').trim();
+  const scope=($('#memPinScope')&&$('#memPinScope').value)||'global';
+  const tags=($('#memPinTags')&&$('#memPinTags').value||'').trim();
+  if(!topic||!content){ toast('Konu ve içerik gerekli'); return; }
+  try{
+    const r=await api('/api/memory/pin',{scope,topic,content,tags,write_md:true});
+    if(r.ok){
+      toast('📌 Kalıcı hafızaya ve kasaya kaydedildi');
+      loadVault();
+      switchMemTab('recent');
+    }else toast('⚠ '+(r.error||'Kaydedilemedi'));
+  }catch(e){ toast('⚠ '+e.message); }
+}
+async function renderMemDoctorTab(body,prune){
+  try{
+    const d=await fetch(`/api/memory/doctor${prune?'?prune=1':''}`).then(x=>x.json());
+    if(prune&&d.pruned_count>0) toast(`🧹 ${d.pruned_count} çöp/tekrar sohbet kaydı temizlendi`);
+    const sup=d.suppressed_concepts||[], br=d.suspicious_bridges||[], broken=d.broken_wikilinks||[], bl=d.blocklist||[];
+    body.innerHTML=`
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <span style="font:11.5px var(--mono);color:var(--mut)">${d.total_notes||0} not · ${sup.length} genel kavram baskılı · ${br.length} şüpheli çapraz bağ · ${broken.length} kırık link · ${d.noisy_session_count||0} gürültülü sohbet</span>
+        ${d.noisy_session_count?`<button type="button" class="ob-btn" onclick="renderMemDoctorTab($('#memTabBody'),true)">🧹 Gürültülü Sohbetleri Temizle (${d.noisy_session_count})</button>`:''}
+      </div>
+      <div class="mem-card"><b>⚠ Şüpheli Çapraz-Alan Bağları (Tek Zayıf Kavram)</b>
+        ${br.length?br.map(b=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:4px 0;border-top:1px solid var(--line)">
+          <span style="font-size:11.5px"><b>${escHtml(b.src_domain)}</b> (${escHtml(b.src_title)}) ↔ <b>${escHtml(b.dst_domain)}</b> (${escHtml(b.dst_title)}) · <code>${escHtml(b.concept)}</code></span>
+          <span style="display:flex;gap:4px;flex-shrink:0">
+            <button type="button" class="hb" style="font-size:10.5px" onclick="blockMemItem('pair','${escAttr(b.pair_key)}','yanlış çapraz bağ',true)">❌ Çifti Yasakla</button>
+            <button type="button" class="hb" style="font-size:10.5px" onclick="blockMemItem('concept','${escAttr(b.concept)}','genel kavram',true)">🚫 Kavramı Yasakla</button>
+          </span></div>`).join(''):'<div style="color:var(--mut);font-size:11.5px">Şüpheli çapraz bağ bulunmadı.</div>'}
+      </div>
+      <div class="mem-card"><b>🔇 Otomatik Baskılanan Genel Kavramlar (&gt;%20 not)</b>
+        <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:4px">${sup.length?sup.map(s=>`<span class="mem-badge">${escHtml(s.concept)} (${s.note_count})</span>`).join(''):'<span style="color:var(--mut);font-size:11.5px">Yok</span>'}</div>
+      </div>
+      <div class="mem-card"><b>🔗 Kırık [[Wikilink]] Hedefleri</b>
+        ${broken.length?broken.slice(0,12).map(w=>`<div style="font:11px var(--mono);color:var(--mut)">${escHtml(w.src)} → [[${escHtml(w.target)}]]</div>`).join(''):'<div style="color:var(--mut);font-size:11.5px">Kırık bağlantı yok.</div>'}
+      </div>
+      <div class="mem-card"><b>🚫 Engel Listesi (${bl.length})</b>
+        ${bl.length?bl.map(x=>`<div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;padding:2px 0">
+          <span><span class="mem-badge">${escHtml(x.kind)}</span> <code>${escHtml(x.key)}</code></span>
+          <button type="button" class="hb" style="font-size:10.5px" onclick="blockMemItem('${escAttr(x.kind)}','${escAttr(x.key)}','',false)">Geri Al</button>
+        </div>`).join(''):'<div style="color:var(--mut);font-size:11.5px">Engelli bağ yok.</div>'}
+      </div>`;
+  }catch(e){ body.innerHTML=`<div style="color:#f77">⚠ ${escHtml(e.message)}</div>`; }
+}
+async function blockMemItem(kind,key,reason,add){
+  try{
+    await api('/api/memory/block',{kind,key,reason,add});
+    toast(add?'🚫 Bağ kalıcı olarak yasaklandı':'✓ Yasak kaldırıldı');
+    renderMemDoctorTab($('#memTabBody'),false);
+  }catch(e){ toast('⚠ '+e.message); }
+}
+async function renderMemRecentTab(body){
+  try{
+    const r=await api('/api/memory/recent');
+    const pins=r.pinned||[], sess=r.sessions||[];
+    body.innerHTML=`
+      <div class="mem-card"><b>📌 Kalıcı Hafızalar (${pins.length})</b>
+        ${pins.length?pins.map(p=>`<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:5px 0;border-top:1px solid var(--line)">
+          <div><b>${escHtml(p.topic)}</b> <span class="mem-badge">${escHtml(p.scope)}</span><div style="color:var(--mut);font-size:11.5px">${escHtml(p.content)}</div></div>
+          <button type="button" class="hb" style="font-size:10.5px" onclick="deleteMemItem('pin',${p.id})">Sil</button>
+        </div>`).join(''):'<div style="color:var(--mut);font-size:11.5px">Henüz kalıcı hafıza yok.</div>'}
+      </div>
+      <div class="mem-card"><b>💬 Son Sohbet Hafızaları (${sess.length})</b>
+        ${sess.length?sess.map(m=>`<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:5px 0;border-top:1px solid var(--line)">
+          <div><b>${escHtml(m.topic)}</b> <span class="mem-badge">${escHtml(m.label)} · ${escHtml(m.scope)}</span><div style="color:var(--mut);font-size:11.5px">${escHtml(m.summary)}</div></div>
+          <button type="button" class="hb" style="font-size:10.5px" onclick="deleteMemItem('session',${m.id})">Sil</button>
+        </div>`).join(''):'<div style="color:var(--mut);font-size:11.5px">Kayıt yok.</div>'}
+      </div>`;
+  }catch(e){ body.innerHTML=`<div style="color:#f77">⚠ ${escHtml(e.message)}</div>`; }
+}
+async function deleteMemItem(kind,id){
+  try{
+    await api('/api/memory/delete',{kind,id});
+    toast('✓ Silindi');
+    renderMemRecentTab($('#memTabBody'));
+  }catch(e){ toast('⚠ '+e.message); }
+}
+async function renderMemTelemetryTab(body){
+  try{
+    const [t, ad]=await Promise.all([
+      api('/api/memory/telemetry'),
+      api('/api/memory/adapt').catch(()=>null)
+    ]);
+    const warn=t.schema_warnings||0;
+    const hColor=t.health==='ideal'?'#7bc47f':(t.health==='gevşek'?'#e0a458':'var(--mut)');
+    const recs=t.recent||[];
+    const sb=t.skip_breakdown||{};
+    const adSurfs=(ad&&ad.surfaces)||[];
+    const adAreas=(ad&&ad.areas)||[];
+    const adConcs=(ad&&ad.concepts)||[];
+    const h2=ad&&ad.hop2_gain?ad.hop2_gain:{effective:0.55,obs_count:0,active:false};
+    const fmtAdRow=(x,lbl)=>`<span class="mem-badge" style="${x.active?'color:#7bc47f;border-color:#7bc47f':''}" title="Ham: ${x.value} · Varsayılan: ${x.default}">${escHtml(lbl)}: <b>${x.effective}</b> (${x.obs_count} gözlem${x.active?'':' · ısınıyor'})</span>`;
+    body.innerHTML=`
+      ${warn>0?`<div class="mem-card" style="border-color:#e06c75;color:#e06c75"><b>⚠ Hook Şema Uyarısı (${warn})</b><div>agy CLI hook JSON formatı değişmiş olabilir (lastUserInput eksik). Fail-open çalıştı, çökme olmadı.</div></div>`:''}
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;font:11.5px var(--mono)">
+          <span class="mem-badge" style="color:${hColor};border-color:${hColor}">Açılma: %${t.gate_open_pct||0} (${escHtml(t.health||'-')})</span>
+          <span class="mem-badge">Ort. Token: ~${t.avg_tokens_when_open||0}</span>
+          <span class="mem-badge">Toplam: ~${t.total_est_tokens||0} tok</span>
+          <span class="mem-badge">Ort. Hız: ${t.avg_latency_ms||0} ms</span>
+        </div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap">
+          <button type="button" class="hb" onclick="setTelemetryAction('${t.enabled?'off':'on'}')">${t.enabled?'⏸ Gözlemi Kapat':'▶ Gözlemi Aç'}</button>
+          <button type="button" class="hb" onclick="setTelemetryAction('clear')">🧹 Temizle</button>
+          <button type="button" class="hb" onclick="restoreMemoryBackup()" title="Kasadan kalıcı hafıza ve yasak listesini geri yükle">♻ Yedekten Yükle</button>
+        </div>
+      </div>
+      <div class="mem-card" style="font:11px var(--mono);color:var(--mut)">
+        Toplam ${t.total_events||0} olay · Açık: ${t.gate_open_count||0} · Gri bölge: ${sb.gray_zone||0} · Eşik-altı: ${sb.below_threshold||0} · Dedup: ${sb.dedup||0} · Bütçe tavanı: ${sb.budget_cap||0} · AgyDesk bypass: ${sb.agydesk_bypass||0}
+      </div>
+      <div class="mem-card">
+        <div class="mem-card-hd">
+          <b>🎛️ Adaptif Parametreler (Genel Çalışma · min ${ad?ad.min_obs:5} gözlem)</b>
+          <button type="button" class="hb" style="padding:2px 8px;font-size:11px" onclick="resetAdaptiveMemory()">↺ Adaptif Sıfırla</button>
+        </div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap">
+          ${fmtAdRow({effective:h2.effective,value:h2.value||h2.effective,default:0.55,obs_count:h2.obs_count||0,active:!!h2.active},'2-Adım Yayılım')}
+          ${adSurfs.map(s=>fmtAdRow(s,'Yüzey:'+s.key)).join('')}
+          ${adAreas.map(a=>fmtAdRow(a,'Alan:'+a.key)).join('')}
+        </div>
+        ${adConcs.length?`<div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px">${adConcs.slice(0,12).map(c=>fmtAdRow(c,'Kavram:'+c.key)).join('')}</div>`:`<div style="color:var(--mut);font-size:11px">Henüz öğrenilmiş parametre yok — kullanımla (örtüşme / × / Evet✓) otomatik şekillenir.</div>`}
+      </div>
+      <div class="mem-card"><b>Son Kararlar (${recs.length})</b>
+        ${recs.length?recs.map(e=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;border-top:1px solid var(--line);font-size:11.5px">
+          <div style="min-width:0">
+            <span class="mem-badge" style="${e.gate_open?'color:#7bc47f;border-color:#7bc47f':''}">${e.gate_open?'AÇIK':'KAPALI'}</span>
+            <span class="mem-badge">${escHtml(e.source)}</span>
+            <b>${escHtml(e.query_preview||'')}</b>
+            <div style="color:var(--mut);font-size:11px">${e.gate_open?`→ ${escHtml(e.top_node||'hafıza')} (~${e.est_tokens} tok)`:`neden: ${escHtml(e.skip_reason)}`} · skor ${e.top_score||0} · ${e.latency_ms||0} ms</div>
+          </div>
+        </div>`).join(''):'<div style="color:var(--mut);font-size:11.5px">Henüz telemetri kaydı yok.</div>'}
+      </div>`;
+  }catch(e){ body.innerHTML=`<div style="color:#f77">⚠ ${escHtml(e.message)}</div>`; }
+}
+async function resetAdaptiveMemory(){
+  try{
+    await api('/api/memory/adapt',{action:'reset'});
+    toast('↺ Adaptif parametreler sıfırlandı');
+    renderMemTelemetryTab($('#memTabBody'));
+  }catch(e){ toast('⚠ '+e.message); }
+}
+async function setTelemetryAction(action){
+  try{
+    await api('/api/memory/telemetry',{action});
+    toast(action==='clear'?'🧹 Telemetri temizlendi':(action==='off'?'⏸ Gözlem kapatıldı':'▶ Gözlem açıldı'));
+    renderMemTelemetryTab($('#memTabBody'));
+  }catch(e){ toast('⚠ '+e.message); }
+}
+async function restoreMemoryBackup(){
+  try{
+    const r=await api('/api/memory/restore',{});
+    if(r.ok) toast(`♻ Yedekten yüklendi: ${r.restored_pins||0} pin, ${r.restored_blocks||0} yasak`);
+    else toast('⚠ '+(r.error||'Yedek bulunamadı'));
+    renderMemoryModal();
+  }catch(e){ toast('⚠ '+e.message); }
+}

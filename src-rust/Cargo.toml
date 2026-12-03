@@ -12,6 +12,10 @@ path = "src/main.rs"
 name = "agydesk-guard"
 path = "src/guard_bin.rs"
 
+[[bin]]
+name = "agydesk-mem"
+path = "src/mem_bin.rs"
+
 [dependencies]
 axum = { version = "0.7", features = ["multipart"] }
 tokio = { version = "1", features = ["full"] }
