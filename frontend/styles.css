@@ -1935,6 +1935,10 @@ body.fw-full .doc.notion-doc{max-width:none;padding-left:64px;padding-right:64px
 .ob-btn.ghost:hover{color:var(--txt);background:var(--bg3);}
 .ob-btn:disabled{opacity:.55;cursor:not-allowed;}
 
+.ob-manual-cmd{margin-top:2px;}
+.ob-manual-cmd summary{cursor:pointer;font:500 11px var(--mono);color:var(--mut);user-select:none;}
+.ob-manual-cmd summary:hover{color:var(--cu);}
+.ob-manual-cmd .ob-cmd-box{margin-top:6px;}
 .ob-cmd-box{
   display:flex;align-items:center;justify-content:space-between;gap:8px;
   padding:8px 10px;border-radius:8px;background:var(--bg);border:1px solid var(--line);
@@ -1943,6 +1947,23 @@ body.fw-full .doc.notion-doc{max-width:none;padding-left:64px;padding-right:64px
 .ob-cmd-box code{white-space:nowrap;user-select:all;}
 .ob-copy{padding:3px 8px;border-radius:6px;border:1px solid var(--line);background:var(--bg2);color:var(--mut);font:600 10.5px var(--mono);cursor:pointer;flex-shrink:0;}
 .ob-copy:hover{color:var(--cu);border-color:var(--cu);}
+.ob-win-btns{display:flex;align-items:center;gap:6px;flex-shrink:0;}
+
+/* İlk kurulumda küçük bağımsız kurulum penceresi modu */
+body.setup-mode > *:not(#onboardModal):not(#toast){display:none!important;}
+body.setup-mode #onboardModal{
+  position:fixed!important;inset:0!important;padding:0!important;
+  background:var(--bg)!important;backdrop-filter:none!important;
+  display:flex!important;opacity:1!important;pointer-events:auto!important;
+}
+body.setup-mode #onboardModalBox{
+  width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;
+  border-radius:0!important;border:1px solid var(--line)!important;box-shadow:none!important;
+  padding:20px 24px 16px!important;display:flex;flex-direction:column;
+}
+body.setup-mode .ob-head{cursor:grab;user-select:none;}
+body.setup-mode .ob-head:active{cursor:grabbing;}
+body.setup-mode .ob-foot{margin-top:auto;padding-top:12px;border-top:1px solid var(--line);}
 
 .ob-theme-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;}
 .ob-theme-card{
@@ -1997,3 +2018,61 @@ body.fw-full .doc.notion-doc{max-width:none;padding-left:64px;padding-right:64px
   cursor:pointer;text-align:center;transition:border-color .14s,color .14s;
 }
 .spop-sys-btn:hover{border-color:var(--cu);color:var(--cu);}
+
+/* ── İkinci Beyin / Sinaptik Hafıza Grafı UI ── */
+.mem-toggle{
+  font-size:13px;opacity:.45;transition:opacity .14s,background .14s,border-color .14s;
+  border-radius:8px;padding:3px 6px;
+}
+.mem-toggle.on{opacity:1;background:color-mix(in srgb,var(--cu) 16%,transparent);border:1px solid color-mix(in srgb,var(--cu) 45%,transparent);}
+.mem-chip-bar{
+  display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:6px;
+  font:11px var(--mono);color:var(--mut);
+}
+.mem-chip{
+  display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:6px;
+  background:var(--bg3);border:1px solid var(--line);color:var(--txt);
+  font:500 10.5px var(--mono);cursor:pointer;transition:border-color .14s,color .14s;
+}
+.mem-chip:hover{border-color:var(--cu);color:var(--cu);}
+.mem-modal{max-width:740px;width:92vw;max-height:84vh;display:flex;flex-direction:column;gap:12px;}
+.mem-tabs{display:flex;gap:6px;border-bottom:1px solid var(--line);padding-bottom:8px;flex-wrap:wrap;}
+.mem-tab{
+  padding:5px 11px;border-radius:8px;border:1px solid var(--line);background:var(--bg2);
+  color:var(--mut);font:600 12px var(--sans,system-ui);cursor:pointer;
+}
+.mem-tab.on{background:color-mix(in srgb,var(--cu) 18%,var(--bg2));color:var(--cu);border-color:var(--cu);}
+.mem-scroll{overflow-y:auto;max-height:54vh;display:flex;flex-direction:column;gap:8px;padding-right:2px;}
+.mem-card{
+  padding:9px 11px;border-radius:9px;border:1px solid var(--line);background:var(--bg);
+  display:flex;flex-direction:column;gap:4px;font-size:12px;
+}
+.mem-card-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
+.mem-badge{
+  padding:1px 6px;border-radius:5px;font:600 10px var(--mono);
+  background:var(--bg3);color:var(--cu);border:1px solid var(--line);
+}
+.mem-in{
+  width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--line);
+  background:var(--bg);color:var(--txt);font:12.5px var(--sans,system-ui);
+}
+.mem-chip-wrap{display:inline-flex;align-items:center;}
+.mem-chip-wrap .mem-chip{border-top-right-radius:0;border-bottom-right-radius:0;}
+.mem-chip-x{
+  padding:2px 5px;border-radius:0 6px 6px 0;border:1px solid var(--line);border-left:none;
+  background:var(--bg3);color:var(--mut);font:600 10.5px var(--mono);cursor:pointer;line-height:1.25;
+}
+.mem-chip-x:hover{color:#e06c75;border-color:#e06c75;background:color-mix(in srgb,#e06c75 12%,var(--bg3));}
+.mem-chip-rejected{opacity:.42;text-decoration:line-through;pointer-events:none;}
+.mem-suggest-bar{
+  display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:5px;
+  font:11px var(--mono);color:var(--mut);
+}
+.mem-sug-item{display:inline-flex;align-items:center;gap:3px;}
+.mem-sug-btn{
+  padding:2px 6px;border-radius:6px;border:1px solid var(--line);background:var(--bg2);
+  color:var(--txt);font:600 10px var(--sans,system-ui);cursor:pointer;
+}
+.mem-sug-btn.ok:hover{color:#7bc47f;border-color:#7bc47f;}
+.mem-sug-btn.no:hover{color:#e06c75;border-color:#e06c75;}
+.mem-sug-confirmed{border-color:#7bc47f;opacity:.85;}

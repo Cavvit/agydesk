@@ -19,3 +19,5 @@ server.out.log
 src-rust/target/
 src-rust/*.def
 frontend/*.bak*
+agydesk_mem_telemetry.jsonl
+*.running_old
