@@ -33,7 +33,7 @@ use std::{
     hash::{Hash, Hasher},
     net::TcpStream,
     os::windows::process::CommandExt,
-    path::Path,
+    path::PathBuf,
     process::Command,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -547,6 +547,7 @@ async fn health_ep(State(st): State<AppState>) -> Json<Value> {
     Json(json!({
         "ok": true,
         "engine": "rust-native",
+        "version": env!("CARGO_PKG_VERSION"),
         "agy": providers::agy_available(),
         "ollama": ollama,
         "git_checkpoints": checkpoints::available(&WORKSPACE),
@@ -606,6 +607,191 @@ async fn system_battery_ep() -> Json<Value> {
         }
     }
     Json(json!({ "available": false }))
+}
+
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+const GITHUB_REPO: &str = "Cavvit/agydesk";
+
+fn detect_agy_live() -> (bool, String, String) {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    let cfg_bin = &*config::AGY_BIN;
+    if !cfg_bin.is_empty() && cfg_bin != "agy" {
+        candidates.push(PathBuf::from(cfg_bin));
+    }
+    if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+        candidates.push(PathBuf::from(&local_app).join("agy").join("bin").join("agy.exe"));
+    }
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        candidates.push(PathBuf::from(&profile).join(".local").join("bin").join("agy.exe"));
+        candidates.push(PathBuf::from(&profile).join(".local").join("bin").join("agy"));
+    }
+    let mut found: Option<PathBuf> = candidates.into_iter().find(|p| p.is_file());
+    if found.is_none() {
+        #[cfg(target_os = "windows")]
+        {
+            let mut cmd = std::process::Command::new("where.exe");
+            cmd.arg("agy");
+            cmd.creation_flags(0x08000000);
+            if let Ok(out) = cmd.output() {
+                if out.status.success() {
+                    if let Some(first) = String::from_utf8_lossy(&out.stdout).lines().next() {
+                        let p = PathBuf::from(first.trim());
+                        if p.is_file() {
+                            found = Some(p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let Some(bin_path) = found else {
+        return (false, String::new(), String::new());
+    };
+    let mut ver = String::new();
+    let mut cmd = std::process::Command::new(&bin_path);
+    cmd.arg("--version");
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x08000000);
+    if let Ok(out) = cmd.output() {
+        if out.status.success() {
+            ver = String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+        }
+    }
+    (true, bin_path.to_string_lossy().to_string(), ver)
+}
+
+fn parse_semver_tuple(s: &str) -> (u32, u32, u32) {
+    let cleaned = s.trim().trim_start_matches(['v', 'V']);
+    let mut parts = cleaned
+        .split(['.', '-', '+'])
+        .filter_map(|p| p.parse::<u32>().ok());
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
+async fn system_setup_status_ep(State(st): State<AppState>) -> Json<Value> {
+    let (agy_installed, agy_path, agy_version) =
+        tokio::task::spawn_blocking(detect_agy_live)
+            .await
+            .unwrap_or((false, String::new(), String::new()));
+    let ollama = providers::ollama_alive().await;
+    let has_cli_profile = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .map(|h| PathBuf::from(h).join(".gemini").join("antigravity-cli").join("installation_id").exists())
+        .unwrap_or(false);
+    let auth_needed = st.auth_needed.load(Ordering::Relaxed) || (agy_installed && !has_cli_profile);
+    Json(json!({
+        "ok": true,
+        "version": APP_VERSION,
+        "agy_installed": agy_installed,
+        "agy_path": agy_path,
+        "agy_version": agy_version,
+        "auth_needed": auth_needed,
+        "auth_running": st.auth_running.load(Ordering::Relaxed),
+        "ollama": ollama,
+        "repo_url": format!("https://github.com/{}", GITHUB_REPO),
+    }))
+}
+
+async fn system_install_agy_ep() -> Json<Value> {
+    #[cfg(target_os = "windows")]
+    {
+        let script = concat!(
+            "Write-Host '=== AgyDesk · Antigravity CLI (agy) Kurulumu ===' -ForegroundColor Cyan; ",
+            "Write-Host 'Resmi Google Antigravity CLI kurulumu baslatiliyor...' -ForegroundColor Gray; ",
+            "irm https://antigravity.google/cli/install.ps1 | iex; ",
+            "Write-Host ''; ",
+            "Write-Host 'Kurulum tamamlandi! Bu pencereyi kapatip AgyDesk icinde Tekrar Kontrol Et butonuna basin.' -ForegroundColor Green"
+        );
+        let res = std::process::Command::new("powershell.exe")
+            .args(["-NoExit", "-ExecutionPolicy", "Bypass", "-Command", script])
+            .spawn();
+        match res {
+            Ok(_) => {
+                store::add_log("setup", "⚡ Antigravity CLI (agy) PowerShell kurulum penceresi açıldı", "ok");
+                return Json(json!({ "ok": true }));
+            }
+            Err(e) => {
+                return Json(json!({ "ok": false, "error": e.to_string() }));
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Json(json!({ "ok": false, "error": "Otomatik kurulum penceresi yalnızca Windows'ta desteklenir." }))
+    }
+}
+
+async fn system_update_check_ep() -> Json<Value> {
+    let url = format!("https://api.github.com/repos/{}/releases/latest", GITHUB_REPO);
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(4))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            return Json(json!({
+                "ok": false,
+                "current": APP_VERSION,
+                "has_update": false,
+                "error": e.to_string()
+            }));
+        }
+    };
+    let resp = client
+        .get(&url)
+        .header("User-Agent", format!("AgyDesk/{}", APP_VERSION))
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await;
+    match resp {
+        Ok(r) if r.status().as_u16() == 404 => Json(json!({
+            "ok": true,
+            "current": APP_VERSION,
+            "latest": APP_VERSION,
+            "has_update": false,
+            "no_release": true,
+            "html_url": format!("https://github.com/{}/releases", GITHUB_REPO),
+        })),
+        Ok(r) if r.status().is_success() => {
+            let body: Value = r.json().await.unwrap_or_else(|_| json!({}));
+            let tag = body.get("tag_name").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let latest = tag.trim_start_matches(['v', 'V']);
+            let has_update = !latest.is_empty() && parse_semver_tuple(latest) > parse_semver_tuple(APP_VERSION);
+            Json(json!({
+                "ok": true,
+                "current": APP_VERSION,
+                "latest": if latest.is_empty() { APP_VERSION } else { latest },
+                "tag": tag,
+                "has_update": has_update,
+                "title": body.get("name").and_then(|v| v.as_str()).unwrap_or(tag),
+                "notes": body.get("body").and_then(|v| v.as_str()).unwrap_or(""),
+                "html_url": body.get("html_url").and_then(|v| v.as_str()).unwrap_or(&format!("https://github.com/{}/releases", GITHUB_REPO)),
+                "published_at": body.get("published_at").and_then(|v| v.as_str()).unwrap_or(""),
+            }))
+        }
+        Ok(r) => Json(json!({
+            "ok": false,
+            "current": APP_VERSION,
+            "has_update": false,
+            "error": format!("GitHub HTTP {}", r.status().as_u16()),
+        })),
+        Err(e) => Json(json!({
+            "ok": false,
+            "offline": true,
+            "current": APP_VERSION,
+            "has_update": false,
+            "error": e.to_string(),
+        })),
+    }
 }
 
 async fn get_ui_state_ep() -> Json<Value> {
@@ -3585,6 +3771,9 @@ fn build_router() -> Router {
         .route("/api/health", get(health_ep))
         .route("/api/ping", get(ping_ep))
         .route("/api/system/battery", get(system_battery_ep))
+        .route("/api/system/setup-status", get(system_setup_status_ep))
+        .route("/api/system/install-agy", post(system_install_agy_ep))
+        .route("/api/system/update-check", get(system_update_check_ep))
         .route("/api/auth/login", post(auth_login_ep))
         .route("/api/ui_state", get(get_ui_state_ep).post(set_ui_state_ep))
         .route("/api/vault", get(get_vault_ep))

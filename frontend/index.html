@@ -98,6 +98,7 @@
     </div>
     <button class="zen-exit-btn" onclick="toggleZen()" title="Odak modundan çık (Ctrl+. veya Esc)">◐ Odaktan Çık</button>
     <div class="tabs" id="tabs"></div>
+    <button class="top-upd" id="topUpdBtn" style="display:none" onclick="openUpdateModal()" title="Yeni AgyDesk sürümü hazır · Yenilikleri gör"></button>
     <button class="top-pomo" id="topPomo" style="display:none" onclick="togglePomoPop(event)" oncontextmenu="event.preventDefault();gcalPomoToggle()" title="Pomodoro · Tıkla: Mini kontrol · Sağ tık: Duraklat/Başlat"></button>
     <span class="top-bat" id="appBattery" style="display:none" title=""></span>
     <button class="top-clock" id="appClock" onclick="cycleClockFmt()" title="Yerel saat · Tarih veya saniye görünümü için tıkla"></button>
@@ -208,6 +209,7 @@
 
 <!-- MODAL & MENÜ -->
 <div class="kmodal-bg" id="kasaModal"><div class="kmodal" id="kasaModalBox"></div></div>
+<div class="kmodal-bg" id="onboardModal"><div class="kmodal ob-modal" id="onboardModalBox"></div></div>
 <div class="notion-tmenu" id="notionTreeMenu" role="menu"></div>
 <div class="agydrop-pop" id="agyDropMenu" role="listbox"></div>
 

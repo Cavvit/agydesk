@@ -15223,7 +15223,20 @@ function renderSettingsPop(){
     <div class="tpop-sec">🌙 Karanlık (${darks.length})</div>
     <div class="tgrid">${darks.map(renderThemeCard).join('')}</div>
     <div class="tpop-sec" style="margin-top:4px">☀️ Açık &amp; Kağıt (${lights.length})</div>
-    <div class="tgrid">${lights.map(renderThemeCard).join('')}</div>`;
+    <div class="tgrid">${lights.map(renderThemeCard).join('')}</div>
+    <div class="tpop-sec" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center">
+      <span>🚀 Başlangıç &amp; Güncelleme</span>
+      <span style="font:600 10.5px var(--mono);color:var(--cu)">v${esc(_appVersion)}</span>
+    </div>
+    <div class="bat-seg" style="margin-top:4px">
+      <button type="button" class="${_updIntervalDays===3?'active':''}" onclick="setUpdIntervalDays(3)" title="Haftada ~2 kez kontrol et (Önerilen)">3 günde bir</button>
+      <button type="button" class="${_updIntervalDays===7?'active':''}" onclick="setUpdIntervalDays(7)" title="Haftada 1 kez kontrol et">Haftada bir</button>
+      <button type="button" class="${_updIntervalDays===0?'active':''}" onclick="setUpdIntervalDays(0)" title="Otomatik kontrolü kapat">Kapalı</button>
+    </div>
+    <div class="spop-sys-row">
+      <button type="button" class="spop-sys-btn" onclick="$('#spop')?.classList.remove('show');openOnboardingModal('live',0)">🚀 Kurulum &amp; Test</button>
+      <button type="button" class="spop-sys-btn" onclick="$('#spop')?.classList.remove('show');checkAppUpdates(true)">🔄 Güncelleme Bak</button>
+    </div>`;
 }
 function _agyIsScrollable(el,axis){
   if(el.clientHeight<12||el.clientWidth<12) return false;
@@ -16770,10 +16783,544 @@ function initNoteContextMenu(){
   });
 }
 
+/* ---------- 4 Adımlı Kişiselleştirilmiş Kurulum Sihirbazı, Simülatör & Güncelleme Bildirimi ---------- */
+const OB_DONE_KEY='agydesk_onboarded_v2';
+const OB_PROFILE_KEY='agydesk_user_profile';
+const UPD_LAST_KEY='agydesk_upd_last_chk';
+const UPD_DISMISS_KEY='agydesk_upd_dismissed';
+const UPD_SNOOZE_KEY='agydesk_upd_snooze_until';
+const UPD_INTERVAL_KEY='agydesk_upd_interval_days';
+const AGY_INSTALL_CMD='irm https://antigravity.google/cli/install.ps1 | iex';
+const GEMINI_STUDENT_URL='https://gemini.google/students/';
+
+const OB_ROLES=[
+  {id:'student',ico:'🎓',title:'Üniversite / Öğrenci',desc:'Ders notları, PDF/slayt özetleri, sınav & laboratuvar hazırlığı'},
+  {id:'dev',ico:'💻',title:'Yazılım & Mühendislik',desc:'Kodlama, teknik belge analizi, mimari ve simülasyon'},
+  {id:'research',ico:'📚',title:'Araştırma & Akademi',desc:'Makale okuma, kaynak karşılaştırma ve rapor yazımı'},
+  {id:'personal',ico:'✨',title:'Kişisel & Genel',desc:'Günlük notlar, takvim, Pomodoro ve sakin çalışma alanı'}
+];
+
+const OB_THEME_PICKS=[
+  {id:'obsidian',name:'Obsidian Kehribar',sub:'Sıcak koyu odak',bg:'#141518',bar:'#2a2d34',dot:'#e0a458'},
+  {id:'ergo-forest',name:'Forest Dusk',sub:'Ergonomik gece yeşili',bg:'#111a16',bar:'#24382f',dot:'#62be90'},
+  {id:'nord',name:'Nord Buzul Mavisi',sub:'Sakin mavi-gri',bg:'#171e27',bar:'#2a3545',dot:'#7eb6cc'},
+  {id:'sepia',name:'Papirüs Sepya',sub:'Sıcak gündüz kâğıdı',bg:'#f1ebdd',bar:'#d9ccb3',dot:'#874218'},
+  {id:'ergo-sage',name:'Sage Mist',sub:'Ferah açık adaçayı',bg:'#ebf0ec',bar:'#cfdad1',dot:'#3c7a57'},
+  {id:'eink',name:'E-Ink Kağıt',sub:'Sıfır parlama okuma',bg:'#f4f5f0',bar:'#d7dad0',dot:'#1b4a2c'}
+];
+
+let _appVersion='2.0.0';
+let _updIntervalDays=(()=>{
+  try{
+    const v=localStorage.getItem(UPD_INTERVAL_KEY);
+    if(v===null) return 3;
+    const n=parseInt(v,10);
+    return [0,3,7].includes(n)?n:3;
+  }catch(e){ return 3; }
+})();
+let _obProfile=(()=>{
+  try{
+    const raw=localStorage.getItem(OB_PROFILE_KEY);
+    if(raw){ const p=JSON.parse(raw); if(p&&typeof p==='object') return {name:p.name||'',role:p.role||'',hasGeminiPlan:!!p.hasGeminiPlan}; }
+  }catch(e){}
+  return {name:'',role:'',hasGeminiPlan:false};
+})();
+let _obStep=0; // 0: Tanışalım, 1: AI & Giriş (+Öğrenci Planı), 2: Tema, 3: Hazırsın
+let _obSimMode='live'; // 'live' | 'no-cli' | 'no-auth' | 'update'
+let _obStatus=null;
+let _latestUpdateInfo=null;
+let _obModalMode='onboard'; // 'onboard' | 'update'
+
+function saveObProfile(){
+  try{ localStorage.setItem(OB_PROFILE_KEY,JSON.stringify(_obProfile)); }catch(e){}
+}
+
+function setUpdIntervalDays(days){
+  _updIntervalDays=[0,3,7].includes(days)?days:3;
+  try{ localStorage.setItem(UPD_INTERVAL_KEY,String(_updIntervalDays)); }catch(e){}
+  if($('#spop')?.classList.contains('show')) renderSettingsPop();
+  const lbl=_updIntervalDays===0?'Kapalı':(_updIntervalDays===7?'Haftada bir':'3 günde bir');
+  if(typeof toast==='function') toast(`Güncelleme kontrolü: ${lbl}`);
+}
+
+function _mockUpdatePayload(){
+  return {
+    ok:true,
+    simulated:true,
+    current:_appVersion,
+    latest:'2.1.0',
+    tag:'v2.1.0',
+    has_update:true,
+    title:'AgyDesk v2.1.0 — Kişiselleştirilmiş Kurulum & Yeni Temalar',
+    notes:'• Adım adım kişiselleştirilmiş ilk kurulum sihirbazı\n• Öğrenciler için Google AI Öğrenci Planı yönlendirmesi\n• Canlı önizlemeli tema & yazı boyutu seçimi\n• 13 birleşik tema + VG259QL5A otomatik monitör kalibrasyonu',
+    html_url:'https://github.com/Cavvit/agydesk/releases',
+    published_at:new Date().toISOString()
+  };
+}
+
+function renderTopUpdatePill(){
+  const btn=$('#topUpdBtn');
+  if(!btn) return;
+  const info=_latestUpdateInfo;
+  if(!info||!info.has_update){
+    btn.style.display='none';
+    return;
+  }
+  if(!info.simulated){
+    try{
+      if(localStorage.getItem(UPD_DISMISS_KEY)===String(info.latest)){ btn.style.display='none'; return; }
+      const snooze=parseInt(localStorage.getItem(UPD_SNOOZE_KEY)||'0',10);
+      if(snooze && Date.now()<snooze){ btn.style.display='none'; return; }
+    }catch(e){}
+  }
+  btn.innerHTML=`<span class="dot"></span><span>v${esc(info.latest)}${info.simulated?' (Sim)':''}</span>`;
+  btn.title=`Yeni AgyDesk sürümü hazır: v${info.latest} · Yenilikleri görmek için tıkla`;
+  btn.style.display='inline-flex';
+}
+
+async function checkAppUpdates(manual=false){
+  if(!manual){
+    if(_updIntervalDays===0) return;
+    try{
+      const last=parseInt(localStorage.getItem(UPD_LAST_KEY)||'0',10);
+      const minGap=_updIntervalDays*24*3600*1000;
+      if(last && (Date.now()-last)<minGap) return;
+    }catch(e){}
+  }
+  if(manual && typeof toast==='function') toast('Güncellemeler kontrol ediliyor…');
+  try{
+    const r=await fetch('/api/system/update-check');
+    const d=await r.json();
+    if(d && d.current) _appVersion=d.current;
+    try{ localStorage.setItem(UPD_LAST_KEY,String(Date.now())); }catch(e){}
+    if(d && d.has_update){
+      _latestUpdateInfo=d;
+      renderTopUpdatePill();
+      if(manual) openUpdateModal();
+    } else if(manual){
+      if(d && d.offline){
+        if(typeof toast==='function') toast('İnternet bağlantısı yok, güncelleme kontrol edilemedi');
+      } else {
+        if(typeof toast==='function') toast(`✓ Güncelsiniz (AgyDesk v${_appVersion})`);
+      }
+    }
+  }catch(e){
+    if(manual && typeof toast==='function') toast('Güncelleme kontrolü başarısız');
+  }
+}
+
+function openExternalUrl(url){
+  if(!url) return;
+  fetch('/api/open',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({target:url})})
+    .catch(()=>window.open(url,'_blank','noopener'));
+}
+
+function closeOnboardModal(markDone=false){
+  if(markDone){
+    saveObProfile();
+    try{ localStorage.setItem(OB_DONE_KEY,'1'); }catch(e){}
+  }
+  $('#onboardModal')?.classList.remove('show');
+}
+
+function openUpdateModal(customInfo=null){
+  const info=customInfo||_latestUpdateInfo;
+  if(!info){ checkAppUpdates(true); return; }
+  _obModalMode='update';
+  const box=$('#onboardModalBox');
+  if(!box) return;
+  const pubDate=info.published_at?new Date(info.published_at).toLocaleDateString('tr-TR',{day:'numeric',month:'long',year:'numeric'}):'';
+  box.innerHTML=`
+    <div class="ob-head">
+      <div>
+        <h3 class="ob-title">✨ Yeni AgyDesk Sürümü Hazır ${info.simulated?'<span class="ob-badge warn">Test Simülasyonu</span>':''}</h3>
+        <p class="ob-sub">${esc(info.title||('AgyDesk v'+info.latest))}${pubDate?' · '+esc(pubDate):''}</p>
+      </div>
+      <button class="ob-close" onclick="closeOnboardModal(false)" title="Kapat">✕</button>
+    </div>
+    <div class="upd-ver-row">
+      <span class="upd-pill">Mevcut: v${esc(info.current||_appVersion)}</span>
+      <span style="color:var(--mut)">→</span>
+      <span class="upd-pill new">Yeni: v${esc(info.latest)}</span>
+    </div>
+    <div class="upd-notes">${esc((info.notes||'Bu sürümde performans ve kararlılık iyileştirmeleri yer alır.').trim())}</div>
+    <div class="ob-foot">
+      <span class="ob-foot-note">Yalnızca kararlı GitHub sürümleri bildirilir (günlük commit'ler rahatsız etmez).</span>
+      <div class="ob-actions">
+        ${info.simulated?`<button class="ob-btn" onclick="_latestUpdateInfo=null;renderTopUpdatePill();closeOnboardModal(false)">Simülasyonu Kapat</button>`:`
+          <button class="ob-btn" onclick="snoozeUpdate(3)">3 Gün Sonra Hatırlat</button>
+          <button class="ob-btn" onclick="dismissUpdate('${esc(info.latest)}')">Bu Sürümü Atla</button>
+        `}
+        <button class="ob-btn pri" onclick="openExternalUrl('${esc(info.html_url||'https://github.com/Cavvit/agydesk/releases')}')">⬇ GitHub'dan İndir</button>
+      </div>
+    </div>`;
+  $('#onboardModal')?.classList.add('show');
+}
+
+function snoozeUpdate(days=3){
+  try{ localStorage.setItem(UPD_SNOOZE_KEY,String(Date.now()+days*24*3600*1000)); }catch(e){}
+  renderTopUpdatePill();
+  closeOnboardModal(false);
+  if(typeof toast==='function') toast(`Güncelleme ${days} gün ertelendi`);
+}
+
+function dismissUpdate(ver){
+  try{ localStorage.setItem(UPD_DISMISS_KEY,String(ver)); }catch(e){}
+  renderTopUpdatePill();
+  closeOnboardModal(false);
+  if(typeof toast==='function') toast(`v${ver} bildirimi kapatıldı`);
+}
+
+function copyAgyInstallCmd(){
+  if(navigator.clipboard?.writeText){
+    navigator.clipboard.writeText(AGY_INSTALL_CMD).then(()=>{
+      if(typeof toast==='function') toast('Kurulum komutu panoya kopyalandı');
+    }).catch(()=>{});
+  }
+}
+
+async function triggerOneClickAgyInstall(){
+  if(_obSimMode!=='live'){
+    if(typeof toast==='function') toast('Test simülasyonundasınız — Gerçek kurulum için "Gerçek Sistem" seçin');
+    return;
+  }
+  try{
+    const r=await fetch('/api/system/install-agy',{method:'POST'});
+    const d=await r.json();
+    if(d && d.ok){
+      if(typeof toast==='function') toast('PowerShell kurulum penceresi açıldı — bitince "Tekrar Kontrol Et"e basın');
+    }else{
+      if(typeof toast==='function') toast('Kurulum penceresi açılamadı: '+(d?.error||'Bilinmeyen hata'));
+    }
+  }catch(e){
+    if(typeof toast==='function') toast('Kurulum isteği başarısız');
+  }
+}
+
+async function triggerOnboardingAuth(){
+  if(_obSimMode!=='live'){
+    if(typeof toast==='function') toast('Simülasyon: Tarayıcıda Google girişi tamamlandı varsayıldı');
+    _obSimMode='live';
+    await refreshOnboardingStatus();
+    return;
+  }
+  try{
+    const r=await fetch('/api/auth/login',{method:'POST'});
+    const d=await r.json();
+    if(typeof toast==='function') toast(d?.status==='running'?'Giriş penceresi zaten açık':'Tarayıcıda Google oturum açma penceresi açılıyor…');
+    setTimeout(()=>refreshOnboardingStatus(),3500);
+  }catch(e){
+    if(typeof toast==='function') toast('Oturum açma başlatılamadı');
+  }
+}
+
+function setObName(v){
+  _obProfile.name=String(v||'').trim().slice(0,40);
+  saveObProfile();
+}
+
+function selectObRole(roleId){
+  _obProfile.role=roleId;
+  if(roleId==='student') _obProfile.hasGeminiPlan=false;
+  saveObProfile();
+  renderOnboardingModal();
+}
+
+function markObHasGeminiPlan(){
+  _obProfile.hasGeminiPlan=true;
+  saveObProfile();
+  renderOnboardingModal();
+  if(typeof toast==='function') toast('Harika! Mevcut Google AI paketinle devam edebilirsin');
+}
+
+function setObStep(step){
+  _obStep=Math.max(0,Math.min(3,step));
+  renderOnboardingModal();
+}
+
+function pickObTheme(themeId){
+  if(typeof applyTheme==='function') applyTheme(themeId,true);
+  renderOnboardingModal();
+}
+
+function pickObScale(scale){
+  if(typeof setTz==='function') setTz(scale);
+  renderOnboardingModal();
+}
+
+function setOnboardingSimMode(mode){
+  if(mode==='student-flow'){
+    _obSimMode='no-cli';
+    _obProfile.role='student';
+    _obProfile.hasGeminiPlan=false;
+    _obStep=1;
+    renderOnboardingModal();
+    return;
+  }
+  _obSimMode=mode;
+  if(mode==='update'){
+    _latestUpdateInfo=_mockUpdatePayload();
+    renderTopUpdatePill();
+    openUpdateModal(_latestUpdateInfo);
+    return;
+  }
+  if(_latestUpdateInfo?.simulated){
+    _latestUpdateInfo=null;
+    renderTopUpdatePill();
+  }
+  if(mode==='no-cli'||mode==='no-auth') _obStep=1;
+  renderOnboardingModal();
+}
+
+async function refreshOnboardingStatus(){
+  try{
+    const r=await fetch('/api/system/setup-status');
+    const d=await r.json();
+    if(d && d.ok){
+      _obStatus=d;
+      if(d.version) _appVersion=d.version;
+    }
+  }catch(e){
+    _obStatus=_obStatus||{ok:false,version:_appVersion,agy_installed:false,auth_needed:true};
+  }
+  if(_obModalMode==='onboard' && $('#onboardModal')?.classList.contains('show')){
+    renderOnboardingModal();
+  }
+  return _obStatus;
+}
+
+function _obRoleTips(role){
+  if(role==='student') return [
+    {t:'📄 PDF & Slayt Özeti',d:'Ders PDF veya PowerPoint dosyanı sürükle-bırak, AgyAI anında özet ve soru çıkarsın.'},
+    {t:'📅 Sınav & Ödev Takvimi',d:'AgyCal ile vize/final tarihlerini takip et, yerleşik Pomodoro ile odaklan.'},
+    {t:'✨ AgyAI Çalışma Arkadaşı',d:'Ctrl+J ile sağ paneli aç; açık ders notundaki soruyu adım adım çözdür.'},
+    {t:'🎨 Uzun Okuma Temaları',d:'Gündüz Papirüs Sepya veya Sage Mist, gece Forest Dusk ile gözünü yorma.'}
+  ];
+  if(role==='dev') return [
+    {t:'💻 Kod & Teknik Belgeler',d:'Mimari notlar, PDF datasheet ve Markdown belgelerini tek çalışma alanında tut.'},
+    {t:'⚡ AgyAI (Ctrl+J)',d:'Açık dosyanın bağlamıyla hata ayıkla, algoritma tasarla ve not oluştur.'},
+    {t:'🌗 Odak Modu (Ctrl+.)',d:'Dikkat dağıtan tüm panelleri tek kısayolla gizleyip derin çalışmaya geç.'},
+    {t:'🎨 13 Tema & Ekran Profili',d:'Monitörüne göre otomatik kalibrasyon ve ⇄ ile ergonomik/klasik geçiş.'}
+  ];
+  if(role==='research') return [
+    {t:'📚 Makale & Kaynak Kasaları',d:'Her proje için ayrı kasa oluştur; PDF ve Word belgelerini düzenli arşivle.'},
+    {t:'🔍 Akıllı Özet & Karşılaştırma',d:'AgyAI ile uzun makalelerden anahtar bulguları ve referansları hızla çıkar.'},
+    {t:'📖 Rahat Okuma Modu',d:'E-Ink Kağıt veya Papirüs Sepya teması + yazı boyutu ayarıyla uzun okumalar.'},
+    {t:'🗓️ Çalışma Planı',d:'AgyCal ve Pomodoro sayacıyla yazım/araştırma bloklarını planla.'}
+  ];
+  return [
+    {t:'📝 Kasalar & Belgeler',d:'PDF, Word, Excel, PowerPoint ve Markdown notlarını tek pencerede aç.'},
+    {t:'✨ AgyAI (Ctrl+J)',d:'Açık belgeni okuyup özet çıkarır, sorularını yanıtlar ve not taslağı yazar.'},
+    {t:'🎨 13 Tema & Monitör Profili',d:'Sol alttan tema seç, ⇄ ile klasik/ergonomik geçiş yap.'},
+    {t:'📅 AgyCal & Pomodoro',d:'Günlük planını tut, Ctrl+. ile odak moduna geç ve Pomodoro başlat.'}
+  ];
+}
+
+function renderOnboardingModal(){
+  const box=$('#onboardModalBox');
+  if(!box) return;
+  _obModalMode='onboard';
+  const live=_obStatus||{version:_appVersion,agy_installed:false,agy_version:'',auth_needed:true,auth_running:false,ollama:false};
+  const st = _obSimMode==='no-cli'
+    ? {...live, agy_installed:false, agy_version:'', auth_needed:true}
+    : _obSimMode==='no-auth'
+      ? {...live, agy_installed:true, agy_version:live.agy_version||'1.5.22', auth_needed:true}
+      : live;
+  const cliOk=!!st.agy_installed;
+  const authOk=cliOk && !st.auth_needed;
+  const nameGreet=_obProfile.name?`, ${esc(_obProfile.name)}`:'';
+  const stepNames=['Tanışalım','AI & Giriş','Görünüm','Hazırsın'];
+
+  let bodyHtml='';
+  if(_obStep===0){
+    bodyHtml=`
+      <div class="ob-field">
+        <label for="obNameInp">Sana nasıl hitap edelim? <small>İsteğe bağlı</small></label>
+        <input id="obNameInp" class="ob-input" type="text" maxlength="40" placeholder="Adın veya takma adın (ör. Ahmet)" value="${esc(_obProfile.name)}" oninput="setObName(this.value)">
+      </div>
+      <div class="ob-field">
+        <label>AgyDesk'i en çok ne için kullanacaksın? <small>Sana göre ipuçları &amp; öğrenci fırsatları</small></label>
+        <div class="ob-role-grid">
+          ${OB_ROLES.map(r=>`
+            <button type="button" class="ob-role-card ${_obProfile.role===r.id?'active':''}" onclick="selectObRole('${r.id}')">
+              <span class="ob-role-ico">${r.ico}</span>
+              <div><b>${r.title}</b><span>${r.desc}</span></div>
+            </button>`).join('')}
+        </div>
+      </div>`;
+  } else if(_obStep===1){
+    const showStudentPromo=_obProfile.role==='student' && !_obProfile.hasGeminiPlan;
+    bodyHtml=`
+      <div class="ob-steps">
+        <div class="ob-step ${cliOk?'ok':'warn'}">
+          <div class="ob-step-top">
+            <div class="ob-step-name"><span class="ob-num">${cliOk?'✓':'1'}</span>Antigravity CLI (<code>agy</code>) Kurulumu</div>
+            <span class="ob-badge ${cliOk?'ok':'warn'}">${cliOk?('Kurulu'+(st.agy_version?' · v'+esc(st.agy_version):'')):'Kurulum Gerekli'}</span>
+          </div>
+          ${cliOk
+            ? `<p class="ob-step-desc">Harika! Bilgisayarında <code>agy</code> bulundu. AI sohbeti ve belge analizi için motor hazır.</p>`
+            : `<p class="ob-step-desc">Terminal bilmene gerek yok. Tek tıkla kurulumu başlat — açılan pencere bitince kapatıp <b>Tekrar Kontrol Et</b>'e bas.</p>
+               <div class="ob-actions">
+                 <button type="button" class="ob-btn pri" onclick="triggerOneClickAgyInstall()">⚡ Tek Tıkla PowerShell'de Kur</button>
+                 <button type="button" class="ob-btn" onclick="refreshOnboardingStatus()">🔄 Tekrar Kontrol Et</button>
+               </div>
+               <div class="ob-cmd-box"><code>${esc(AGY_INSTALL_CMD)}</code><button type="button" class="ob-copy" onclick="copyAgyInstallCmd()">Kopyala</button></div>`
+          }
+        </div>
+
+        ${showStudentPromo?`
+        <div class="ob-step student">
+          <div class="ob-step-top">
+            <div class="ob-step-name"><span class="ob-num">🎓</span>Google AI Öğrenci Planı Fırsatı</div>
+            <span class="ob-badge warn">Üniversitelilere Özel</span>
+          </div>
+          <p class="ob-step-desc">Mevcut bir Google AI / Gemini paketin yoksa üniversite öğrencisi doğrulamasıyla avantajlı <b>Google AI Öğrenci Planı</b>na geçebilir, AgyDesk'te çok daha yüksek limitlerle çalışabilirsin.</p>
+          <div class="ob-actions">
+            <button type="button" class="ob-btn pri" onclick="openExternalUrl('${GEMINI_STUDENT_URL}')">🎓 Öğrenci Planına Bak</button>
+            <button type="button" class="ob-btn" onclick="markObHasGeminiPlan()">Zaten Paketim Var</button>
+          </div>
+        </div>`:''}
+
+        <div class="ob-step ${authOk?'ok':(cliOk?'warn':'')}">
+          <div class="ob-step-top">
+            <div class="ob-step-name"><span class="ob-num">${authOk?'✓':'2'}</span>Google Hesabıyla Oturum Aç</div>
+            <span class="ob-badge ${authOk?'ok':(cliOk?'warn':'mut')}">${authOk?'Bağlı':(cliOk?'Giriş Bekleniyor':'Önce Adım 1')}</span>
+          </div>
+          ${authOk
+            ? `<p class="ob-step-desc">Oturum profilin hazır. Sağ paneldeki <b>AI</b> sekmesinden hemen soru sorabilirsin.</p>`
+            : `<p class="ob-step-desc">API anahtarı gerekmez. Butona basınca tarayıcıda Google giriş ekranı açılır, onaylayınca AgyDesk otomatik bağlanır.</p>
+               <div class="ob-actions">
+                 <button type="button" class="ob-btn ${cliOk?'pri':''}" ${cliOk?'':'disabled'} onclick="triggerOnboardingAuth()">🔑 Tarayıcıda Google ile Giriş Yap</button>
+                 <button type="button" class="ob-btn" onclick="refreshOnboardingStatus()">🔄 Durumu Yenile</button>
+               </div>`
+          }
+        </div>
+      </div>`;
+  } else if(_obStep===2){
+    const curScale=typeof curTz==='number'?curTz:1;
+    const scales=[{v:0.9,l:'Küçük %90'},{v:1,l:'Normal %100'},{v:1.1,l:'Rahat %110'},{v:1.2,l:'Büyük %120'}];
+    bodyHtml=`
+      <div class="ob-field">
+        <label>Çalışırken gözünü en çok hangisi rahatlatıyor? <small>Tıklayınca canlı uygulanır</small></label>
+        <div class="ob-theme-grid">
+          ${OB_THEME_PICKS.map(t=>`
+            <button type="button" class="ob-theme-card ${curTheme===t.id?'active':''}" onclick="pickObTheme('${t.id}')">
+              <div class="ob-theme-swatch" style="background:${t.bg}">
+                <div class="ob-theme-bars">
+                  <i style="width:82%;background:${t.dot}"></i>
+                  <i style="width:58%;background:${t.bar}"></i>
+                </div>
+                <span class="ob-theme-dot" style="background:${t.dot}"></span>
+              </div>
+              <b>${t.name}</b>
+              <span>${t.sub}</span>
+            </button>`).join('')}
+        </div>
+      </div>
+      <div class="ob-scale-row">
+        <span>Aa Yazı boyutu</span>
+        <div class="ob-scale-pills">
+          ${scales.map(s=>`<button type="button" class="ob-scale-pill ${Math.abs(curScale-s.v)<0.03?'active':''}" onclick="pickObScale(${s.v})">${s.l}</button>`).join('')}
+        </div>
+      </div>
+      <p class="ob-step-desc">Ayarlar'da 13 tema kartı, ⇄ ergonomik geçiş ve monitör profili seni bekliyor.</p>`;
+  } else {
+    const roleObj=OB_ROLES.find(r=>r.id===_obProfile.role);
+    const tips=_obRoleTips(_obProfile.role);
+    const themeObj=OB_THEME_PICKS.find(t=>t.id===curTheme)||THEMES.find(t=>t.id===curTheme);
+    bodyHtml=`
+      <div class="ob-step ${cliOk&&authOk?'ok':''}">
+        <div class="ob-step-top">
+          <div class="ob-step-name"><span class="ob-num">✨</span>Harika${nameGreet}! Çalışma alanın hazır.</div>
+          ${roleObj?`<span class="ob-badge ok">${roleObj.ico} ${roleObj.title}</span>`:''}
+        </div>
+        <p class="ob-step-desc">
+          Tema: <b>${esc(themeObj?.name||curTheme)}</b> ·
+          AI Motoru: <b>${cliOk&&authOk?'Bağlı ve hazır':(cliOk?'Giriş bekleniyor':'Sonra kurulabilir')}</b>
+        </p>
+      </div>
+      <div class="ob-tour-grid">
+        ${tips.map(c=>`<div class="ob-tour-card"><b>${c.t}</b><span>${c.d}</span></div>`).join('')}
+      </div>`;
+  }
+
+  box.innerHTML=`
+    <div class="ob-head">
+      <div>
+        <h3 class="ob-title">👋 AgyDesk'e Hoş Geldin${_obStep>0?nameGreet:''} <span class="ob-badge mut">v${esc(st.version||_appVersion)}</span></h3>
+        <p class="ob-sub">2 dakikada sana göre ayarlayalım — istersen her adımı tek tıkla geçebilirsin.</p>
+      </div>
+      <button type="button" class="ob-close" onclick="closeOnboardModal(true)" title="Kapat ve Geç">✕</button>
+    </div>
+
+    <div class="ob-prog">
+      ${stepNames.map((n,i)=>`
+        <button type="button" class="ob-prog-step ${i===_obStep?'active':(i<_obStep?'done':'')}" onclick="setObStep(${i})">
+          <i>${i<_obStep?'✓':(i+1)}</i><span>${n}</span>
+        </button>`).join('')}
+    </div>
+
+    <div class="ob-sim-bar" title="Kendi kurulumunu bozmadan yeni kullanıcı senaryolarını test et">
+      <span class="ob-sim-lbl">🧪 Test:</span>
+      <button type="button" class="ob-sim-btn ${_obSimMode==='live'?'active':''}" onclick="setOnboardingSimMode('live')">Gerçek Sistem</button>
+      <button type="button" class="ob-sim-btn ${_obSimMode==='no-cli'?'active':''}" onclick="setOnboardingSimMode('no-cli')">CLI Yok</button>
+      <button type="button" class="ob-sim-btn ${_obSimMode==='no-auth'?'active':''}" onclick="setOnboardingSimMode('no-auth')">Giriş Yok</button>
+      <button type="button" class="ob-sim-btn" onclick="setOnboardingSimMode('student-flow')">🎓 Öğrenci Akışı</button>
+      <button type="button" class="ob-sim-btn" onclick="setOnboardingSimMode('update')">✨ Güncelleme Var</button>
+    </div>
+
+    ${bodyHtml}
+
+    <div class="ob-foot">
+      <button type="button" class="ob-btn ghost" onclick="closeOnboardModal(true)">Şimdilik Geç</button>
+      <div class="ob-actions">
+        ${_obStep>0?`<button type="button" class="ob-btn" onclick="setObStep(${_obStep-1})">← Geri</button>`:''}
+        ${_obStep<3
+          ? `<button type="button" class="ob-btn ghost" onclick="setObStep(${_obStep+1})">Bu Adımı Geç</button>
+             <button type="button" class="ob-btn pri" onclick="setObStep(${_obStep+1})">Devam Et →</button>`
+          : `<button type="button" class="ob-btn pri" onclick="closeOnboardModal(true)">🚀 AgyDesk'i Başlat</button>`
+        }
+      </div>
+    </div>`;
+  $('#onboardModal')?.classList.add('show');
+}
+
+async function openOnboardingModal(simMode='live',startStep=0){
+  _obSimMode=simMode||'live';
+  _obStep=typeof startStep==='number'?startStep:0;
+  if(simMode==='update'){
+    setOnboardingSimMode('update');
+    return;
+  }
+  await refreshOnboardingStatus();
+  renderOnboardingModal();
+}
+
+function initOnboardingAndUpdates(){
+  const bg=$('#onboardModal');
+  if(bg){
+    bg.addEventListener('click',e=>{ if(e.target===bg) closeOnboardModal(_obModalMode==='onboard'); });
+  }
+  setTimeout(async ()=>{
+    const st=await refreshOnboardingStatus();
+    let seen=false;
+    try{ seen=localStorage.getItem(OB_DONE_KEY)==='1'; }catch(e){}
+    const qp=new URLSearchParams(location.search);
+    const forceOb=qp.get('onboarding');
+    if(forceOb){
+      openOnboardingModal(forceOb==='1'?'live':forceOb,0);
+    } else if(!seen || (st && !st.agy_installed)){
+      _obStep=seen?1:0;
+      renderOnboardingModal();
+    }
+  },900);
+  setTimeout(()=>checkAppUpdates(false),5500);
+}
+
 /* ---------- Başlat (Son açık sekmeleri geri yükle; yoksa Kasalar ana ekranı) ---------- */
 hydrateVaultSummaryCache();
 initMainScrollTracking();
-initThemes(); initTextPrefs(); initSmoothScroll(); initRailDrag(); initAppClock(); initAppBattery(); initMediaHub(); initPomoPop(); initGcalPomo(); initNoteContextMenu(); syncEffortSelects(); syncAllGemBoxes();
+initThemes(); initTextPrefs(); initSmoothScroll(); initRailDrag(); initAppClock(); initAppBattery(); initMediaHub(); initPomoPop(); initGcalPomo(); initNoteContextMenu(); syncEffortSelects(); syncAllGemBoxes(); initOnboardingAndUpdates();
 let _bootFresh=false; try{ _bootFresh=!sessionStorage.getItem(TAB_STORE_KEY)&&!new URLSearchParams(location.search).get('detach_tab'); }catch(e){}
 if(!restoreSessionTabs()){
   _restoringSession=true;
