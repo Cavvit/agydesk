@@ -16852,7 +16852,7 @@ function _mockUpdatePayload(){
     tag:'v2.1.0',
     has_update:true,
     title:'AgyDesk v2.1.0 — Kişiselleştirilmiş Kurulum & Yeni Temalar',
-    notes:'• Adım adım kişiselleştirilmiş ilk kurulum sihirbazı\n• Öğrenciler için Google AI Öğrenci Planı yönlendirmesi\n• Canlı önizlemeli tema & yazı boyutu seçimi\n• 13 birleşik tema + VG259QL5A otomatik monitör kalibrasyonu',
+    notes:'• Adım adım kişiselleştirilmiş ilk kurulum sihirbazı\n• Öğrenciler için Google AI Öğrenci Planı yönlendirmesi\n• Canlı önizlemeli tema & yazı boyutu seçimi\n• 13 birleşik tema + farklı ekran ve monitörlere duyarlı ergonomi uyarlaması',
     html_url:'https://github.com/Cavvit/agydesk/releases',
     published_at:new Date().toISOString()
   };
