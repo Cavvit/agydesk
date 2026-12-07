@@ -12,7 +12,7 @@
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
-<link rel="stylesheet" href="/styles.css?v=ctx21">
+<link rel="stylesheet" href="/styles.css?v=ctx23">
 </head>
 <body>
 <div class="app" id="app">
@@ -20,16 +20,16 @@
   <!-- RAY -->
   <nav class="rail">
     <div class="logo on" onclick="openKasalarHome(true)" title="AgyDesk — Çalışma Alanları (Ana Ekran)" style="cursor:pointer"><img src="/agydesk_logo.png" alt="AgyDesk"></div>
-    <button class="rbtn" data-mode="write" data-tip="AgyNote">✎</button>
-    <button class="rbtn" data-mode="study" data-tip="AgyStudy">◈</button>
-    <button class="rbtn" data-mode="plan" data-tip="AgyCal">▦</button>
-    <button class="rbtn" data-mode="ai" data-tip="AgyAI">◆</button>
+    <button class="rbtn" data-mode="write" data-tip="AgyNote" aria-label="AgyNote"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
+    <button class="rbtn" data-mode="study" data-tip="AgyStudy" aria-label="AgyStudy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></button>
+    <button class="rbtn" data-mode="plan" data-tip="AgyCal" aria-label="AgyCal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></button>
+    <button class="rbtn" data-mode="ai" data-tip="AgyAI" aria-label="AgyAI">◆</button>
     <div class="sp"></div>
-    <button class="rbtn mbtn-rail" id="mediaBtn" data-tip="AgyPlay"></button>
-    <button class="rbtn" id="fontBtn" data-tip="AgyType (Ctrl +/−)" style="font:600 13px var(--sans)">Aa</button>
-    <button class="rbtn" id="zenBtn" data-tip="AgyZen (Ctrl+.)">◐</button>
-    <button class="rbtn" id="memDrawerBtn" data-tip="İkinci Beyin &amp; Hafıza Doktoru" onclick="openMemoryModal()">🧠</button>
-    <button class="rbtn" id="settingsBtn" data-tip="Ayarlar">⚙</button>
+    <button class="rbtn mbtn-rail" id="mediaBtn" data-tip="AgyPlay" aria-label="AgyPlay"></button>
+    <button class="rbtn" id="fontBtn" data-tip="AgyType (Ctrl +/−)" aria-label="AgyType" style="font:600 13px var(--sans)">Aa</button>
+    <button class="rbtn" id="zenBtn" data-tip="AgyZen (Ctrl+.)" aria-label="AgyZen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/></svg></button>
+    <button class="rbtn" id="memDrawerBtn" data-tip="İkinci Beyin &amp; Hafıza Doktoru" aria-label="İkinci Beyin" onclick="openMemoryModal()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M10.8 7.2 6.2 15.8M13.2 7.2l4.6 8.6M7.5 18h9"/></svg></button>
+    <button class="rbtn" id="settingsBtn" data-tip="Ayarlar" aria-label="Ayarlar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
     <div class="rail-pomo" id="railPomo" style="--p:100;display:none" onclick="togglePomoPop(event)" oncontextmenu="event.preventDefault();gcalPomoToggle()" title="Pomodoro · Tıkla: Mini kontrol · Sağ tık: Duraklat/Başlat">
       <div class="rail-pomo-ring"><span id="railPomoMin">25m</span></div>
       <small id="railPomoTime">25:00</small>
@@ -90,6 +90,10 @@
 
   <!-- ÜST ÇUBUK (OBSIDIAN TARZI ÇERÇEVESİZ BAŞLIK & SEKMELER) -->
   <div class="topbar" id="topbar">
+    <div class="reader-brand" title="AgyDesk Reader · Yalnızca .md görüntüleyici (Kasaya kaydedilmez)">
+      <img src="/agydesk_logo.png" alt="AgyDesk">
+      <span>Reader</span>
+    </div>
     <button class="pbtn on" id="leftTog" onclick="togglePane('left')" title="Sol paneli aç/kapat (Ctrl+B)">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path class="pane-fill" d="M6 3H9.5V21H6A3 3 0 0 1 3 18V6A3 3 0 0 1 6 3Z" fill="currentColor" stroke="none"/><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9.5" y1="3" x2="9.5" y2="21"/></svg>
     </button>
@@ -106,6 +110,11 @@
     <button class="pbtn" id="rightTog" onclick="togglePane('right')" title="Sağ paneli aç/kapat (Ctrl+J)">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path class="pane-fill" d="M14.5 3H18A3 3 0 0 1 21 6V18A3 3 0 0 1 18 21H14.5V3Z" fill="currentColor" stroke="none"/><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="14.5" y1="3" x2="14.5" y2="21"/></svg>
     </button>
+    <div class="reader-tools">
+      <button type="button" class="pbtn" onclick="openExternalMdFile()" title="Harici dosya aç (.md, .pdf, .html, görsel · Ctrl+O)">📂</button>
+      <button type="button" class="pbtn" id="readerThemeBtn" onclick="event.stopPropagation();openThemePop()" title="Tema değiştir">🎨</button>
+      <button type="button" class="pbtn" onclick="document.getElementById('fontBtn')?.click()" title="Yazı tipi ve boyutu (Ctrl +/−)" style="font:600 12px var(--sans)">Aa</button>
+    </div>
     <div class="win-ctrls">
       <button class="win-btn" onclick="winAct('min')" title="Simge durumuna küçült" aria-label="Simge durumuna küçült"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 5h8" stroke="currentColor" stroke-width="1.2"/></svg></button>
       <button class="win-btn" id="winMaxBtn" onclick="winAct('max')" title="Ekranı kapla / Geri yükle" aria-label="Ekranı kapla"><svg width="10" height="10" viewBox="0 0 10 10" fill="none"><rect x="1.5" y="1.5" width="7" height="7" rx=".8" stroke="currentColor" stroke-width="1.2"/></svg></button>
@@ -216,6 +225,6 @@
 <div class="notion-tmenu" id="notionTreeMenu" role="menu"></div>
 <div class="agydrop-pop" id="agyDropMenu" role="listbox"></div>
 
-<script src="/app.js?v=ctx32"></script>
+<script src="/app.js?v=ctx35"></script>
 </body>
 </html>

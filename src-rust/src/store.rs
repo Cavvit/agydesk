@@ -526,7 +526,7 @@ pub fn add_chat_msg(session: &str, w: &str, h: &str) {
 pub fn get_chat_msgs() -> HashMap<String, Vec<Value>> {
     let mut out: HashMap<String, Vec<Value>> = HashMap::new();
     let Ok(c) = open_conn() else { return out };
-    let Ok(mut stmt) = c.prepare("SELECT session, w, h FROM chat_msgs ORDER BY id") else {
+    let Ok(mut stmt) = c.prepare("SELECT session, w, h, ts FROM chat_msgs ORDER BY id") else {
         return out;
     };
     if let Ok(rows) = stmt.query_map([], |r| {
@@ -534,10 +534,15 @@ pub fn get_chat_msgs() -> HashMap<String, Vec<Value>> {
             r.get::<_, String>(0)?,
             r.get::<_, String>(1)?,
             r.get::<_, String>(2)?,
+            r.get::<_, Option<f64>>(3)?,
         ))
     }) {
         for r in rows.flatten() {
-            out.entry(r.0).or_default().push(json!({ "w": r.1, "h": r.2 }));
+            let mut item = json!({ "w": r.1, "h": r.2 });
+            if let Some(ts) = r.3 {
+                item["ts"] = json!(ts);
+            }
+            out.entry(r.0).or_default().push(item);
         }
     }
     out

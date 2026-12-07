@@ -140,6 +140,7 @@ fn focus_existing_agydesk_window() -> bool {
         fn ShowWindow(hwnd: isize, n_cmd_show: i32) -> i32;
         fn SetForegroundWindow(hwnd: isize) -> i32;
         fn GetWindowThreadProcessId(hwnd: isize, lpdw_process_id: *mut u32) -> u32;
+        fn GetWindowTextW(hwnd: isize, lp_string: *mut u16, n_max_count: i32) -> i32;
     }
     const SW_RESTORE: i32 = 9;
     unsafe extern "system" fn enum_cb(hwnd: isize, l_param: isize) -> i32 {
@@ -149,6 +150,14 @@ fn focus_existing_agydesk_window() -> bool {
         let mut pid: u32 = 0;
         GetWindowThreadProcessId(hwnd, &mut pid);
         if pid != 0 && pid != std::process::id() && is_agydesk_pid(pid) {
+            let mut buf = [0u16; 256];
+            let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+            if len > 0 {
+                let title = String::from_utf16_lossy(&buf[..len as usize]);
+                if title.contains("AgyDesk Reader") {
+                    return 1;
+                }
+            }
             let out = l_param as *mut isize;
             *out = hwnd;
             return 0;
@@ -166,6 +175,97 @@ fn focus_existing_agydesk_window() -> bool {
             return true;
         }
         false
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn focus_existing_reader_window() -> bool {
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumWindows(
+            lp_enum_func: unsafe extern "system" fn(isize, isize) -> i32,
+            l_param: isize,
+        ) -> i32;
+        fn IsWindowVisible(hwnd: isize) -> i32;
+        fn IsIconic(hwnd: isize) -> i32;
+        fn ShowWindow(hwnd: isize, n_cmd_show: i32) -> i32;
+        fn SetForegroundWindow(hwnd: isize) -> i32;
+        fn GetWindowThreadProcessId(hwnd: isize, lpdw_process_id: *mut u32) -> u32;
+        fn GetWindowTextW(hwnd: isize, lp_string: *mut u16, n_max_count: i32) -> i32;
+    }
+    const SW_RESTORE: i32 = 9;
+    unsafe extern "system" fn enum_cb(hwnd: isize, l_param: isize) -> i32 {
+        if IsWindowVisible(hwnd) == 0 {
+            return 1;
+        }
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid != 0 && pid != std::process::id() && is_agydesk_pid(pid) {
+            let mut buf = [0u16; 256];
+            let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+            if len > 0 {
+                let title = String::from_utf16_lossy(&buf[..len as usize]);
+                if title.contains("AgyDesk Reader") {
+                    let out = l_param as *mut isize;
+                    *out = hwnd;
+                    return 0;
+                }
+            }
+        }
+        1
+    }
+    unsafe {
+        let mut found: isize = 0;
+        EnumWindows(enum_cb, &mut found as *mut isize as isize);
+        if found != 0 {
+            if IsIconic(found) != 0 {
+                ShowWindow(found, SW_RESTORE);
+            }
+            SetForegroundWindow(found);
+            return true;
+        }
+        false
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn focus_existing_reader_window() -> bool {
+    false
+}
+
+fn enqueue_file_to_existing_reader(path: &std::path::Path) -> bool {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    let (session_token, _) = config::read_ui_session_tokens();
+    if session_token.is_empty() {
+        return false;
+    }
+    let body = json!({ "path": path.display().to_string() }).to_string();
+    let mut stream = match TcpStream::connect_timeout(
+        &"127.0.0.1:8780".parse().unwrap(),
+        Duration::from_millis(600),
+    ) {
+        Ok(s) => s,
+        Err(_) => return false,
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(900)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(900)));
+    let req = format!(
+        "POST /api/ext/reader/enqueue HTTP/1.1\r\nHost: 127.0.0.1:8780\r\nContent-Type: application/json\r\nx-agydesk-token: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        session_token,
+        body.len(),
+        body
+    );
+    if stream.write_all(req.as_bytes()).is_err() {
+        return false;
+    }
+    let mut resp = [0u8; 64];
+    match stream.read(&mut resp) {
+        Ok(n) if n > 0 => {
+            let head = String::from_utf8_lossy(&resp[..n]);
+            head.starts_with("HTTP/1.1 200") || head.starts_with("HTTP/1.0 200")
+        }
+        _ => false,
     }
 }
 
@@ -2806,6 +2906,24 @@ async fn memory_doctor_ep(Query(p): Query<MemoryDoctorParams>) -> Json<Value> {
     Json(res)
 }
 
+#[derive(Deserialize)]
+struct MemoryGraphParams {
+    focus: Option<String>,
+    scope: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn memory_graph_ep(Query(p): Query<MemoryGraphParams>) -> Json<Value> {
+    let scope = p.scope.unwrap_or_else(|| "global".to_string());
+    let limit = p.limit.unwrap_or(180);
+    let res = tokio::task::spawn_blocking(move || {
+        memory_graph::get_graph_data(p.focus.as_deref(), &scope, limit)
+    })
+    .await
+    .unwrap_or_else(|e| json!({ "ok": false, "nodes": [], "edges": [], "error": e.to_string() }));
+    Json(res)
+}
+
 async fn memory_recent_ep() -> Json<Value> {
     let res = tokio::task::spawn_blocking(|| memory_graph::list_recent_memories(40))
         .await
@@ -2972,6 +3090,8 @@ struct MediaCmdReq {
     app: String,
     #[serde(default)]
     position_ms: Option<i64>,
+    #[serde(default)]
+    device_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -2992,6 +3112,8 @@ struct MediaVolumeReq {
     muted: Option<bool>,
     #[serde(default)]
     toggle_mute: bool,
+    #[serde(default)]
+    device_id: Option<String>,
 }
 
 async fn media_status_ep(Query(q): Query<MediaStatusQuery>) -> Json<Value> {
@@ -3002,7 +3124,7 @@ async fn media_status_ep(Query(q): Query<MediaStatusQuery>) -> Json<Value> {
 }
 
 async fn media_cmd_ep(Json(r): Json<MediaCmdReq>) -> Response {
-    let res = tokio::task::spawn_blocking(move || media::send_cmd(&r.action, &r.app, r.position_ms))
+    let res = tokio::task::spawn_blocking(move || media::send_cmd(&r.action, &r.app, r.position_ms, r.device_id))
         .await
         .unwrap_or_else(|_| json!({"ok": false, "error": "Medya görevi başarısız"}));
     if res.get("ok").and_then(|v| v.as_bool()) == Some(true) {
@@ -3034,7 +3156,7 @@ async fn media_open_ep(Json(r): Json<MediaOpenReq>) -> Response {
 }
 
 async fn media_volume_ep(Json(r): Json<MediaVolumeReq>) -> Response {
-    let res = tokio::task::spawn_blocking(move || media::set_volume(r.volume, r.muted, r.toggle_mute))
+    let res = tokio::task::spawn_blocking(move || media::set_volume(r.volume, r.muted, r.toggle_mute, r.device_id))
         .await
         .unwrap_or_else(|_| json!({"ok": false, "error": "Ses ayarı başarısız"}));
     if res.get("ok").and_then(|v| v.as_bool()) == Some(true) {
@@ -3416,6 +3538,289 @@ fn open_external_target(raw_target: &str, reveal: bool) -> Result<(String, Strin
     Err(format!("Yol bulunamadı: {}", path.display()))
 }
 
+#[derive(Deserialize)]
+struct ExtMdQuery {
+    path: String,
+}
+
+#[derive(Deserialize)]
+struct ExtMdSaveReq {
+    path: String,
+    content: String,
+}
+
+fn is_supported_ext_reader_ext(ext: &str) -> bool {
+    matches!(
+        ext,
+        "md" | "markdown"
+            | "txt"
+            | "pdf"
+            | "html"
+            | "htm"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "webp"
+            | "gif"
+            | "svg"
+            | "bmp"
+            | "json"
+            | "csv"
+            | "xml"
+            | "yaml"
+            | "yml"
+            | "log"
+            | "ini"
+            | "toml"
+            | "py"
+            | "js"
+            | "ts"
+            | "css"
+            | "rs"
+            | "c"
+            | "cpp"
+            | "h"
+            | "hpp"
+            | "java"
+            | "sql"
+            | "sh"
+            | "ps1"
+            | "bat"
+    )
+}
+
+fn is_ext_text_editable(ext: &str) -> bool {
+    matches!(
+        ext,
+        "md" | "markdown"
+            | "txt"
+            | "json"
+            | "csv"
+            | "xml"
+            | "yaml"
+            | "yml"
+            | "log"
+            | "ini"
+            | "toml"
+            | "py"
+            | "js"
+            | "ts"
+            | "css"
+            | "rs"
+            | "c"
+            | "cpp"
+            | "h"
+            | "hpp"
+            | "java"
+            | "sql"
+            | "sh"
+            | "ps1"
+            | "bat"
+    )
+}
+
+fn ext_reader_kind(ext: &str) -> &'static str {
+    match ext {
+        "pdf" => "pdf",
+        "html" | "htm" => "html",
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" | "bmp" => "image",
+        "md" | "markdown" => "md",
+        _ => "code",
+    }
+}
+
+fn ext_reader_mime(ext: &str) -> &'static str {
+    match ext {
+        "pdf" => "application/pdf",
+        "html" | "htm" => "text/html; charset=utf-8",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        "bmp" => "image/bmp",
+        "json" => "application/json; charset=utf-8",
+        "xml" => "application/xml; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" => "application/javascript; charset=utf-8",
+        _ => "text/plain; charset=utf-8",
+    }
+}
+
+fn validate_ext_md_path(raw: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim().trim_matches('"');
+    if trimmed.is_empty() {
+        return Err("Dosya yolu boş".to_string());
+    }
+    let p = PathBuf::from(trimmed);
+    if !p.is_file() {
+        return Err(format!("Dosya bulunamadı: {}", p.display()));
+    }
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !is_supported_ext_reader_ext(&ext) {
+        return Err(format!("Bu dosya türü desteklenmiyor: .{}", ext));
+    }
+    Ok(p)
+}
+
+async fn ext_md_get_ep(Query(q): Query<ExtMdQuery>) -> Response {
+    let raw = q.path;
+    let res = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let p = validate_ext_md_path(&raw)?;
+        let meta = std::fs::metadata(&p).map_err(|e| e.to_string())?;
+        let ext = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        let kind = ext_reader_kind(&ext);
+        let size_kb = (meta.len() + 1023) / 1024;
+        let content = if kind == "md" || kind == "code" {
+            if meta.len() > 16 * 1024 * 1024 {
+                return Err("Metin dosyası 16 MB sınırını aşıyor".to_string());
+            }
+            let bytes = std::fs::read(&p).map_err(|e| e.to_string())?;
+            String::from_utf8_lossy(&bytes).into_owned()
+        } else {
+            if meta.len() > 128 * 1024 * 1024 {
+                return Err("Dosya 128 MB sınırını aşıyor".to_string());
+            }
+            String::new()
+        };
+        let name = p
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("harici")
+            .to_string();
+        Ok(json!({
+            "ok": true,
+            "path": p.display().to_string(),
+            "name": name,
+            "ext": format!(".{}", ext),
+            "kind": kind,
+            "size_kb": size_kb,
+            "content": content
+        }))
+    })
+    .await;
+    match res {
+        Ok(Ok(val)) => Json(val).into_response(),
+        Ok(Err(msg)) => err_resp(StatusCode::BAD_REQUEST, msg),
+        Err(e) => err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn ext_raw_get_ep(Query(q): Query<ExtMdQuery>) -> Response {
+    let raw = q.path;
+    let res = tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, &'static str), String> {
+        let p = validate_ext_md_path(&raw)?;
+        let meta = std::fs::metadata(&p).map_err(|e| e.to_string())?;
+        if meta.len() > 128 * 1024 * 1024 {
+            return Err("Dosya 128 MB sınırını aşıyor".to_string());
+        }
+        let ext = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        let bytes = std::fs::read(&p).map_err(|e| e.to_string())?;
+        Ok((bytes, ext_reader_mime(&ext)))
+    })
+    .await;
+    match res {
+        Ok(Ok((bytes, mime))) => {
+            let mut resp = (
+                StatusCode::OK,
+                [
+                    (header::CONTENT_TYPE, HeaderValue::from_static(mime)),
+                    (
+                        header::CONTENT_DISPOSITION,
+                        HeaderValue::from_static("inline"),
+                    ),
+                    (
+                        header::X_CONTENT_TYPE_OPTIONS,
+                        HeaderValue::from_static("nosniff"),
+                    ),
+                ],
+                bytes,
+            )
+                .into_response();
+            // Isolate active document types (HTML/SVG/XML/JS) in an opaque sandbox origin
+            // so untrusted external files cannot access same-origin cookies or /api/* endpoints.
+            if mime.starts_with("text/html") || mime.starts_with("application/xml") {
+                resp.headers_mut().insert(
+                    header::CONTENT_SECURITY_POLICY,
+                    HeaderValue::from_static(
+                        "sandbox allow-scripts; default-src 'unsafe-inline' data: blob:; connect-src 'none'",
+                    ),
+                );
+            } else if mime == "image/svg+xml" || mime.starts_with("application/javascript") {
+                resp.headers_mut().insert(
+                    header::CONTENT_SECURITY_POLICY,
+                    HeaderValue::from_static("sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:"),
+                );
+            }
+            resp
+        }
+        Ok(Err(msg)) => err_resp(StatusCode::BAD_REQUEST, msg),
+        Err(e) => err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn ext_md_post_ep(Json(r): Json<ExtMdSaveReq>) -> Response {
+    let raw = r.path;
+    let content = r.content;
+    let res = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let p = validate_ext_md_path(&raw)?;
+        let ext = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        if !is_ext_text_editable(&ext) {
+            return Err("Bu dosya türü salt okunur".to_string());
+        }
+        std::fs::write(&p, content.as_bytes()).map_err(|e| e.to_string())?;
+        Ok(json!({ "ok": true, "path": p.display().to_string() }))
+    })
+    .await;
+    match res {
+        Ok(Ok(val)) => Json(val).into_response(),
+        Ok(Err(msg)) => err_resp(StatusCode::BAD_REQUEST, msg),
+        Err(e) => err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+static READER_OPEN_QUEUE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+async fn ext_reader_enqueue_ep(Json(r): Json<ExtMdQuery>) -> Response {
+    let raw = r.path;
+    match validate_ext_md_path(&raw) {
+        Ok(p) => {
+            let s = p.display().to_string();
+            if let Ok(mut q) = READER_OPEN_QUEUE.lock() {
+                if !q.contains(&s) {
+                    q.push(s.clone());
+                }
+            }
+            Json(json!({ "ok": true, "path": s })).into_response()
+        }
+        Err(msg) => err_resp(StatusCode::BAD_REQUEST, msg),
+    }
+}
+
+async fn ext_reader_poll_ep() -> Response {
+    let paths: Vec<String> = READER_OPEN_QUEUE
+        .lock()
+        .map(|mut q| std::mem::take(&mut *q))
+        .unwrap_or_default();
+    Json(json!({ "ok": true, "paths": paths })).into_response()
+}
+
 async fn open_target_ep(Json(r): Json<OpenTargetReq>) -> Response {
     let target = r.target;
     let reveal = r.reveal;
@@ -3673,11 +4078,42 @@ struct DetachReq {
     w: Option<f64>,
     #[serde(default)]
     h: Option<f64>,
+    #[serde(default)]
+    phys: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WinResizeDir {
+    N,
+    S,
+    E,
+    W,
+    Nw,
+    Ne,
+    Sw,
+    Se,
+}
+
+impl WinResizeDir {
+    fn from_code(s: &str) -> Option<Self> {
+        match s {
+            "n" => Some(Self::N),
+            "s" => Some(Self::S),
+            "e" => Some(Self::E),
+            "w" => Some(Self::W),
+            "nw" => Some(Self::Nw),
+            "ne" => Some(Self::Ne),
+            "sw" => Some(Self::Sw),
+            "se" => Some(Self::Se),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
 enum WinCmd {
     Drag,
+    Resize(WinResizeDir),
     Minimize,
     ToggleMaximize,
     Close,
@@ -3774,6 +4210,248 @@ fn monitor_handle_for_hwnd(_hwnd: isize) -> isize { 0 }
 #[cfg(not(target_os = "windows"))]
 fn detect_display_profile(_hmon: isize) -> (&'static str, &'static str) { ("lgd", "Laptop IPS") }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct MonitorBox {
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    scale: f64,
+}
+
+#[cfg(target_os = "windows")]
+fn start_native_resize(hwnd: isize, dir: WinResizeDir, _window: &tao::window::Window) {
+    #[repr(C)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+    extern "system" {
+        fn IsZoomed(hwnd: isize) -> i32;
+        fn GetCursorPos(lp_point: *mut Point) -> i32;
+        fn ReleaseCapture() -> i32;
+        fn PostMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> i32;
+    }
+    const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+    if hwnd == 0 {
+        return;
+    }
+    let ht: usize = match dir {
+        WinResizeDir::W => 10,
+        WinResizeDir::E => 11,
+        WinResizeDir::N => 12,
+        WinResizeDir::Nw => 13,
+        WinResizeDir::Ne => 14,
+        WinResizeDir::S => 15,
+        WinResizeDir::Sw => 16,
+        WinResizeDir::Se => 17,
+    };
+    unsafe {
+        if IsZoomed(hwnd) != 0 {
+            return;
+        }
+        let mut pt = Point { x: 0, y: 0 };
+        if GetCursorPos(&mut pt) == 0 {
+            return;
+        }
+        let _ = ReleaseCapture();
+        let lx = (pt.x as i16 as u16) as usize;
+        let ly = (pt.y as i16 as u16) as usize;
+        let lparam = (lx | (ly << 16)) as isize;
+        let _ = PostMessageW(hwnd, WM_NCLBUTTONDOWN, ht, lparam);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn start_native_resize(_hwnd: isize, dir: WinResizeDir, window: &tao::window::Window) {
+    use tao::window::ResizeDirection;
+    let td = match dir {
+        WinResizeDir::N => ResizeDirection::North,
+        WinResizeDir::S => ResizeDirection::South,
+        WinResizeDir::E => ResizeDirection::East,
+        WinResizeDir::W => ResizeDirection::West,
+        WinResizeDir::Nw => ResizeDirection::NorthWest,
+        WinResizeDir::Ne => ResizeDirection::NorthEast,
+        WinResizeDir::Sw => ResizeDirection::SouthWest,
+        WinResizeDir::Se => ResizeDirection::SouthEast,
+    };
+    let _ = window.drag_resize_window(td);
+}
+
+#[cfg(target_os = "windows")]
+fn is_hwnd_zoomed_or(hwnd: isize, fallback: bool) -> bool {
+    extern "system" {
+        fn IsZoomed(hwnd: isize) -> i32;
+    }
+    if hwnd == 0 {
+        return fallback;
+    }
+    unsafe { IsZoomed(hwnd) != 0 }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn is_hwnd_zoomed_or(_hwnd: isize, fallback: bool) -> bool {
+    fallback
+}
+
+#[cfg(target_os = "windows")]
+fn is_hwnd_iconic_or(hwnd: isize, fallback: bool) -> bool {
+    extern "system" {
+        fn IsIconic(hwnd: isize) -> i32;
+    }
+    if hwnd == 0 {
+        return fallback;
+    }
+    unsafe { IsIconic(hwnd) != 0 }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn is_hwnd_iconic_or(_hwnd: isize, fallback: bool) -> bool {
+    fallback
+}
+
+#[cfg(target_os = "windows")]
+fn hwnd_outer_rect(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
+    #[repr(C)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    extern "system" {
+        fn GetWindowRect(hwnd: isize, lp_rect: *mut Rect) -> i32;
+    }
+    if hwnd == 0 {
+        return None;
+    }
+    unsafe {
+        let mut rc = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+        if GetWindowRect(hwnd, &mut rc) == 0 {
+            return None;
+        }
+        Some((rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top))
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn hwnd_outer_rect(_hwnd: isize) -> Option<(i32, i32, i32, i32)> {
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn set_hwnd_outer_rect(hwnd: isize, x: i32, y: i32, w: i32, h: i32) {
+    extern "system" {
+        fn SetWindowPos(
+            hwnd: isize,
+            hwnd_insert_after: isize,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            u_flags: u32,
+        ) -> i32;
+    }
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
+    if hwnd == 0 {
+        return;
+    }
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            0,
+            x,
+            y,
+            w.max(400),
+            h.max(300),
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn set_hwnd_outer_rect(_hwnd: isize, _x: i32, _y: i32, _w: i32, _h: i32) {}
+
+#[cfg(target_os = "windows")]
+fn get_cursor_screen_pos() -> Option<(i32, i32)> {
+    #[repr(C)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+    extern "system" {
+        fn GetCursorPos(lp_point: *mut Point) -> i32;
+    }
+    unsafe {
+        let mut pt = Point { x: 0, y: 0 };
+        if GetCursorPos(&mut pt) != 0 {
+            Some((pt.x, pt.y))
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn get_cursor_screen_pos() -> Option<(i32, i32)> {
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn monitor_work_box_for_hwnd(hwnd: isize, fallback_scale: f64) -> Option<MonitorBox> {
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[repr(C)]
+    struct MonitorInfoExW {
+        cb_size: u32,
+        rc_monitor: Rect,
+        rc_work: Rect,
+        dw_flags: u32,
+        sz_device: [u16; 32],
+    }
+    extern "system" {
+        fn GetMonitorInfoW(hmonitor: isize, lpmi: *mut MonitorInfoExW) -> i32;
+    }
+    let hmon = monitor_handle_for_hwnd(hwnd);
+    if hmon == 0 {
+        return None;
+    }
+    unsafe {
+        let mut mi = MonitorInfoExW {
+            cb_size: std::mem::size_of::<MonitorInfoExW>() as u32,
+            rc_monitor: Rect { left: 0, top: 0, right: 0, bottom: 0 },
+            rc_work: Rect { left: 0, top: 0, right: 0, bottom: 0 },
+            dw_flags: 0,
+            sz_device: [0; 32],
+        };
+        if GetMonitorInfoW(hmon, &mut mi) == 0 {
+            return None;
+        }
+        let w = (mi.rc_work.right - mi.rc_work.left).max(600);
+        let h = (mi.rc_work.bottom - mi.rc_work.top).max(420);
+        Some(MonitorBox {
+            x: mi.rc_work.left,
+            y: mi.rc_work.top,
+            w,
+            h,
+            scale: fallback_scale.max(0.5),
+        })
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn monitor_work_box_for_hwnd(_hwnd: isize, _fallback_scale: f64) -> Option<MonitorBox> {
+    None
+}
+
 fn percent_encode_query(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.as_bytes() {
@@ -3789,6 +4467,35 @@ fn percent_encode_query(s: &str) -> String {
     out
 }
 
+fn parse_open_file_cli_arg() -> Option<PathBuf> {
+    let args: Vec<String> = std::env::args().collect();
+    let mut i = 1;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if matches!(a, "--detached-tab" | "--detach-token" | "--x" | "--y" | "--w" | "--h") {
+            i += 2;
+            continue;
+        }
+        if a.starts_with("--") {
+            i += 1;
+            continue;
+        }
+        let candidate = PathBuf::from(a.trim().trim_matches('"'));
+        if candidate.is_file() {
+            let ext = candidate
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if is_supported_ext_reader_ext(&ext) {
+                return Some(candidate);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
 fn parse_detach_cli_args() -> Option<DetachReq> {
     let args: Vec<String> = std::env::args().collect();
     let mut tab: Option<String> = None;
@@ -3797,6 +4504,7 @@ fn parse_detach_cli_args() -> Option<DetachReq> {
     let mut y: Option<f64> = None;
     let mut w: Option<f64> = None;
     let mut h: Option<f64> = None;
+    let mut phys = false;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -3824,82 +4532,326 @@ fn parse_detach_cli_args() -> Option<DetachReq> {
                 h = args[i + 1].parse::<f64>().ok();
                 i += 2;
             }
+            "--phys" => {
+                phys = true;
+                i += 1;
+            }
             _ => {
                 i += 1;
             }
         }
     }
-    tab.map(|t| DetachReq { tab: t, token, x, y, w, h })
+    tab.map(|t| DetachReq { tab: t, token, x, y, w, h, phys })
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct WinBounds {
-    w: f64,
-    h: f64,
-    x: f64,
-    y: f64,
+    w: i32,
+    h: i32,
+    x: i32,
+    y: i32,
     max: bool,
 }
 
-fn load_win_bounds(sw: f64, sh: f64) -> WinBounds {
-    let def_w = (sw * 0.82).clamp(960.0, 1340.0).min((sw - 24.0).max(760.0));
-    let def_h = (sh * 0.82).clamp(620.0, 840.0).min((sh - 48.0).max(520.0));
-    let def_x = ((sw - def_w) / 2.0).max(12.0);
-    let def_y = ((sh - def_h) / 2.0).max(12.0);
-    let mut b = WinBounds {
-        w: def_w,
-        h: def_h,
-        x: def_x,
-        y: def_y,
+fn default_bounds_on_monitor(m: MonitorBox) -> WinBounds {
+    let sc = m.scale.max(0.5);
+    let lsw = (m.w as f64) / sc;
+    let lsh = (m.h as f64) / sc;
+    let def_lw = (lsw * 0.82).clamp(960.0, 1340.0).min((lsw - 24.0).max(600.0));
+    let def_lh = (lsh * 0.82).clamp(620.0, 840.0).min((lsh - 48.0).max(420.0));
+    let pw = ((def_lw * sc).round() as i32).clamp(600.min(m.w), m.w);
+    let ph = ((def_lh * sc).round() as i32).clamp(420.min(m.h), m.h);
+    let px = m.x + ((m.w - pw) / 2).max(0);
+    let py = m.y + ((m.h - ph) / 2).max(0);
+    WinBounds {
+        w: pw,
+        h: ph,
+        x: px,
+        y: py,
         max: false,
-    };
-
-    let state = store::get_ui_state();
-    let Some(raw) = state.get("win_bounds").and_then(|v| v.as_str()) else {
-        return b;
-    };
-    let Ok(v) = serde_json::from_str::<Value>(raw) else {
-        return b;
-    };
-    if let (Some(w), Some(h)) = (
-        v.get("w").and_then(|n| n.as_f64()),
-        v.get("h").and_then(|n| n.as_f64()),
-    ) {
-        if w.is_finite() && h.is_finite() {
-            b.w = w.clamp(760.0, (sw - 20.0).max(760.0));
-            b.h = h.clamp(520.0, (sh - 44.0).max(520.0));
-        }
     }
-    if let (Some(x), Some(y)) = (
-        v.get("x").and_then(|n| n.as_f64()),
-        v.get("y").and_then(|n| n.as_f64()),
-    ) {
-        if x.is_finite() && y.is_finite() && x >= -40.0 && x <= sw - 180.0 && y >= 0.0 && y <= sh - 120.0 {
-            b.x = x;
-            b.y = y;
-        }
-    }
-    b.max = v.get("max").and_then(|m| m.as_bool()).unwrap_or(false);
-    b
 }
 
-fn save_win_bounds(b: &WinBounds) {
-    let mut map = serde_json::Map::new();
-    let val = json!({
-        "w": b.w.round(),
-        "h": b.h.round(),
-        "x": b.x.round(),
-        "y": b.y.round(),
-        "max": b.max
+fn clamp_rect_to_monitors(
+    cx: i32,
+    cy: i32,
+    cw: i32,
+    ch: i32,
+    max: bool,
+    primary: MonitorBox,
+    monitors: &[MonitorBox],
+) -> WinBounds {
+    let fallback = [primary];
+    let list = if monitors.is_empty() { &fallback[..] } else { monitors };
+
+    let mut best_mon: Option<(MonitorBox, i64)> = None;
+    for &m in list {
+        let ox = (cx + cw).min(m.x + m.w) - cx.max(m.x);
+        let oy = (cy + ch).min(m.y + m.h) - cy.max(m.y);
+        if ox >= 120 && oy >= 48 {
+            let area = (ox as i64) * (oy as i64);
+            if best_mon.map_or(true, |(_, ba)| area > ba) {
+                best_mon = Some((m, area));
+            }
+        }
+    }
+
+    let Some((m, _)) = best_mon else {
+        let mut b = default_bounds_on_monitor(primary);
+        b.max = max;
+        return b;
+    };
+
+    let min_w = ((600.0 * m.scale.max(0.5)).round() as i32).min(m.w);
+    let min_h = ((420.0 * m.scale.max(0.5)).round() as i32).min(m.h);
+    let w = cw.clamp(min_w, m.w);
+    let h = ch.clamp(min_h, m.h);
+    let min_x = m.x - w + 120.min(w);
+    let max_x = (m.x + m.w - 120.min(w)).max(min_x);
+    let min_y = m.y - 8;
+    let max_y = (m.y + m.h - 60).max(min_y);
+    WinBounds {
+        w,
+        h,
+        x: cx.clamp(min_x, max_x),
+        y: cy.clamp(min_y, max_y),
+        max,
+    }
+}
+
+fn resolve_win_bounds(
+    raw_json: Option<&str>,
+    primary: MonitorBox,
+    monitors: &[MonitorBox],
+) -> WinBounds {
+    let def = default_bounds_on_monitor(primary);
+    let Some(raw) = raw_json else {
+        return def;
+    };
+    let Ok(v) = serde_json::from_str::<Value>(raw) else {
+        return def;
+    };
+    let max = v.get("max").and_then(|m| m.as_bool()).unwrap_or(false);
+    let is_phys = v.get("phys").and_then(|p| p.as_bool()).unwrap_or(false);
+
+    let rw = v.get("w").and_then(|n| n.as_f64()).filter(|n| n.is_finite());
+    let rh = v.get("h").and_then(|n| n.as_f64()).filter(|n| n.is_finite());
+    let rx = v.get("x").and_then(|n| n.as_f64()).filter(|n| n.is_finite());
+    let ry = v.get("y").and_then(|n| n.as_f64()).filter(|n| n.is_finite());
+
+    let scale_for_legacy = if is_phys {
+        1.0
+    } else if let (Some(lx), Some(ly)) = (rx, ry) {
+        let fallback = [primary];
+        let list = if monitors.is_empty() { &fallback[..] } else { monitors };
+        list.iter()
+            .find(|m| {
+                let sc = m.scale.max(0.5);
+                let px = (lx * sc).round() as i32;
+                let py = (ly * sc).round() as i32;
+                px >= m.x - 40 && px < m.x + m.w && py >= m.y - 40 && py < m.y + m.h
+            })
+            .map(|m| m.scale.max(0.5))
+            .unwrap_or_else(|| primary.scale.max(0.5))
+    } else {
+        primary.scale.max(0.5)
+    };
+
+    let cw = rw
+        .map(|w| (w * scale_for_legacy).round() as i32)
+        .unwrap_or(def.w);
+    let ch = rh
+        .map(|h| (h * scale_for_legacy).round() as i32)
+        .unwrap_or(def.h);
+    let cx = rx
+        .map(|x| (x * scale_for_legacy).round() as i32)
+        .unwrap_or(def.x);
+    let cy = ry
+        .map(|y| (y * scale_for_legacy).round() as i32)
+        .unwrap_or(def.y);
+
+    clamp_rect_to_monitors(cx, cy, cw, ch, max, primary, monitors)
+}
+
+fn relocate_bounds_if_monitor_changed(bounds: &mut WinBounds, cur_mon: MonitorBox) {
+    let mid_x = bounds.x + bounds.w / 2;
+    let mid_y = bounds.y + bounds.h / 2;
+    if mid_x >= cur_mon.x
+        && mid_x < cur_mon.x + cur_mon.w
+        && mid_y >= cur_mon.y
+        && mid_y < cur_mon.y + cur_mon.h
+    {
+        return;
+    }
+    let min_w = ((600.0 * cur_mon.scale.max(0.5)).round() as i32).min(cur_mon.w);
+    let min_h = ((420.0 * cur_mon.scale.max(0.5)).round() as i32).min(cur_mon.h);
+    bounds.w = bounds.w.clamp(min_w, (cur_mon.w - 24).max(min_w));
+    bounds.h = bounds.h.clamp(min_h, (cur_mon.h - 48).max(min_h));
+    bounds.x = cur_mon.x + ((cur_mon.w - bounds.w) / 2).max(0);
+    bounds.y = cur_mon.y + ((cur_mon.h - bounds.h) / 2).max(0);
+}
+
+fn mon_key(m: MonitorBox) -> String {
+    format!("{}:{}:{}x{}", m.x, m.y, m.w, m.h)
+}
+
+fn monitor_for_point(pt: (i32, i32), monitors: &[MonitorBox]) -> Option<MonitorBox> {
+    if monitors.is_empty() {
+        return None;
+    }
+    if let Some(&exact) = monitors
+        .iter()
+        .find(|m| pt.0 >= m.x && pt.0 < m.x + m.w && pt.1 >= m.y && pt.1 < m.y + m.h)
+    {
+        return Some(exact);
+    }
+    monitors
+        .iter()
+        .copied()
+        .min_by_key(|m| {
+            let cx = pt.0.clamp(m.x, (m.x + m.w - 1).max(m.x));
+            let cy = pt.1.clamp(m.y, (m.y + m.h - 1).max(m.y));
+            let dx = (pt.0 - cx) as i64;
+            let dy = (pt.1 - cy) as i64;
+            dx * dx + dy * dy
+        })
+}
+
+fn resolve_win_bounds_for_launch(
+    raw_json: Option<&str>,
+    launch_cursor: Option<(i32, i32)>,
+    primary: MonitorBox,
+    monitors: &[MonitorBox],
+) -> WinBounds {
+    let base = resolve_win_bounds(raw_json, primary, monitors);
+    let Some(pt) = launch_cursor else {
+        return base;
+    };
+    let fallback = [primary];
+    let list = if monitors.is_empty() { &fallback[..] } else { monitors };
+    let Some(target_mon) = monitor_for_point(pt, list) else {
+        return base;
+    };
+
+    let mid_x = base.x + base.w / 2;
+    let mid_y = base.y + base.h / 2;
+    if mid_x >= target_mon.x
+        && mid_x < target_mon.x + target_mon.w
+        && mid_y >= target_mon.y
+        && mid_y < target_mon.y + target_mon.h
+    {
+        return base;
+    }
+
+    if let Some(raw) = raw_json {
+        if let Ok(v) = serde_json::from_str::<Value>(raw) {
+            let key = mon_key(target_mon);
+            if let Some(mv) = v.get("mons").and_then(|m| m.get(&key)) {
+                if let (Some(mw), Some(mh), Some(mx), Some(my)) = (
+                    mv.get("w").and_then(|n| n.as_i64()),
+                    mv.get("h").and_then(|n| n.as_i64()),
+                    mv.get("x").and_then(|n| n.as_i64()),
+                    mv.get("y").and_then(|n| n.as_i64()),
+                ) {
+                    let mmax = mv.get("max").and_then(|b| b.as_bool()).unwrap_or(base.max);
+                    return clamp_rect_to_monitors(
+                        mx as i32,
+                        my as i32,
+                        mw as i32,
+                        mh as i32,
+                        mmax,
+                        target_mon,
+                        std::slice::from_ref(&target_mon),
+                    );
+                }
+            }
+        }
+    }
+
+    let src_scale = monitor_for_point((mid_x, mid_y), list)
+        .map(|m| m.scale.max(0.5))
+        .unwrap_or_else(|| primary.scale.max(0.5));
+    let dst_scale = target_mon.scale.max(0.5);
+    let ratio = dst_scale / src_scale;
+    let nw = ((base.w as f64) * ratio).round() as i32;
+    let nh = ((base.h as f64) * ratio).round() as i32;
+    let min_w = ((600.0 * dst_scale).round() as i32).min(target_mon.w);
+    let min_h = ((420.0 * dst_scale).round() as i32).min(target_mon.h);
+    let cw = nw.clamp(min_w, (target_mon.w - 24).max(min_w));
+    let ch = nh.clamp(min_h, (target_mon.h - 48).max(min_h));
+    let cx = target_mon.x + ((target_mon.w - cw) / 2).max(0);
+    let cy = target_mon.y + ((target_mon.h - ch) / 2).max(0);
+    clamp_rect_to_monitors(
+        cx,
+        cy,
+        cw,
+        ch,
+        base.max,
+        target_mon,
+        std::slice::from_ref(&target_mon),
+    )
+}
+
+fn encode_win_bounds_json(
+    prev_raw: Option<&str>,
+    b: &WinBounds,
+    monitors: &[MonitorBox],
+) -> String {
+    let mut mons = prev_raw
+        .and_then(|r| serde_json::from_str::<Value>(r).ok())
+        .and_then(|v| v.get("mons").and_then(|m| m.as_object()).cloned())
+        .unwrap_or_default();
+    if let Some(m) = monitor_for_point((b.x + b.w / 2, b.y + b.h / 2), monitors) {
+        if mons.len() >= 8 && !mons.contains_key(&mon_key(m)) {
+            if let Some(first_k) = mons.keys().next().cloned() {
+                mons.remove(&first_k);
+            }
+        }
+        mons.insert(
+            mon_key(m),
+            json!({
+                "w": b.w,
+                "h": b.h,
+                "x": b.x,
+                "y": b.y,
+                "max": b.max
+            }),
+        );
+    }
+    json!({
+        "w": b.w,
+        "h": b.h,
+        "x": b.x,
+        "y": b.y,
+        "max": b.max,
+        "phys": true,
+        "mons": mons
     })
-    .to_string();
+    .to_string()
+}
+
+fn load_win_bounds(
+    launch_cursor: Option<(i32, i32)>,
+    primary: MonitorBox,
+    monitors: &[MonitorBox],
+) -> WinBounds {
+    let state = store::get_ui_state();
+    let raw = state.get("win_bounds").and_then(|v| v.as_str());
+    resolve_win_bounds_for_launch(raw, launch_cursor, primary, monitors)
+}
+
+fn save_win_bounds(b: &WinBounds, monitors: &[MonitorBox]) {
+    let state = store::get_ui_state();
+    let prev_raw = state.get("win_bounds").and_then(|v| v.as_str());
+    let val = encode_win_bounds_json(prev_raw, b, monitors);
+    let mut map = serde_json::Map::new();
     map.insert("win_bounds".to_string(), Value::String(val));
     store::set_ui_state(&map);
 }
 
-fn run_native_window() {
+fn run_native_window(launch_cursor: Option<(i32, i32)>) {
     use tao::{
-        dpi::{LogicalPosition, LogicalSize},
+        dpi::{LogicalSize, PhysicalSize},
         event::{Event as TaoEvent, WindowEvent},
         event_loop::{ControlFlow, EventLoopBuilder},
         platform::windows::{WindowBuilderExtWindows, WindowExtWindows},
@@ -3912,12 +4864,14 @@ fn run_native_window() {
     store::init();
 
     let detach_cli = parse_detach_cli_args();
+    let open_file_cli = parse_open_file_cli_arg();
     let is_detached = detach_cli.is_some();
+    let is_md_reader = open_file_cli.is_some();
     let onboarding_done = store::get_ui_state()
         .get("onboarding_done")
         .and_then(|v| v.as_str())
         == Some("1");
-    let mut in_setup_mode = !is_detached && !onboarding_done;
+    let mut in_setup_mode = !is_detached && !is_md_reader && !onboarding_done;
 
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -3930,6 +4884,13 @@ fn run_native_window() {
             percent_encode_query(&req.tab),
             percent_encode_query(&req.token)
         )
+    } else if let Some(ref ext_path) = open_file_cli {
+        let p_str = ext_path.display().to_string();
+        format!(
+            "http://127.0.0.1:8780/?v={}&md_reader=1&open_ext={}",
+            ts,
+            percent_encode_query(&p_str)
+        )
     } else if in_setup_mode {
         format!("http://127.0.0.1:8780/?v={}&setup=1", ts)
     } else {
@@ -3939,57 +4900,123 @@ fn run_native_window() {
     let event_loop = EventLoopBuilder::<WinCmd>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
-    let (sw, sh) = event_loop
-        .primary_monitor()
-        .or_else(|| event_loop.available_monitors().next())
+    let monitors: Vec<MonitorBox> = event_loop
+        .available_monitors()
         .map(|m| {
-            let s = m.size().to_logical::<f64>(m.scale_factor());
-            (s.width, s.height)
+            let p = m.position();
+            let s = m.size();
+            MonitorBox {
+                x: p.x,
+                y: p.y,
+                w: (s.width as i32).max(600),
+                h: (s.height as i32).max(420),
+                scale: m.scale_factor().max(0.5),
+            }
         })
-        .unwrap_or((1536.0, 864.0));
-    let mut bounds = load_win_bounds(sw, sh);
+        .collect();
+    let primary = event_loop
+        .primary_monitor()
+        .map(|m| {
+            let p = m.position();
+            let s = m.size();
+            MonitorBox {
+                x: p.x,
+                y: p.y,
+                w: (s.width as i32).max(600),
+                h: (s.height as i32).max(420),
+                scale: m.scale_factor().max(0.5),
+            }
+        })
+        .or_else(|| monitors.first().copied())
+        .unwrap_or(MonitorBox {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1080,
+            scale: 1.25,
+        });
+
+    let mut bounds = load_win_bounds(
+        if is_detached { None } else { launch_cursor },
+        primary,
+        &monitors,
+    );
     if let Some(ref req) = detach_cli {
-        bounds.max = false;
-        if let Some(w) = req.w.filter(|v| v.is_finite()) {
-            bounds.w = w.clamp(760.0, (sw - 20.0).max(760.0));
-        }
-        if let Some(h) = req.h.filter(|v| v.is_finite()) {
-            bounds.h = h.clamp(520.0, (sh - 44.0).max(520.0));
-        }
-        if let Some(x) = req.x.filter(|v| v.is_finite()) {
-            bounds.x = x.clamp(-40.0, (sw - 180.0).max(0.0));
-        }
-        if let Some(y) = req.y.filter(|v| v.is_finite()) {
-            bounds.y = y.clamp(0.0, (sh - 120.0).max(0.0));
-        }
+        let sc = if req.phys { 1.0 } else { primary.scale };
+        let cw = req
+            .w
+            .filter(|v| v.is_finite())
+            .map(|v| (v * sc).round() as i32)
+            .unwrap_or(bounds.w);
+        let ch = req
+            .h
+            .filter(|v| v.is_finite())
+            .map(|v| (v * sc).round() as i32)
+            .unwrap_or(bounds.h);
+        let cx = req
+            .x
+            .filter(|v| v.is_finite())
+            .map(|v| (v * sc).round() as i32)
+            .unwrap_or(bounds.x);
+        let cy = req
+            .y
+            .filter(|v| v.is_finite())
+            .map(|v| (v * sc).round() as i32)
+            .unwrap_or(bounds.y);
+        bounds = clamp_rect_to_monitors(cx, cy, cw, ch, false, primary, &monitors);
     }
 
-    let (init_w, init_h, init_x, init_y, init_max, init_title) = if in_setup_mode {
-        let sw_c = 720.0_f64.min((sw - 40.0).max(560.0));
-        let sh_c = 620.0_f64.min((sh - 60.0).max(480.0));
-        let sx_c = ((sw - sw_c) / 2.0).max(16.0);
-        let sy_c = ((sh - sh_c) / 2.0).max(16.0);
-        (sw_c, sh_c, sx_c, sy_c, false, "AgyDesk — Kurulum")
+    let reader_title = open_file_cli.as_ref().map(|p| {
+        let nm = p
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Belge");
+        format!("{} — AgyDesk Reader", nm)
+    });
+    let (init_w, init_h, init_x, init_y, init_max, init_title): (i32, i32, i32, i32, bool, String) = if in_setup_mode {
+        let setup_mon = launch_cursor
+            .and_then(|pt| monitor_for_point(pt, &monitors))
+            .unwrap_or(primary);
+        let sw_p = ((720.0 * setup_mon.scale).round() as i32).min((setup_mon.w - 40).max(560));
+        let sh_p = ((620.0 * setup_mon.scale).round() as i32).min((setup_mon.h - 60).max(480));
+        let sx_p = setup_mon.x + ((setup_mon.w - sw_p) / 2).max(16);
+        let sy_p = setup_mon.y + ((setup_mon.h - sh_p) / 2).max(16);
+        (sw_p, sh_p, sx_p, sy_p, false, "AgyDesk — Kurulum".to_string())
+    } else if let Some(rt) = reader_title {
+        (bounds.w, bounds.h, bounds.x, bounds.y, false, rt)
     } else {
-        (bounds.w, bounds.h, bounds.x, bounds.y, bounds.max, "AgyDesk — EEM Çalışma İstasyonu")
+        (bounds.w, bounds.h, bounds.x, bounds.y, bounds.max, "AgyDesk — EEM Çalışma İstasyonu".to_string())
     };
 
     let window = WindowBuilder::new()
-        .with_title(init_title)
+        .with_title(&init_title)
         .with_decorations(false)
         .with_undecorated_shadow(true)
-        .with_inner_size(LogicalSize::new(init_w, init_h))
-        .with_position(LogicalPosition::new(init_x, init_y))
-        .with_maximized(init_max)
+        .with_resizable(true)
+        .with_min_inner_size(LogicalSize::new(600.0, 420.0))
+        .with_visible(false)
+        .with_inner_size(PhysicalSize::new(init_w.max(600) as u32, init_h.max(420) as u32))
         .with_window_icon(load_window_icon())
         .build(&event_loop)
         .expect("Win32 penceresi oluşturulamadı");
+
+    set_hwnd_outer_rect(window.hwnd(), init_x, init_y, init_w, init_h);
+    if init_max {
+        window.set_maximized(true);
+    }
+    window.set_visible(true);
 
     let make_ipc = |p: tao::event_loop::EventLoopProxy<WinCmd>| {
         move |req: wry::http::Request<String>| {
             let body = req.body().as_str();
             if let Some(rest) = body.strip_prefix("title:") {
                 let _ = p.send_event(WinCmd::SetTitle(rest.to_string()));
+                return;
+            }
+            if let Some(rest) = body.strip_prefix("resize:") {
+                if let Some(dir) = WinResizeDir::from_code(rest) {
+                    let _ = p.send_event(WinCmd::Resize(dir));
+                }
                 return;
             }
             if let Some(rest) = body.strip_prefix("detach:") {
@@ -4105,6 +5132,17 @@ fn run_native_window() {
     };
     let mut webview_opt = Some(webview);
     let mut last_hmon: isize = 0;
+    let mut bounds_dirty = false;
+
+    let push_win_max = |wv: &Option<wry::WebView>, is_max: bool| {
+        if let Some(ref w) = wv {
+            let js = format!(
+                "window.__setWinMaximized&&window.__setWinMaximized({});",
+                if is_max { "true" } else { "false" }
+            );
+            let _ = w.evaluate_script(&js);
+        }
+    };
 
     let push_display = |force: bool, last: &mut isize, wv: &Option<wry::WebView>, hwnd: isize| {
         let hmon = monitor_handle_for_hwnd(hwnd);
@@ -4122,12 +5160,73 @@ fn run_native_window() {
         }
     };
 
+    let sync_live_bounds = |b: &mut WinBounds, win: &tao::window::Window| -> bool {
+        let hwnd = win.hwnd();
+        if is_hwnd_iconic_or(hwnd, win.is_minimized()) {
+            return false;
+        }
+        let prev = *b;
+        let zoomed = is_hwnd_zoomed_or(hwnd, win.is_maximized());
+        b.max = zoomed;
+        if zoomed {
+            if let Some(cur_mon) = monitor_work_box_for_hwnd(hwnd, win.scale_factor()) {
+                relocate_bounds_if_monitor_changed(b, cur_mon);
+            }
+        } else if let Some((rx, ry, rw, rh)) = hwnd_outer_rect(hwnd) {
+            if rw >= 400 && rh >= 300 && rx > -30000 && ry > -30000 {
+                b.x = rx;
+                b.y = ry;
+                b.w = rw;
+                b.h = rh;
+            }
+        } else {
+            let sz = win.outer_size();
+            if sz.width >= 400 && sz.height >= 300 {
+                b.w = sz.width as i32;
+                b.h = sz.height as i32;
+            }
+            if let Ok(pos) = win.outer_position() {
+                if pos.x > -30000 && pos.y > -30000 {
+                    b.x = pos.x;
+                    b.y = pos.y;
+                }
+            }
+        }
+        *b != prev
+    };
+
+    let live_monitors = |win: &tao::window::Window, fallback: &[MonitorBox]| -> Vec<MonitorBox> {
+        let v: Vec<MonitorBox> = win
+            .available_monitors()
+            .map(|m| {
+                let p = m.position();
+                let s = m.size();
+                MonitorBox {
+                    x: p.x,
+                    y: p.y,
+                    w: (s.width as i32).max(600),
+                    h: (s.height as i32).max(420),
+                    scale: m.scale_factor().max(0.5),
+                }
+            })
+            .collect();
+        if v.is_empty() {
+            fallback.to_vec()
+        } else {
+            v
+        }
+    };
+
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
             TaoEvent::UserEvent(cmd) => match cmd {
                 WinCmd::SyncDisplay => {
                     push_display(true, &mut last_hmon, &webview_opt, window.hwnd());
+                    push_win_max(
+                        &webview_opt,
+                        is_hwnd_zoomed_or(window.hwnd(), window.is_maximized()),
+                    );
                 }
                 WinCmd::FinishSetup => {
                     let mut map = serde_json::Map::new();
@@ -4136,37 +5235,56 @@ fn run_native_window() {
                     if in_setup_mode {
                         in_setup_mode = false;
                         window.set_title("AgyDesk — EEM Çalışma İstasyonu");
-                        window.set_inner_size(LogicalSize::new(bounds.w, bounds.h));
-                        window.set_outer_position(LogicalPosition::new(bounds.x, bounds.y));
+                        set_hwnd_outer_rect(window.hwnd(), bounds.x, bounds.y, bounds.w, bounds.h);
                         if bounds.max {
                             window.set_maximized(true);
                         }
                         push_display(true, &mut last_hmon, &webview_opt, window.hwnd());
+                        push_win_max(&webview_opt, bounds.max);
                     }
                 }
                 WinCmd::Drag => {
                     let _ = window.drag_window();
                 }
+                WinCmd::Resize(dir) => {
+                    start_native_resize(window.hwnd(), dir, &window);
+                }
                 WinCmd::Minimize => {
                     window.set_minimized(true);
                 }
                 WinCmd::ToggleMaximize => {
-                    let next_max = !window.is_maximized();
+                    let cur_max = is_hwnd_zoomed_or(window.hwnd(), window.is_maximized());
+                    if !in_setup_mode && !cur_max {
+                        let _ = sync_live_bounds(&mut bounds, &window);
+                    }
+                    let next_max = !cur_max;
                     window.set_maximized(next_max);
+                    push_win_max(&webview_opt, next_max);
                     if !in_setup_mode {
                         bounds.max = next_max;
+                        if next_max {
+                            if let Some(cur_mon) =
+                                monitor_work_box_for_hwnd(window.hwnd(), window.scale_factor())
+                            {
+                                relocate_bounds_if_monitor_changed(&mut bounds, cur_mon);
+                            }
+                        }
                         if !is_detached {
-                            save_win_bounds(&bounds);
+                            let ms = live_monitors(&window, &monitors);
+                            save_win_bounds(&bounds, &ms);
+                            bounds_dirty = false;
                         }
                     }
                 }
                 WinCmd::Close => {
                     if !in_setup_mode {
-                        bounds.max = window.is_maximized();
+                        let _ = sync_live_bounds(&mut bounds, &window);
                     }
                     if !is_detached {
                         if !in_setup_mode {
-                            save_win_bounds(&bounds);
+                            let ms = live_monitors(&window, &monitors);
+                            save_win_bounds(&bounds, &ms);
+                            bounds_dirty = false;
                         }
                         providers::kill_all_procs();
                     }
@@ -4200,51 +5318,64 @@ fn run_native_window() {
                         if let Some(h) = dreq.h {
                             cmd.arg("--h").arg(format!("{}", h.round()));
                         }
+                        if dreq.phys {
+                            cmd.arg("--phys");
+                        }
                         let _ = cmd.spawn();
                     }
                 }
             },
             TaoEvent::WindowEvent {
-                event: WindowEvent::Resized(sz),
+                event: WindowEvent::Resized(_),
                 ..
             } => {
-                if !in_setup_mode && !window.is_maximized() {
-                    let ls = sz.to_logical::<f64>(window.scale_factor());
-                    if ls.width >= 400.0 && ls.height >= 300.0 {
-                        bounds.w = ls.width;
-                        bounds.h = ls.height;
-                    }
+                if !in_setup_mode && sync_live_bounds(&mut bounds, &window) {
+                    bounds_dirty = true;
                 }
+                push_win_max(
+                    &webview_opt,
+                    is_hwnd_zoomed_or(window.hwnd(), window.is_maximized()),
+                );
             }
             TaoEvent::WindowEvent {
-                event: WindowEvent::Moved(pos),
+                event: WindowEvent::Moved(_),
                 ..
             } => {
-                if !in_setup_mode && !window.is_maximized() {
-                    let lp = pos.to_logical::<f64>(window.scale_factor());
-                    if lp.x > -10000.0 && lp.y > -10000.0 {
-                        bounds.x = lp.x;
-                        bounds.y = lp.y;
-                    }
+                if !in_setup_mode && sync_live_bounds(&mut bounds, &window) {
+                    bounds_dirty = true;
                 }
                 push_display(false, &mut last_hmon, &webview_opt, window.hwnd());
             }
             TaoEvent::WindowEvent {
-                event: WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Focused(true),
+                event: WindowEvent::ScaleFactorChanged { .. },
                 ..
             } => {
                 push_display(false, &mut last_hmon, &webview_opt, window.hwnd());
+            }
+            TaoEvent::WindowEvent {
+                event: WindowEvent::Focused(focused),
+                ..
+            } => {
+                if focused {
+                    push_display(false, &mut last_hmon, &webview_opt, window.hwnd());
+                } else if bounds_dirty && !in_setup_mode && !is_detached {
+                    let ms = live_monitors(&window, &monitors);
+                    save_win_bounds(&bounds, &ms);
+                    bounds_dirty = false;
+                }
             }
             TaoEvent::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
                 if !in_setup_mode {
-                    bounds.max = window.is_maximized();
+                    let _ = sync_live_bounds(&mut bounds, &window);
                 }
                 if !is_detached {
                     if !in_setup_mode {
-                        save_win_bounds(&bounds);
+                        let ms = live_monitors(&window, &monitors);
+                        save_win_bounds(&bounds, &ms);
+                        bounds_dirty = false;
                     }
                     providers::kill_all_procs();
                 }
@@ -4258,6 +5389,11 @@ fn run_native_window() {
             }
             TaoEvent::LoopDestroyed => {
                 if !is_detached {
+                    if bounds_dirty && !in_setup_mode {
+                        let ms = live_monitors(&window, &monitors);
+                        save_win_bounds(&bounds, &ms);
+                        bounds_dirty = false;
+                    }
                     providers::kill_all_procs();
                 }
                 drop(webview_opt.take());
@@ -4373,7 +5509,12 @@ fn build_router() -> Router {
         .route("/api/media/open", post(media_open_ep))
         .route("/api/media/volume", post(media_volume_ep))
         .route("/api/open", post(open_target_ep))
+        .route("/api/ext/md", get(ext_md_get_ep).post(ext_md_post_ep))
+        .route("/api/ext/raw", get(ext_raw_get_ep))
+        .route("/api/ext/reader/enqueue", post(ext_reader_enqueue_ep))
+        .route("/api/ext/reader/poll", get(ext_reader_poll_ep))
         .route("/api/memory/stats", get(memory_stats_ep))
+        .route("/api/memory/graph", get(memory_graph_ep))
         .route("/api/memory/reindex", post(memory_reindex_ep))
         .route("/api/memory/query", get(memory_query_ep))
         .route("/api/memory/doctor", get(memory_doctor_ep))
@@ -4412,6 +5553,7 @@ fn build_router() -> Router {
 }
 
 fn main() {
+    let launch_cursor = get_cursor_screen_pos();
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--vault-guard") {
         std::process::exit(vault_guard::run_cli_guard());
@@ -4420,8 +5562,17 @@ fn main() {
     disable_windows_power_throttling();
     let daemon_only = args.iter().any(|a| a == "--daemon-only");
 
-    if !daemon_only && parse_detach_cli_args().is_none() && focus_existing_agydesk_window() {
-        return;
+    if !daemon_only && parse_detach_cli_args().is_none() {
+        if let Some(ref ext_path) = parse_open_file_cli_arg() {
+            if is_port_listening()
+                && focus_existing_reader_window()
+                && enqueue_file_to_existing_reader(ext_path)
+            {
+                return;
+            }
+        } else if focus_existing_agydesk_window() {
+            return;
+        }
     }
 
     if daemon_only {
@@ -4458,7 +5609,7 @@ fn main() {
         }
     }
 
-    run_native_window();
+    run_native_window(launch_cursor);
     providers::kill_all_procs();
 }
 
@@ -4622,5 +5773,88 @@ mod tests {
             app.oneshot(legit_decide).await.unwrap().status(),
             StatusCode::OK
         );
+    }
+
+    #[test]
+    fn win_bounds_multi_monitor_and_fallback() {
+        let laptop = MonitorBox {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1080,
+            scale: 1.25,
+        };
+        let ext = MonitorBox {
+            x: -1920,
+            y: -60,
+            w: 1920,
+            h: 1080,
+            scale: 1.0,
+        };
+        let dual = [ext, laptop];
+
+        // 1. Saved on external monitor (negative X & negative Y) restores on external monitor.
+        let saved_ext = r#"{"w":1340,"h":840,"x":-1620,"y":-40,"max":true,"phys":true}"#;
+        let b = resolve_win_bounds(Some(saved_ext), laptop, &dual);
+        assert_eq!(b.x, -1620);
+        assert_eq!(b.y, -40);
+        assert_eq!(b.w, 1340);
+        assert_eq!(b.h, 840);
+        assert!(b.max);
+
+        // 2. When external monitor is unplugged, falls back cleanly onto laptop screen.
+        let single = [laptop];
+        let b_unplugged = resolve_win_bounds(Some(saved_ext), laptop, &single);
+        assert!(b_unplugged.x >= 0 && b_unplugged.x < laptop.w);
+        assert!(b_unplugged.y >= 0 && b_unplugged.y < laptop.h);
+        assert!(b_unplugged.max);
+
+        // 3. Moving maximized window from laptop to external monitor relocates restore rect to external monitor.
+        let mut b_live = default_bounds_on_monitor(laptop);
+        b_live.max = true;
+        relocate_bounds_if_monitor_changed(&mut b_live, ext);
+        let mid_x = b_live.x + b_live.w / 2;
+        let mid_y = b_live.y + b_live.h / 2;
+        assert!(mid_x >= ext.x && mid_x < ext.x + ext.w);
+        assert!(mid_y >= ext.y && mid_y < ext.y + ext.h);
+
+        // 4. Resize direction parser covers all 8 edges/corners.
+        for code in ["n", "s", "e", "w", "nw", "ne", "sw", "se"] {
+            assert!(WinResizeDir::from_code(code).is_some());
+        }
+        assert!(WinResizeDir::from_code("invalid").is_none());
+
+        // 5. Taskbar cursor launch: opens on whichever monitor's taskbar was clicked,
+        //    remembering each monitor's own saved position & size!
+        let b_laptop_custom = WinBounds {
+            w: 1200,
+            h: 780,
+            x: 220,
+            y: 90,
+            max: false,
+        };
+        let b_ext_custom = WinBounds {
+            w: 1420,
+            h: 920,
+            x: -1700,
+            y: -20,
+            max: true,
+        };
+        let json1 = encode_win_bounds_json(None, &b_laptop_custom, &dual);
+        let json2 = encode_win_bounds_json(Some(&json1), &b_ext_custom, &dual);
+
+        // Last closed on external monitor, but user clicks Laptop taskbar at (520, 1060):
+        let on_laptop = resolve_win_bounds_for_launch(Some(&json2), Some((520, 1060)), laptop, &dual);
+        assert_eq!(on_laptop, b_laptop_custom);
+
+        // User clicks External monitor taskbar at (-1200, 1005):
+        let on_ext = resolve_win_bounds_for_launch(Some(&json2), Some((-1200, 1005)), laptop, &dual);
+        assert_eq!(on_ext, b_ext_custom);
+
+        // First-time launch on a monitor with no per-monitor history relocates cleanly onto clicked monitor:
+        let only_ext_saved = r#"{"w":1340,"h":840,"x":-1620,"y":-40,"max":false,"phys":true}"#;
+        let relocated = resolve_win_bounds_for_launch(Some(only_ext_saved), Some((600, 1060)), laptop, &dual);
+        assert!(relocated.x >= laptop.x && relocated.x + relocated.w <= laptop.x + laptop.w);
+        assert!(relocated.y >= laptop.y && relocated.y + relocated.h <= laptop.y + laptop.h);
     }
 }

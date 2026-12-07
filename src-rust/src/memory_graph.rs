@@ -802,7 +802,7 @@ fn is_stopword_folded(w: &str) -> bool {
         "oenmli", "token", "sevi", "seviye", "seviyede", "makul",
         "neler", "nelerdir", "hangisi", "hangileri", "nerede", "kim",
         "sorun", "sorunlar", "problem", "avantaj", "dezavantaj", "oneri",
-        "tavsiye", "buyuk", "kucuk", "fark", "durum", "sebeb", "karsilasabileceg",
+        "tavsiye", "buyuk", "kucuk", "fark", "durum", "durumu", "durumun", "durumunu", "durumlar", "sebeb", "karsilasabileceg",
     ];
     STOP.contains(&w)
 }
@@ -828,6 +828,9 @@ fn is_generic_concept(c: &str) -> bool {
         "hari", "azalir", "dusuk", "etki", "geri", "ileri", "disa", "dogru", "dogrulama",
         "alternatif", "eleman", "aralik", "kritik", "karsilastirma", "secenek", "slayt",
         "sunum", "paketi", "oturum", "sayfalik", "alan", "app",
+        "aktif", "arkadas", "nedir", "ilk", "parametre", "istasyonu",
+        // Generic math words that produced false cross-domain bridges
+        "mertebe", "derece", "kapali", "fonksiyon",
         // LaTeX markup tokens
         "frac", "approx", "circ", "del", "cdot", "sqrt", "left", "right", "text", "mathrm",
         "mathbf", "infty", "times", "quad", "begin", "end", "aligned", "cases", "matrix",
@@ -1307,6 +1310,275 @@ pub fn get_stats() -> Value {
     })
 }
 
+pub fn get_graph_data(focus: Option<&str>, scope: &str, limit: usize) -> Value {
+    let Ok(conn) = open_db_readonly().or_else(|_| open_db()) else {
+        return json!({ "ok": false, "nodes": [], "edges": [], "error": "db_unavailable" });
+    };
+    let cap = limit.clamp(20, 400);
+    let mut all_nodes: Vec<(String, String, String, String, i64)> = Vec::new();
+    if let Ok(mut st) = conn.prepare(
+        "SELECT path, title, folder, domain, word_count FROM vault_nodes ORDER BY word_count DESC",
+    ) {
+        if let Ok(rows) = st.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, i64>(4)?,
+            ))
+        }) {
+            for row in rows.flatten() {
+                all_nodes.push(row);
+            }
+        }
+    }
+
+    let mut all_edges: Vec<(String, String, String, f64)> = Vec::new();
+    if let Ok(mut st) = conn.prepare("SELECT src, dst, kind, weight FROM vault_edges") {
+        if let Ok(rows) = st.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, f64>(3).unwrap_or(1.0),
+            ))
+        }) {
+            for row in rows.flatten() {
+                all_edges.push(row);
+            }
+        }
+    }
+
+    let mut blocked: HashSet<String> = HashSet::new();
+    if let Ok(mut st) = conn.prepare("SELECT key FROM edge_blocklist") {
+        if let Ok(rows) = st.query_map([], |r| r.get::<_, String>(0)) {
+            for k in rows.flatten() {
+                blocked.insert(k);
+            }
+        }
+    }
+
+    let focus_clean = focus.map(|s| s.trim()).filter(|s| !s.is_empty());
+    let resolved_focus: Option<String> = focus_clean.and_then(|q| {
+        let ql = q.to_lowercase();
+        all_nodes
+            .iter()
+            .find(|(p, _, _, _, _)| p.eq_ignore_ascii_case(q))
+            .or_else(|| {
+                all_nodes.iter().find(|(p, t, _, _, _)| {
+                    p.to_lowercase().ends_with(&ql) || t.to_lowercase() == ql
+                })
+            })
+            .map(|(p, _, _, _, _)| p.clone())
+    });
+
+    let use_local = scope == "local" && resolved_focus.is_some();
+    let mut keep_ids: HashSet<String> = HashSet::new();
+
+    if use_local {
+        let root = resolved_focus.clone().unwrap();
+        keep_ids.insert(root.clone());
+        let mut hop1: Vec<String> = Vec::new();
+        for (s, d, _, _) in &all_edges {
+            if s == &root && keep_ids.insert(d.clone()) {
+                hop1.push(d.clone());
+            } else if d == &root && keep_ids.insert(s.clone()) {
+                hop1.push(s.clone());
+            }
+        }
+        for h in hop1 {
+            if keep_ids.len() >= cap {
+                break;
+            }
+            for (s, d, _, _) in &all_edges {
+                if keep_ids.len() >= cap {
+                    break;
+                }
+                if s == &h {
+                    keep_ids.insert(d.clone());
+                } else if d == &h {
+                    keep_ids.insert(s.clone());
+                }
+            }
+        }
+    } else {
+        for (p, _, _, _, _) in all_nodes.iter().take(cap) {
+            keep_ids.insert(p.clone());
+        }
+    }
+
+    let mut nodes_json: Vec<Value> = all_nodes
+        .iter()
+        .filter(|(p, _, _, _, _)| keep_ids.contains(p))
+        .map(|(p, t, f, dom, wc)| {
+            json!({
+                "id": p,
+                "label": if t.is_empty() { p.as_str() } else { t.as_str() },
+                "folder": f,
+                "domain": dom,
+                "word_count": wc,
+                "kind": "note",
+                "is_focus": resolved_focus.as_deref() == Some(p.as_str())
+            })
+        })
+        .collect();
+
+    let mut edges_json: Vec<Value> = Vec::new();
+    for (s, d, k, w) in &all_edges {
+        if keep_ids.contains(s) && keep_ids.contains(d) {
+            let pair_a = format!("{}|{}", s, d);
+            let pair_b = format!("{}|{}", d, s);
+            let is_blocked = blocked.contains(&pair_a) || blocked.contains(&pair_b);
+            edges_json.push(json!({
+                "src": s,
+                "dst": d,
+                "kind": k,
+                "weight": w,
+                "weak": *w < 0.45 || k == "shared_concept" || is_blocked,
+                "blocked": is_blocked
+            }));
+        }
+    }
+
+    // Resolve wikilink targets (title / file stem without .md) to note paths and derive
+    // shared_concept edges: stored `link`/`concept` edges rarely point at note paths directly.
+    {
+        let mut by_name: HashMap<String, String> = HashMap::new();
+        for (p, t, _, _, _) in &all_nodes {
+            by_name.entry(p.to_lowercase()).or_insert_with(|| p.clone());
+            if let Some(stem) = Path::new(p).file_stem().and_then(|s| s.to_str()) {
+                by_name.entry(stem.to_lowercase()).or_insert_with(|| p.clone());
+            }
+            if !t.is_empty() {
+                by_name.entry(t.to_lowercase()).or_insert_with(|| p.clone());
+            }
+        }
+        let mut seen_pairs: HashSet<(String, String)> = HashSet::new();
+        for e in &edges_json {
+            if let (Some(s), Some(d)) = (e["src"].as_str(), e["dst"].as_str()) {
+                seen_pairs.insert(canonical_pair(s, d));
+            }
+        }
+        let blocked_pairs = load_blocked_pairs(&conn);
+        let dom_of: HashMap<&str, &str> = all_nodes
+            .iter()
+            .map(|(p, _, _, d, _)| (p.as_str(), d.as_str()))
+            .collect();
+        let mut concept_notes: HashMap<&str, Vec<&str>> = HashMap::new();
+        for (s, d, k, w) in &all_edges {
+            if !keep_ids.contains(s) {
+                continue;
+            }
+            if k == "link" {
+                let key = d.trim_end_matches(".md").to_lowercase();
+                if let Some(dp) = by_name.get(&key).or_else(|| by_name.get(&d.to_lowercase())) {
+                    if dp != s && keep_ids.contains(dp) {
+                        let pr = canonical_pair(s, dp);
+                        if seen_pairs.insert(pr.clone()) {
+                            let is_blocked = blocked_pairs.contains(&pr);
+                            edges_json.push(json!({
+                                "src": s, "dst": dp, "kind": "link",
+                                "weight": *w, "weak": is_blocked, "blocked": is_blocked
+                            }));
+                        }
+                    }
+                }
+            } else if k == "concept" && !is_generic_concept(d) {
+                concept_notes.entry(d.as_str()).or_default().push(s.as_str());
+            }
+        }
+        let mut pair_shared: HashMap<(String, String), usize> = HashMap::new();
+        for (_c, notes) in &concept_notes {
+            if notes.len() < 2 || notes.len() > 12 {
+                continue;
+            }
+            for i in 0..notes.len() {
+                for j in (i + 1)..notes.len() {
+                    *pair_shared.entry(canonical_pair(notes[i], notes[j])).or_insert(0) += 1;
+                }
+            }
+        }
+        let mut ranked: Vec<((String, String), usize)> =
+            pair_shared.into_iter().filter(|(_, n)| *n >= 2).collect();
+        ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let mut added = 0usize;
+        for ((a, b), n) in ranked {
+            if added >= 400 {
+                break;
+            }
+            if seen_pairs.contains(&(a.clone(), b.clone())) {
+                continue;
+            }
+            let (da, db) = (
+                dom_of.get(a.as_str()).copied().unwrap_or(""),
+                dom_of.get(b.as_str()).copied().unwrap_or(""),
+            );
+            if weak_meta_bridge(&conn, &a, da, &b, db) {
+                continue;
+            }
+            let is_blocked = blocked_pairs.contains(&(a.clone(), b.clone()));
+            edges_json.push(json!({
+                "src": a, "dst": b, "kind": "shared_concept",
+                "weight": (0.2 + 0.05 * n as f64).min(0.7),
+                "weak": true, "blocked": is_blocked
+            }));
+            added += 1;
+        }
+    }
+
+    // Include pinned memories as rose nodes, linked to their note_path if present
+    if let Ok(mut st) = conn.prepare(
+        "SELECT id, scope, topic, note_path FROM pinned_memory ORDER BY ts DESC LIMIT 30",
+    ) {
+        if let Ok(rows) = st.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3).unwrap_or_default(),
+            ))
+        }) {
+            for (pid, pscope, topic, npath) in rows.flatten() {
+                if use_local && !npath.is_empty() && !keep_ids.contains(&npath) {
+                    continue;
+                }
+                if use_local && npath.is_empty() {
+                    continue;
+                }
+                let node_id = format!("pin:{}", pid);
+                nodes_json.push(json!({
+                    "id": node_id,
+                    "label": topic,
+                    "folder": pscope,
+                    "domain": "memory",
+                    "word_count": 0,
+                    "kind": "pin",
+                    "is_focus": false
+                }));
+                if !npath.is_empty() && keep_ids.contains(&npath) {
+                    edges_json.push(json!({
+                        "src": node_id,
+                        "dst": npath,
+                        "kind": "pinned_memory",
+                        "weight": 0.95,
+                        "weak": false,
+                        "blocked": false
+                    }));
+                }
+            }
+        }
+    }
+
+    json!({
+        "ok": true,
+        "scope": if use_local { "local" } else { "global" },
+        "focus": resolved_focus,
+        "nodes": nodes_json,
+        "edges": edges_json
+    })
+}
+
 #[derive(Debug, Clone)]
 struct QueryGroup {
     direct: Vec<String>,
@@ -1623,6 +1895,21 @@ fn load_blocked_pairs(conn: &Connection) -> HashSet<(String, String)> {
         }
     }
     out
+}
+
+/// Session/summary notes (Ikinci_Beyin) must not bridge to other domains through a single shared concept.
+fn weak_meta_bridge(conn: &Connection, a: &str, a_dom: &str, b: &str, b_dom: &str) -> bool {
+    if a_dom == b_dom || (a_dom != "Ikinci_Beyin" && b_dom != "Ikinci_Beyin") {
+        return false;
+    }
+    let shared: i64 = conn
+        .query_row(
+            "SELECT COUNT(DISTINCT e1.dst) FROM vault_edges e1 JOIN vault_edges e2 ON e1.dst = e2.dst AND e1.kind = e2.kind WHERE e1.kind = 'concept' AND e1.src = ?1 AND e2.src = ?2",
+            params![a, b],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    shared < 2
 }
 
 fn canonical_pair(a: &str, b: &str) -> (String, String) {
@@ -2121,6 +2408,14 @@ fn query_memory_rich_in_conn_ex(
                         if via_lbl != "wikilink" && suppressed_concepts.contains(&fold_tr(&via_lbl)) {
                             continue;
                         }
+                        if via_lbl != "wikilink" {
+                            let src_dom: String = conn
+                                .query_row("SELECT domain FROM vault_nodes WHERE path = ?1", params![src], |r| r.get(0))
+                                .unwrap_or_default();
+                            if weak_meta_bridge(conn, src, &src_dom, &dst_path, &dst_dom) {
+                                continue;
+                            }
+                        }
                         let cw = if via_lbl != "wikilink" {
                             adapt.concept_weight(&via_lbl)
                         } else {
@@ -2181,6 +2476,40 @@ fn query_memory_rich_in_conn_ex(
                         let pscore = mw * 1.15 + (-rank).clamp(0.0, 10.0) * 0.15 + 0.50;
                         pinned_hits.push((id, sc_name, topic, content, pscore));
                     }
+                }
+            }
+        }
+    }
+
+    // 4b. Working-rule pins (topic contains "kural"): inject when the query is about creating,
+    // saving or naming files/notes, regardless of course keywords in the query.
+    {
+        let fq = fold_tr(query);
+        const RULE_TRIGGERS: &[&str] = &[
+            "adland", "isimlend", "dosya", "pdf", "sunum", "yukle", "transkript", "olustur",
+            "cikar", "kaydet", "hazirla", "kaynak", "ozet",
+        ];
+        if RULE_TRIGGERS.iter().any(|t| fq.contains(t)) {
+            let sql = format!(
+                "SELECT p.id, p.scope, p.topic, p.content FROM pinned_memory p
+                 WHERE (p.topic LIKE '%kural%' OR p.tags LIKE '%kural%') AND {} ORDER BY p.id DESC LIMIT 2",
+                scope_filter
+            );
+            if let Ok(mut st) = conn.prepare(&sql) {
+                if let Ok(rows) = st.query_map([], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                    ))
+                }) {
+                    for (id, sc_name, topic, content) in rows.flatten() {
+                        if !pinned_hits.iter().any(|p| p.0 == id) {
+                            pinned_hits.push((id, sc_name, topic, content, 3.2));
+                        }
+                    }
+                    pinned_hits.sort_by(|a, b| b.4.partial_cmp(&a.4).unwrap_or(std::cmp::Ordering::Equal));
                 }
             }
         }
@@ -2305,7 +2634,7 @@ fn query_memory_rich_in_conn_ex(
     } else {
         t_high
     };
-    let area_conflict = t_high >= 1.50
+    let node_conflict = t_high >= 1.50
         && ranked_nodes.len() >= 2
         && !ranked_nodes[0].domain.is_empty()
         && !ranked_nodes[1].domain.is_empty()
@@ -2313,6 +2642,10 @@ fn query_memory_rich_in_conn_ex(
         && ranked_nodes[0].score >= t_low
         && (ranked_nodes[0].score - ranked_nodes[1].score) < 0.40
         && ranked_nodes[0].score < t_high + 0.35;
+    // Strong pinned hit (e.g. project status card) is unambiguous: the node-area
+    // conflict must not block it. Conflicting nodes are dropped from the output instead.
+    let pin_strong = best_pin >= t_high;
+    let area_conflict = node_conflict && !pin_strong;
 
     let has_items = !ranked_nodes.is_empty() || !pinned_hits.is_empty() || !mem_hits.is_empty();
     let gate_open = has_items && top_score >= t_high && !area_conflict;
@@ -2375,8 +2708,10 @@ fn query_memory_rich_in_conn_ex(
     }
 
     // Apply delta exclusions ONLY for output formatting (after gate decision)
+    let drop_conflicting_nodes = node_conflict && pin_strong;
     let out_nodes: Vec<NodeHit> = ranked_nodes
         .into_iter()
+        .filter(|_| !drop_conflicting_nodes)
         .filter(|n| !exclude_keys.contains(&format!("node:{}", n.path)))
         .take(5)
         .collect();
@@ -2679,8 +3014,22 @@ fn apply_feedback_in_conn(
         "reject" => (0.08, 0.12, -0.18, -0.08),
         "used" => (-0.015, -0.02, 0.03, 0.02),
         "unused" => (0.03, 0.04, -0.05, -0.04),
-        _ => return Err("Geçersiz sinyal (confirm|reject|used|unused)".to_string()),
+        // reject'in tersi: eşik/ağırlık etkisini geri al, son ret kaydını sil
+        "undo_reject" => (-0.08, -0.12, 0.18, 0.08),
+        _ => return Err("Geçersiz sinyal (confirm|reject|used|unused|undo_reject)".to_string()),
     };
+    if sig == "undo_reject" {
+        let n: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM feedback_events WHERE item_kind = ?1 AND item_key = ?2 AND signal = 'reject'",
+                params![item_kind.trim(), item_key.trim()],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        if n == 0 {
+            return Err("Geri alınacak ret kaydı yok".to_string());
+        }
+    }
 
     let surf = if surface.trim().is_empty() {
         "agydesk_ai"
@@ -2742,21 +3091,28 @@ fn apply_feedback_in_conn(
         None
     };
 
-    let _ = conn.execute(
-        "INSERT INTO feedback_events (ts, surface, area, concept, item_kind, item_key, signal, delta, reason)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![
-            now,
-            surf,
-            area_clean,
-            concept_fold,
-            item_kind.trim(),
-            item_key.trim(),
-            sig,
-            d_surf,
-            reason_clean
-        ],
-    );
+    if sig == "undo_reject" {
+        let _ = conn.execute(
+            "DELETE FROM feedback_events WHERE id = (SELECT MAX(id) FROM feedback_events WHERE item_kind = ?1 AND item_key = ?2 AND signal = 'reject')",
+            params![item_kind.trim(), item_key.trim()],
+        );
+    } else {
+        let _ = conn.execute(
+            "INSERT INTO feedback_events (ts, surface, area, concept, item_kind, item_key, signal, delta, reason)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                now,
+                surf,
+                area_clean,
+                concept_fold,
+                item_kind.trim(),
+                item_key.trim(),
+                sig,
+                d_surf,
+                reason_clean
+            ],
+        );
+    }
     let _ = conn.execute(
         "DELETE FROM feedback_events WHERE id NOT IN (SELECT id FROM feedback_events ORDER BY id DESC LIMIT 1000)",
         [],
@@ -2802,7 +3158,27 @@ fn apply_feedback_in_conn(
         }
     }
 
-    if matches!(sig.as_str(), "confirm" | "reject") {
+    if sig == "undo_reject" && item_kind == "node" && reason_clean.starts_with("pair:") {
+        let left: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM feedback_events WHERE item_kind = 'node' AND reason = ?1 AND signal = 'reject'",
+                params![reason_clean],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        if left < 3 {
+            if let Some((a, b)) = reason_clean.trim_start_matches("pair:").split_once("::") {
+                let (lo, hi) = canonical_pair(a.trim(), b.trim());
+                let _ = conn.execute(
+                    "DELETE FROM edge_blocklist WHERE kind = 'pair' AND key = ?1 AND reason = 'adaptif-3x-red'",
+                    params![format!("{}::{}", lo, hi)],
+                );
+                auto_action = "pair_unblocked".to_string();
+            }
+        }
+    }
+
+    if matches!(sig.as_str(), "confirm" | "reject" | "undo_reject") {
         let _ = export_curated_backup_in_conn(conn);
     }
 
@@ -3186,6 +3562,27 @@ pub fn pin_memory(
     }))
 }
 
+/// Project status card: one pinned memory per project ("DURUM: <proje>"), replaced on every update.
+pub fn upsert_status_card(project: &str, content: &str) -> Result<Value, String> {
+    let proj = project.trim();
+    let body = content.trim();
+    if proj.is_empty() || body.is_empty() {
+        return Err("Proje ve içerik boş olamaz".to_string());
+    }
+    let topic = format!("DURUM: {}", proj);
+    {
+        let conn = open_db()?;
+        let ids: Vec<i64> = conn
+            .prepare("SELECT id FROM pinned_memory WHERE topic = ?1")
+            .and_then(|mut st| st.query_map(params![topic], |r| r.get(0)).map(|rows| rows.flatten().collect()))
+            .unwrap_or_default();
+        for id in ids {
+            let _ = delete_memory_item("pin", id);
+        }
+    }
+    pin_memory("project", &topic, &truncate_chars(body, 900), "durum,proje-karti", false)
+}
+
 pub fn delete_memory_item(kind: &str, id: i64) -> Result<bool, String> {
     let conn = open_db()?;
     let n = match kind {
@@ -3375,6 +3772,9 @@ fn run_doctor_in_conn(conn: &Connection, prune_noise: bool) -> Value {
                     continue;
                 }
                 if blocked_pairs.contains(&canonical_pair(&p1, &p2)) {
+                    continue;
+                }
+                if weak_meta_bridge(&conn, &p1, &d1, &p2, &d2) {
                     continue;
                 }
                 suspicious_bridges.push(json!({
@@ -4175,5 +4575,34 @@ mod tests {
         let res = restore_curated_backup_from_path(&conn2, &tmp_bak).unwrap();
         let _ = fs::remove_file(&tmp_bak);
         assert!(res["restored_adapt"].as_i64().unwrap_or(0) >= 2);
+    }
+
+    #[test]
+    fn undo_reject_reverts_reject_and_unblocks_pair() {
+        let conn = mem_conn();
+        // ret kaydı yokken geri alma hata vermeli
+        assert!(apply_feedback_in_conn(&conn, "cli", "A", "c", "node", "k.md", "undo_reject", "")
+            .is_err());
+
+        let reason = "pair:a.md::b.md";
+        for _ in 0..3 {
+            apply_feedback_in_conn(&conn, "cli", "A", "c", "node", "k.md", "reject", reason)
+                .unwrap();
+        }
+        let blocked = |c: &Connection| -> i64 {
+            c.query_row(
+                "SELECT COUNT(*) FROM edge_blocklist WHERE kind = 'pair' AND reason = 'adaptif-3x-red'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(blocked(&conn), 1, "3x red sonrası çift bloklanmalı");
+
+        let res =
+            apply_feedback_in_conn(&conn, "cli", "A", "c", "node", "k.md", "undo_reject", reason)
+                .unwrap();
+        assert_eq!(res["signal"], "undo_reject");
+        assert_eq!(blocked(&conn), 0, "undo sonrası blok kalkmalı");
     }
 }

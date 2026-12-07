@@ -95,8 +95,8 @@ pub fn get_status(app: &str) -> Value {
     v
 }
 
-pub fn send_cmd(action: &str, app: &str, position_ms: Option<i64>) -> Value {
-    if !matches!(action, "playpause" | "next" | "prev" | "seek") {
+pub fn send_cmd(action: &str, app: &str, position_ms: Option<i64>, device_id: Option<String>) -> Value {
+    if !matches!(action, "playpause" | "next" | "prev" | "seek" | "shuffle" | "repeat" | "audio_output" | "app_audio_output") {
         return json!({"ok": false, "error": format!("Geçersiz komut: {action}")});
     }
     if action == "seek" {
@@ -105,6 +105,9 @@ pub fn send_cmd(action: &str, app: &str, position_ms: Option<i64>) -> Value {
         };
         return rpc(&json!({"op": "cmd", "action": action, "app": app, "position_ms": pos.max(0)}));
     }
+    if action == "app_audio_output" {
+        return rpc(&json!({"op": "cmd", "action": action, "app": app, "device_id": device_id.unwrap_or_default()}));
+    }
     rpc(&json!({"op": "cmd", "action": action, "app": app}))
 }
 
@@ -112,7 +115,7 @@ pub fn open_app(app: &str, title: &str, platform: &str) -> Value {
     rpc(&json!({"op": "open", "app": app, "title": title, "platform": platform}))
 }
 
-pub fn set_volume(volume: Option<i64>, muted: Option<bool>, toggle_mute: bool) -> Value {
+pub fn set_volume(volume: Option<i64>, muted: Option<bool>, toggle_mute: bool, device_id: Option<String>) -> Value {
     let mut payload = json!({"op": "volume"});
     if let Some(obj) = payload.as_object_mut() {
         if let Some(v) = volume {
@@ -123,6 +126,9 @@ pub fn set_volume(volume: Option<i64>, muted: Option<bool>, toggle_mute: bool) -
         }
         if toggle_mute {
             obj.insert("toggle_mute".to_string(), json!(true));
+        }
+        if let Some(d) = device_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+            obj.insert("device_id".to_string(), json!(d));
         }
     }
     rpc(&payload)

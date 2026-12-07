@@ -47,7 +47,7 @@ public static class WinTitleHelper {
         return list;
     }
 
-    private static string ExpectedProcName(string appId, string platform) {
+    public static string ExpectedProcName(string appId, string platform) {
         string a = (appId ?? "").ToLowerInvariant();
         if (a.Contains("spotify") || platform == "spotify") return "spotify";
         if (a.Contains("vlc") || platform == "vlc") return "vlc";
@@ -137,18 +137,80 @@ public static class WinTitleHelper {
     }
 }
 
+[StructLayout(LayoutKind.Sequential)]
+internal struct PROPERTYKEY {
+    public Guid fmtid;
+    public uint pid;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct PROPVARIANT {
+    public ushort vt;
+    public ushort wReserved1;
+    public ushort wReserved2;
+    public ushort wReserved3;
+    public IntPtr p;
+    public IntPtr p2;
+}
+
 [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
 internal class MMDeviceEnumeratorComObject {}
 
+[ComImport, Guid("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9")]
+internal class PolicyConfigClientComObject {}
+
 [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 internal interface IMMDeviceEnumerator {
-    [PreserveSig] int EnumAudioEndpoints(int dataFlow, int dwStateMask, out IntPtr ppDevices);
+    [PreserveSig] int EnumAudioEndpoints(int dataFlow, int dwStateMask, out IMMDeviceCollection ppDevices);
     [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppDevice);
+    [PreserveSig] int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string pwstrId, out IMMDevice ppDevice);
+}
+
+[Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IMMDeviceCollection {
+    [PreserveSig] int GetCount(out uint pcDevices);
+    [PreserveSig] int Item(uint nDevice, out IMMDevice ppDevice);
 }
 
 [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 internal interface IMMDevice {
     [PreserveSig] int Activate(ref Guid iid, uint dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
+    [PreserveSig] int OpenPropertyStore(uint stgmAccess, out IPropertyStore ppProperties);
+    [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string ppstrId);
+    [PreserveSig] int GetState(out uint pdwState);
+}
+
+[Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IPropertyStore {
+    [PreserveSig] int GetCount(out uint cProps);
+    [PreserveSig] int GetAt(uint iProp, out PROPERTYKEY pkey);
+    [PreserveSig] int GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
+}
+
+[Guid("F8679F50-850A-41CF-9C72-430F290290C8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IPolicyConfig {
+    [PreserveSig] int GetMixFormat(string a, IntPtr b);
+    [PreserveSig] int GetDeviceFormat(string a, int b, IntPtr c);
+    [PreserveSig] int ResetDeviceFormat(string a);
+    [PreserveSig] int SetDeviceFormat(string a, IntPtr b, IntPtr c);
+    [PreserveSig] int GetProcessingPeriod(string a, int b, IntPtr c, IntPtr d);
+    [PreserveSig] int SetProcessingPeriod(string a, IntPtr b);
+    [PreserveSig] int GetShareMode(string a, IntPtr b);
+    [PreserveSig] int SetShareMode(string a, IntPtr b);
+    [PreserveSig] int GetPropertyValue(string a, int b, IntPtr c, IntPtr d);
+    [PreserveSig] int SetPropertyValue(string a, int b, IntPtr c, IntPtr d);
+    [PreserveSig] int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string wszDeviceId, int role);
+}
+
+[Guid("ab3d4648-e242-459f-b02f-541c70306324"), InterfaceType(ComInterfaceType.InterfaceIsIInspectable)]
+internal interface IAudioPolicyConfigFactory21H2 {
+    int M01(); int M02(); int M03(); int M04(); int M05();
+    int M06(); int M07(); int M08(); int M09(); int M10();
+    int M11(); int M12(); int M13(); int M14(); int M15();
+    int M16(); int M17(); int M18(); int M19();
+    [PreserveSig] int SetPersistedDefaultAudioEndpoint(uint processId, int flow, int role, IntPtr deviceId);
+    [PreserveSig] int GetPersistedDefaultAudioEndpoint(uint processId, int flow, int role, [MarshalAs(UnmanagedType.HString)] out string deviceId);
+    [PreserveSig] int ClearAllPersistedApplicationDefaultEndpoints();
 }
 
 [Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -171,13 +233,18 @@ internal interface IAudioEndpointVolume {
 public static class AudioVolHelper {
     private static readonly Guid IID_IAudioEndpointVolume = new Guid("5CDF2C82-841E-4546-9722-0CF74078229A");
 
-    private static IAudioEndpointVolume GetEndpoint(out IMMDeviceEnumerator enumerator, out IMMDevice device) {
+    private static IAudioEndpointVolume GetEndpoint(string deviceId, out IMMDeviceEnumerator enumerator, out IMMDevice device) {
         enumerator = null;
         device = null;
         enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
-        int hr = enumerator.GetDefaultAudioEndpoint(0, 1, out device);
-        if (hr != 0 || device == null) {
-            hr = enumerator.GetDefaultAudioEndpoint(0, 0, out device);
+        int hr = 0;
+        if (!string.IsNullOrEmpty(deviceId)) {
+            hr = enumerator.GetDevice(deviceId, out device);
+        } else {
+            hr = enumerator.GetDefaultAudioEndpoint(0, 1, out device);
+            if (hr != 0 || device == null) {
+                hr = enumerator.GetDefaultAudioEndpoint(0, 0, out device);
+            }
         }
         if (hr != 0 || device == null) return null;
         Guid iid = IID_IAudioEndpointVolume;
@@ -193,12 +260,190 @@ public static class AudioVolHelper {
         try { if (c != null) Marshal.ReleaseComObject(c); } catch {}
     }
 
-    public static int[] Get() {
+    [DllImport("ole32.dll")]
+    private static extern int PropVariantClear(ref PROPVARIANT pvar);
+
+    public static string[] ListOutputs() {
+        IMMDeviceEnumerator en = null;
+        IMMDeviceCollection col = null;
+        IMMDevice defDev = null;
+        try {
+            en = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+            string defId = "";
+            if (en.GetDefaultAudioEndpoint(0, 0, out defDev) == 0 && defDev != null) {
+                defDev.GetId(out defId);
+            }
+            if (en.EnumAudioEndpoints(0, 1, out col) != 0 || col == null) return new string[0];
+            uint count = 0;
+            col.GetCount(out count);
+            var list = new System.Collections.Generic.List<string>();
+            PROPERTYKEY pkey = new PROPERTYKEY { fmtid = new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"), pid = 14 };
+            for (uint i = 0; i < count; i++) {
+                IMMDevice d = null;
+                IPropertyStore ps = null;
+                try {
+                    if (col.Item(i, out d) != 0 || d == null) continue;
+                    string id = "";
+                    d.GetId(out id);
+                    string name = id;
+                    if (d.OpenPropertyStore(0, out ps) == 0 && ps != null) {
+                        PROPVARIANT pv;
+                        if (ps.GetValue(ref pkey, out pv) == 0) {
+                            if (pv.vt == 31 && pv.p != IntPtr.Zero) name = Marshal.PtrToStringUni(pv.p) ?? id;
+                            PropVariantClear(ref pv);
+                        }
+                    }
+                    int pct = -1;
+                    int mut = 0;
+                    IAudioEndpointVolume ep = null;
+                    try {
+                        Guid iid = IID_IAudioEndpointVolume;
+                        object obj;
+                        if (d.Activate(ref iid, 23u, IntPtr.Zero, out obj) == 0 && obj != null) {
+                            ep = obj as IAudioEndpointVolume;
+                            if (ep != null) {
+                                float sc = 0f;
+                                bool mu = false;
+                                if (ep.GetMasterVolumeLevelScalar(out sc) == 0) {
+                                    pct = Math.Max(0, Math.Min(100, (int)Math.Round(sc * 100.0)));
+                                }
+                                ep.GetMute(out mu);
+                                mut = mu ? 1 : 0;
+                            }
+                        }
+                    } catch {} finally {
+                        ReleaseAll(ep, null, null);
+                    }
+                    list.Add(id + "|" + name.Replace("|", " ") + "|" + (id == defId ? "1" : "0") + "|" + pct + "|" + mut);
+                } finally {
+                    ReleaseAll(ps, d, null);
+                }
+            }
+            return list.ToArray();
+        } catch {
+            return new string[0];
+        } finally {
+            ReleaseAll(defDev, col, en);
+        }
+    }
+
+    [DllImport("combase.dll", PreserveSig = true)]
+    private static extern int WindowsCreateString([MarshalAs(UnmanagedType.LPWStr)] string sourceString, int length, out IntPtr hstring);
+    [DllImport("combase.dll", PreserveSig = true)]
+    private static extern int WindowsDeleteString(IntPtr hstring);
+    [DllImport("combase.dll", PreserveSig = true)]
+    private static extern int RoGetActivationFactory(IntPtr activatableClassId, ref Guid iid, [MarshalAs(UnmanagedType.IInspectable)] out object factory);
+
+    private const string MMDEVAPI_PREFIX = @"\\?\SWD#MMDEVAPI#";
+    private const string RENDER_SUFFIX = "#{e6327cad-dcec-4949-ae8a-991e976a79d2}";
+    private static readonly Guid IID_APC21H2 = new Guid("ab3d4648-e242-459f-b02f-541c70306324");
+
+    private static IAudioPolicyConfigFactory21H2 GetPolicyFactory() {
+        IntPtr hCls = IntPtr.Zero;
+        try {
+            const string cls = "Windows.Media.Internal.AudioPolicyConfig";
+            if (WindowsCreateString(cls, cls.Length, out hCls) != 0) return null;
+            Guid iid = IID_APC21H2;
+            object obj;
+            if (RoGetActivationFactory(hCls, ref iid, out obj) != 0 || obj == null) return null;
+            return obj as IAudioPolicyConfigFactory21H2;
+        } catch {
+            return null;
+        } finally {
+            if (hCls != IntPtr.Zero) WindowsDeleteString(hCls);
+        }
+    }
+
+    private static string UnpackSwdId(string raw) {
+        if (string.IsNullOrEmpty(raw)) return "";
+        string s = raw;
+        if (s.StartsWith(MMDEVAPI_PREFIX, StringComparison.OrdinalIgnoreCase)) s = s.Substring(MMDEVAPI_PREFIX.Length);
+        if (s.EndsWith(RENDER_SUFFIX, StringComparison.OrdinalIgnoreCase)) s = s.Substring(0, s.Length - RENDER_SUFFIX.Length);
+        return s;
+    }
+
+    public static bool SetAppOutput(string appId, string platform, string deviceId) {
+        string procName = WinTitleHelper.ExpectedProcName(appId, platform);
+        if (string.IsNullOrWhiteSpace(procName)) return false;
+        var fac = GetPolicyFactory();
+        if (fac == null) return false;
+        IntPtr hDev = IntPtr.Zero;
+        try {
+            if (!string.IsNullOrWhiteSpace(deviceId)) {
+                string swd = MMDEVAPI_PREFIX + deviceId.Trim() + RENDER_SUFFIX;
+                if (WindowsCreateString(swd, swd.Length, out hDev) != 0) return false;
+            }
+            var procs = Process.GetProcessesByName(procName);
+            bool anyOk = false;
+            foreach (var p in procs) {
+                try {
+                    uint pid = (uint)p.Id;
+                    int r1 = fac.SetPersistedDefaultAudioEndpoint(pid, 0, 1, hDev);
+                    int r0 = fac.SetPersistedDefaultAudioEndpoint(pid, 0, 0, hDev);
+                    if (r1 == 0 || r0 == 0) anyOk = true;
+                } catch {} finally {
+                    try { p.Dispose(); } catch {}
+                }
+            }
+            return anyOk;
+        } catch {
+            return false;
+        } finally {
+            if (hDev != IntPtr.Zero) WindowsDeleteString(hDev);
+            ReleaseAll(fac, null, null);
+        }
+    }
+
+    public static string GetAppOutput(string appId, string platform) {
+        string procName = WinTitleHelper.ExpectedProcName(appId, platform);
+        if (string.IsNullOrWhiteSpace(procName)) return "";
+        var fac = GetPolicyFactory();
+        if (fac == null) return "";
+        try {
+            var procs = Process.GetProcessesByName(procName);
+            string found = "";
+            foreach (var p in procs) {
+                try {
+                    if (string.IsNullOrEmpty(found)) {
+                        string raw;
+                        if (fac.GetPersistedDefaultAudioEndpoint((uint)p.Id, 0, 1, out raw) == 0 && !string.IsNullOrEmpty(raw)) {
+                            found = UnpackSwdId(raw);
+                        }
+                    }
+                } catch {} finally {
+                    try { p.Dispose(); } catch {}
+                }
+            }
+            return found;
+        } catch {
+            return "";
+        } finally {
+            ReleaseAll(fac, null, null);
+        }
+    }
+
+    public static bool SetDefaultOutput(string deviceId) {
+        if (string.IsNullOrEmpty(deviceId)) return false;
+        IPolicyConfig pc = null;
+        try {
+            pc = (IPolicyConfig)(new PolicyConfigClientComObject());
+            int r0 = pc.SetDefaultEndpoint(deviceId, 0);
+            int r1 = pc.SetDefaultEndpoint(deviceId, 1);
+            int r2 = pc.SetDefaultEndpoint(deviceId, 2);
+            return r0 == 0 || r1 == 0 || r2 == 0;
+        } catch {
+            return false;
+        } finally {
+            ReleaseAll(pc, null, null);
+        }
+    }
+
+    public static int[] Get(string deviceId = null) {
         IMMDeviceEnumerator en = null;
         IMMDevice dev = null;
         IAudioEndpointVolume ep = null;
         try {
-            ep = GetEndpoint(out en, out dev);
+            ep = GetEndpoint(deviceId, out en, out dev);
             if (ep == null) return null;
             float scalar = 0f;
             bool muted = false;
@@ -213,12 +458,12 @@ public static class AudioVolHelper {
         }
     }
 
-    public static int[] Set(int level, int muteMode) {
+    public static int[] Set(int level, int muteMode, string deviceId = null) {
         IMMDeviceEnumerator en = null;
         IMMDevice dev = null;
         IAudioEndpointVolume ep = null;
         try {
-            ep = GetEndpoint(out en, out dev);
+            ep = GetEndpoint(deviceId, out en, out dev);
             if (ep == null) return null;
             Guid ctx = Guid.Empty;
             bool curMute = false;
@@ -412,6 +657,14 @@ function Get-StatusObj($targetApp) {
                     $durMs = [long][Math]::Round($durSec * 1000.0)
                 }
             } catch {}
+            $shuf = $null
+            $rep = $null
+            try {
+                if ($null -ne $pb.IsShuffleActive) { $shuf = [bool]$pb.IsShuffleActive }
+                if ($null -ne $pb.AutoRepeatMode) { $rep = $pb.AutoRepeatMode.ToString().ToLowerInvariant() }
+            } catch {}
+            $appOut = ''
+            try { $appOut = [AudioVolHelper]::GetAppOutput($appId, $plat[0]) } catch {}
             $item = [ordered]@{
                 app = $appId
                 platform = $plat[0]
@@ -421,8 +674,11 @@ function Get-StatusObj($targetApp) {
                 album = $album
                 playing = $isPlay
                 status = $st
+                shuffle = $shuf
+                repeat = $rep
                 position_ms = $posMs
                 duration_ms = $durMs
+                app_output_id = $appOut
             }
             $list += $item
             if ($targetApp -and $appId -eq $targetApp) {
@@ -441,16 +697,38 @@ function Get-StatusObj($targetApp) {
     }
 
     $av = Get-AudioVol
+    $outs = Get-AudioOutputs
     if ($best) {
         $best['thumbnail'] = $bestThumb
-        return [ordered]@{ ok = $true; active = $best; sessions = $list; volume = $av.volume; muted = $av.muted }
+        return [ordered]@{ ok = $true; active = $best; sessions = $list; volume = $av.volume; muted = $av.muted; audio_outputs = $outs }
     }
-    return [ordered]@{ ok = $true; active = $null; sessions = @(); volume = $av.volume; muted = $av.muted }
+    return [ordered]@{ ok = $true; active = $null; sessions = @(); volume = $av.volume; muted = $av.muted; audio_outputs = $outs }
 }
 
-function Get-AudioVol {
+function Get-AudioOutputs {
+    $res = @()
     try {
-        $v = [AudioVolHelper]::Get()
+        $raw = [AudioVolHelper]::ListOutputs()
+        foreach ($row in $raw) {
+            $parts = ($row + '') -split '\|', 5
+            if ($parts.Length -ge 3) {
+                $volVal = $null
+                $mutVal = $false
+                if ($parts.Length -ge 5) {
+                    $pv = -1
+                    if ([int]::TryParse($parts[3], [ref]$pv) -and $pv -ge 0) { $volVal = $pv }
+                    $mutVal = ($parts[4] -eq '1')
+                }
+                $res += [ordered]@{ id = $parts[0]; name = $parts[1]; is_default = ($parts[2] -eq '1'); volume = $volVal; muted = $mutVal }
+            }
+        }
+    } catch {}
+    return ,$res
+}
+
+function Get-AudioVol($deviceId = $null) {
+    try {
+        $v = [AudioVolHelper]::Get($deviceId)
         if ($null -ne $v -and $v.Length -ge 2) {
             return @{ volume = [int]$v[0]; muted = ($v[1] -ne 0) }
         }
@@ -458,7 +736,18 @@ function Get-AudioVol {
     return @{ volume = $null; muted = $false }
 }
 
-function Invoke-MediaCmd($action, $targetApp, $positionMs) {
+function Invoke-MediaCmd($action, $targetApp, $positionMs, $deviceId = $null) {
+    if ($action -eq 'audio_output') {
+        $ok = $false
+        try { $ok = [AudioVolHelper]::SetDefaultOutput(($targetApp + '').Trim()) } catch {}
+        return [ordered]@{ ok = $ok; handled = $ok }
+    }
+    if ($action -eq 'app_audio_output') {
+        $ok = $false
+        try { $ok = [AudioVolHelper]::SetAppOutput(($targetApp + '').Trim(), '', ($deviceId + '').Trim()) } catch {}
+        if ($ok) { return [ordered]@{ ok = $true; handled = $true; app = $targetApp; device_id = $deviceId } }
+        return [ordered]@{ ok = $false; handled = $false; error = 'Uygulama ses çıkışı değiştirilemedi (aktif ses oturumu bulunamadı)' }
+    }
     $sessions = $mgr.GetSessions()
     $target = $null
     if ($targetApp) {
@@ -479,6 +768,21 @@ function Invoke-MediaCmd($action, $targetApp, $positionMs) {
         'playpause' { $res = Await-Op ($target.TryTogglePlayPauseAsync()) ([bool]) }
         'next'      { $res = Await-Op ($target.TrySkipNextAsync()) ([bool]) }
         'prev'      { $res = Await-Op ($target.TrySkipPreviousAsync()) ([bool]) }
+        'shuffle'   {
+            $curShuf = $false
+            try { $curShuf = [bool]$target.GetPlaybackInfo().IsShuffleActive } catch {}
+            $res = Await-Op ($target.TryChangeShuffleActiveAsync(-not $curShuf)) ([bool])
+        }
+        'repeat'    {
+            $curRep = 'none'
+            try { $curRep = $target.GetPlaybackInfo().AutoRepeatMode.ToString().ToLowerInvariant() } catch {}
+            $nextRep = switch ($curRep) {
+                'none'  { [Windows.Media.MediaPlaybackAutoRepeatMode]::List }
+                'list'  { [Windows.Media.MediaPlaybackAutoRepeatMode]::Track }
+                default { [Windows.Media.MediaPlaybackAutoRepeatMode]::None }
+            }
+            $res = Await-Op ($target.TryChangeAutoRepeatModeAsync($nextRep)) ([bool])
+        }
         'seek'      {
             if ($null -eq $positionMs) { return [ordered]@{ ok = $false; error = 'position_ms gerekli' } }
             $ticks = [long]([Math]::Max(0L, [long]$positionMs) * 10000L)
@@ -522,7 +826,7 @@ function Invoke-MediaOpen($targetApp, $title, $platform) {
     return [ordered]@{ ok = $false; error = 'Medya uygulaması açılamadı' }
 }
 
-function Invoke-VolumeCmd($vol, $muted, $toggleMute) {
+function Invoke-VolumeCmd($vol, $muted, $toggleMute, $deviceId = $null) {
     $lvl = -1
     if ($null -ne $vol) {
         try { $lvl = [int][Math]::Max(0, [Math]::Min(100, [int]$vol)) } catch { $lvl = -1 }
@@ -533,10 +837,12 @@ function Invoke-VolumeCmd($vol, $muted, $toggleMute) {
     } elseif ($null -ne $muted) {
         $mMode = if ([bool]$muted) { 1 } else { 0 }
     }
+    $devArg = if ($deviceId) { ($deviceId + '').Trim() } else { $null }
+    if (-not $devArg) { $devArg = $null }
     try {
-        $v = [AudioVolHelper]::Set($lvl, $mMode)
+        $v = [AudioVolHelper]::Set($lvl, $mMode, $devArg)
         if ($null -ne $v -and $v.Length -ge 2) {
-            return [ordered]@{ ok = $true; volume = [int]$v[0]; muted = ($v[1] -ne 0) }
+            return [ordered]@{ ok = $true; volume = [int]$v[0]; muted = ($v[1] -ne 0); device_id = $devArg }
         }
     } catch {
         return [ordered]@{ ok = $false; error = $_.Exception.Message }
@@ -554,11 +860,11 @@ while ($true) {
         if ($req.op -eq 'status') {
             $out = Get-StatusObj $req.app
         } elseif ($req.op -eq 'cmd') {
-            $out = Invoke-MediaCmd $req.action $req.app $req.position_ms
+            $out = Invoke-MediaCmd $req.action $req.app $req.position_ms $req.device_id
         } elseif ($req.op -eq 'open') {
             $out = Invoke-MediaOpen $req.app $req.title $req.platform
         } elseif ($req.op -eq 'volume') {
-            $out = Invoke-VolumeCmd $req.volume $req.muted $req.toggle_mute
+            $out = Invoke-VolumeCmd $req.volume $req.muted $req.toggle_mute $req.device_id
         } else {
             $out = [ordered]@{ ok = $false; error = 'Bilinmeyen op' }
         }

@@ -20,6 +20,8 @@ src-rust/target/
 src-rust/*.def
 frontend/*.bak*
 agydesk_mem_telemetry.jsonl
+agydesk_mem_hook_state.json
+docs/ZIHIN_AGACI_DEVAM.md
 *.running_old
 dist/
 

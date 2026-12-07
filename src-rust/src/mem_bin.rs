@@ -60,13 +60,22 @@ fn preview_64(s: &str) -> String {
     out
 }
 
-fn state_file_path() -> PathBuf {
+fn legacy_state_file_path() -> PathBuf {
     std::env::temp_dir().join("agydesk_mem_hook_state.json")
+}
+
+/// Hook state lives next to the memory DB so it survives temp cleanup/reboot.
+fn state_file_path() -> PathBuf {
+    match config::DB_PATH.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d.join("agydesk_mem_hook_state.json"),
+        _ => legacy_state_file_path(),
+    }
 }
 
 fn load_hook_state() -> HookStateFile {
     let p = state_file_path();
     fs::read_to_string(&p)
+        .or_else(|_| fs::read_to_string(legacy_state_file_path()))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
@@ -86,7 +95,11 @@ fn save_hook_state(mut st: HookStateFile) {
         }
     }
     if let Ok(raw) = serde_json::to_string(&st) {
-        let _ = fs::write(state_file_path(), raw);
+        let p = state_file_path();
+        if let Some(d) = p.parent() {
+            let _ = fs::create_dir_all(d);
+        }
+        let _ = fs::write(p, raw);
     }
 }
 
