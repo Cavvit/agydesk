@@ -28,13 +28,19 @@ Uygulamayı indirmeden önce **sekme geçişlerini**, **sağ/sol panelleri (`Ctr
 
 ---
 
-## Ekran Görüntüleri
+## Ekran Görüntüleri (Farklı Temalar)
 
-**Çalışma Alanları & Kasalar**
-![AgyDesk Çalışma Alanları](docs/screenshots/workspace.png)
+**Çalışma Alanları & Kasalar** *(Papirüs Sepya Teması)*
+![AgyDesk Çalışma Alanları — Papirüs Sepya](docs/screenshots/workspace.png)
 
-**Tam Ekran AI İstasyonu & Not Ağacı**
-![AgyDesk AI İstasyonu](docs/screenshots/ai-workstation.png)
+**Tam Ekran AI İstasyonu & Not Ağacı** *(Obsidian Teması)*
+![AgyDesk AI İstasyonu — Obsidian](docs/screenshots/ai-workstation.png)
+
+**AgyNote & Zihin Ağacı Bağlantıları** *(Forest Teması)*
+![AgyDesk AgyNote & Zihin Ağacı — Forest](docs/screenshots/note-editor.png)
+
+**4 Pencere (AgyNote · AgyStudy · AgyCal · AgyAI)** *(Tokyo Night Teması)*
+![AgyDesk 4 Pencere Görünümü — Tokyo Night](docs/screenshots/quad-view.png)
 
 **İlk Açılışta Tek Seferlik Kurulum Sihirbazı**
 ![AgyDesk İlk Kurulum Sihirbazı](docs/screenshots/setup-wizard.png)
