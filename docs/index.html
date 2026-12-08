@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <title>AgyDesk — Canlı Etkileşimli Demo</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="AgyDesk masaüstü çalışma istasyonunun tarayıcıda çalışan canlı etkileşimli demosu: AgyNote, AgyStudy, AgyCal, AgyAI, 4 Pencere görünümü ve 17 tema.">
+  <link rel="icon" type="image/png" href="./agydesk_logo.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Lora:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./demo.css">
+</head>
+<body data-theme="obsidian">
+  <div class="app" id="app">
+    <!-- SOL RAY -->
+    <nav class="rail" aria-label="Ana Modlar">
+      <button type="button" class="logo" id="logoBtn" title="AgyDesk — 4 Pencere Genel Bakış">
+        <img src="./agydesk_logo.png" alt="AgyDesk">
+      </button>
+
+      <button type="button" class="rbtn on" data-mode="write" data-tip="AgyNote" aria-label="AgyNote">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+      </button>
+      <button type="button" class="rbtn" data-mode="study" data-tip="AgyStudy" aria-label="AgyStudy">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+      </button>
+      <button type="button" class="rbtn" data-mode="plan" data-tip="AgyCal" aria-label="AgyCal">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+      </button>
+      <button type="button" class="rbtn" data-mode="ai" data-tip="AgyAI" aria-label="AgyAI">
+        <span style="font-size:17px;line-height:1">◆</span>
+      </button>
+
+      <div class="rail-sep"></div>
+
+      <button type="button" class="rbtn" data-mode="quad" data-tip="4 Pencere (2×2)" aria-label="4 Pencere Görünümü">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg>
+      </button>
+
+      <div class="sp"></div>
+
+      <button type="button" class="rbtn" id="themeBtn" data-tip="Temalar (17)" aria-label="Tema Seçici">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
+      </button>
+      <button type="button" class="rbtn" id="fontBtn" data-tip="AgyType (%90–%120)" aria-label="Yazı Boyutu" style="font:600 13px var(--sans)">Aa</button>
+      <button type="button" class="rbtn" id="zenBtn" data-tip="AgyZen (Ctrl+.)" aria-label="Odak Modu">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/></svg>
+      </button>
+
+      <a class="rbtn" href="https://github.com/Cavvit/agydesk/releases/latest" target="_blank" rel="noopener" data-tip="AgyDesk.exe İndir" aria-label="GitHub Releases">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      </a>
+    </nav>
+
+    <!-- POPOVER'LAR (TEMA & YAZI BOYUTU & YENİ SEKME) -->
+    <div class="pop theme-pop" id="themePop" hidden></div>
+    <div class="pop font-pop" id="fontPop" hidden></div>
+    <div class="pop newtab-pop" id="newTabPop" hidden></div>
+
+    <!-- SOL PANEL -->
+    <aside class="left" id="left">
+      <div class="pane-in">
+        <div class="space-wrap">
+          <label class="sr-only" for="spaceSelect">Çalışma Alanı</label>
+          <select id="spaceSelect" class="space-select" title="Çalışma Alanı Filtresi">
+            <option value="all">❖ Tüm Çalışma Alanları</option>
+            <option value="dev">🚀 Yazılım &amp; Ürün</option>
+            <option value="research">🔬 Araştırma &amp; Bilgi</option>
+            <option value="personal">🧭 Kişisel &amp; Planlama</option>
+            <option value="learn">📚 Öğrenme &amp; Beceriler</option>
+          </select>
+        </div>
+
+        <div class="left-body" id="leftBody"></div>
+
+        <div class="demo-foot">
+          <span class="demo-dot"></span>
+          <span>Canlı Demo · Veriler tarayıcıda</span>
+          <a href="https://github.com/Cavvit/agydesk" target="_blank" rel="noopener">GitHub ↗</a>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ÜST ÇUBUK -->
+    <header class="topbar" id="topbar">
+      <button type="button" class="pbtn on" id="leftTog" title="Sol paneli aç/kapat (Ctrl+B)" aria-label="Sol panel">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path class="pane-fill" d="M6 3H9.5V21H6A3 3 0 0 1 3 18V6A3 3 0 0 1 6 3Z" fill="currentColor" stroke="none"/><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9.5" y1="3" x2="9.5" y2="21"/></svg>
+      </button>
+
+      <button type="button" class="zen-exit" id="zenExitBtn" hidden>◐ Odaktan Çık (Esc)</button>
+
+      <div class="tabs" id="tabs" role="tablist"></div>
+
+      <button type="button" class="pbtn" id="addTabBtn" title="Yeni sekme aç" aria-label="Yeni sekme">＋</button>
+
+      <div class="top-right">
+        <button type="button" class="quad-pill" id="quadPill" title="4 pencereyi aynı anda gör">⊞ 4 Pencere</button>
+        <button type="button" class="theme-pill" id="themePill" title="Tema değiştir"></button>
+        <span class="top-clock" id="appClock">--:--</span>
+        <button type="button" class="pbtn on" id="rightTog" title="Sağ paneli aç/kapat (Ctrl+J)" aria-label="Sağ panel">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path class="pane-fill" d="M14.5 3H18A3 3 0 0 1 21 6V18A3 3 0 0 1 18 21H14.5V3Z" fill="currentColor" stroke="none"/><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="14.5" y1="3" x2="14.5" y2="21"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- ORTA SAHNE -->
+    <main class="center">
+      <div class="resizer resizer-l" id="resLeft" title="Sürükle: Sol paneli boyutlandır · Çift tıkla: Sıfırla"></div>
+      <div class="main-stage" id="mainStage"></div>
+      <footer class="status">
+        <span><i class="dot"></i>AgyDesk Web Demo</span>
+        <span id="stWorkspace">Alan: Tüm Çalışma Alanları</span>
+        <span id="stTheme">Tema: Obsidian</span>
+        <span class="st-keys">Ctrl+B sol · Ctrl+J sağ · Ctrl+. odak</span>
+      </footer>
+    </main>
+
+    <!-- SAĞ PANEL -->
+    <aside class="right" id="right">
+      <div class="resizer resizer-r" id="resRight" title="Sürükle: Sağ paneli boyutlandır · Çift tıkla: Sıfırla"></div>
+      <div class="pane-in">
+        <div class="rtabs" id="rtabs">
+          <button type="button" class="rt on" data-rt="ai">AI</button>
+          <button type="button" class="rt" data-rt="props">Özellikler</button>
+          <button type="button" class="rt" data-rt="graph">Zihin Ağacı</button>
+          <button type="button" class="rt" data-rt="studio">Studio</button>
+        </div>
+        <div class="rbody" id="rbody"></div>
+      </div>
+    </aside>
+  </div>
+
+  <script src="./demo.js"></script>
+</body>
+</html>

@@ -1,0 +1,179 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 420" width="920" height="420" role="img" aria-label="AgyDesk Canlı Demo Önizleme — 4 Pencere, Sekmeler ve Temalar">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .bg-root { fill: #0f1110; animation: themeBg 12s infinite; }
+    .bg-pane { fill: #151816; animation: themePane 12s infinite; }
+    .bg-card { fill: #1c201d; }
+    .line { stroke: #272c28; stroke-width: 1; }
+    .accent { fill: #e0a458; animation: themeAccent 12s infinite; }
+    .accent-stroke { stroke: #e0a458; animation: themeAccentStroke 12s infinite; }
+    .txt { fill: #e6e9e4; }
+    .mut { fill: #8c958c; }
+
+    .pane1 { opacity: 1; animation: hi1 12s infinite; }
+    .pane2 { opacity: .65; animation: hi2 12s infinite; }
+    .pane3 { opacity: .65; animation: hi3 12s infinite; }
+    .pane4 { opacity: .65; animation: hi4 12s infinite; }
+
+    .tab-ind { animation: slideTab 12s infinite ease-in-out; }
+
+    @keyframes themeAccent {
+      0%, 22% { fill: #e0a458; }
+      25%, 47% { fill: #52b788; }
+      50%, 72% { fill: #82aaff; }
+      75%, 97% { fill: #f72585; }
+      100% { fill: #e0a458; }
+    }
+    @keyframes themeAccentStroke {
+      0%, 22% { stroke: #e0a458; }
+      25%, 47% { stroke: #52b788; }
+      50%, 72% { stroke: #82aaff; }
+      75%, 97% { stroke: #f72585; }
+      100% { stroke: #e0a458; }
+    }
+    @keyframes themeBg {
+      0%, 22% { fill: #0f1110; }
+      25%, 47% { fill: #0f1713; }
+      50%, 72% { fill: #1c1e2a; }
+      75%, 97% { fill: #130e24; }
+      100% { fill: #0f1110; }
+    }
+    @keyframes themePane {
+      0%, 22% { fill: #151816; }
+      25%, 47% { fill: #141f1a; }
+      50%, 72% { fill: #222536; }
+      75%, 97% { fill: #1c1533; }
+      100% { fill: #151816; }
+    }
+    @keyframes hi1 { 0%,24%{opacity:1} 26%,98%{opacity:.62} 100%{opacity:1} }
+    @keyframes hi2 { 0%,24%{opacity:.62} 26%,49%{opacity:1} 51%,100%{opacity:.62} }
+    @keyframes hi3 { 0%,49%{opacity:.62} 51%,74%{opacity:1} 76%,100%{opacity:.62} }
+    @keyframes hi4 { 0%,74%{opacity:.62} 76%,99%{opacity:1} 100%{opacity:.62} }
+    @keyframes slideTab {
+      0%, 22% { transform: translateX(0px); }
+      25%, 47% { transform: translateX(132px); }
+      50%, 72% { transform: translateX(264px); }
+      75%, 97% { transform: translateX(396px); }
+      100% { transform: translateX(0px); }
+    }
+  </style>
+
+  <!-- Pencere Çerçevesi -->
+  <rect x="2" y="2" width="916" height="416" rx="14" class="bg-root line"/>
+
+  <!-- Sol Ray -->
+  <rect x="2" y="2" width="44" height="416" rx="14" class="bg-pane"/>
+  <rect x="30" y="2" width="16" height="416" class="bg-pane"/>
+  <line x1="46" y1="2" x2="46" y2="418" class="line"/>
+  <rect x="11" y="14" width="26" height="26" rx="7" class="accent" opacity=".2"/>
+  <text x="24" y="32" text-anchor="middle" font-size="13" font-weight="700" class="accent">A</text>
+  <circle cx="24" cy="64" r="5" class="accent"/>
+  <circle cx="24" cy="92" r="4" class="mut" opacity=".6"/>
+  <circle cx="24" cy="120" r="4" class="mut" opacity=".6"/>
+  <circle cx="24" cy="148" r="4" class="mut" opacity=".6"/>
+
+  <!-- Üst Sekme Çubuğu -->
+  <rect x="46" y="2" width="872" height="38" class="bg-pane"/>
+  <line x1="46" y1="40" x2="918" y2="40" class="line"/>
+  <g transform="translate(60, 8)">
+    <rect x="0" y="0" width="124" height="24" rx="6" class="bg-card"/>
+    <text x="14" y="16" font-size="11" class="txt">✎ AgyNote</text>
+    <rect x="132" y="0" width="124" height="24" rx="6" class="bg-card"/>
+    <text x="146" y="16" font-size="11" class="txt">📖 AgyStudy</text>
+    <rect x="264" y="0" width="124" height="24" rx="6" class="bg-card"/>
+    <text x="278" y="16" font-size="11" class="txt">📅 AgyCal</text>
+    <rect x="396" y="0" width="124" height="24" rx="6" class="bg-card"/>
+    <text x="410" y="16" font-size="11" class="txt">◆ AgyAI</text>
+    <rect class="tab-ind accent" x="0" y="22" width="124" height="2.5" rx="1"/>
+  </g>
+  <rect x="744" y="9" width="158" height="22" rx="11" class="accent"/>
+  <text x="823" y="24" text-anchor="middle" font-size="11" font-weight="700" fill="#121513">▶ Canlı Demoyu Aç</text>
+
+  <!-- Sol Panel -->
+  <rect x="46" y="40" width="162" height="352" class="bg-pane"/>
+  <line x1="208" y1="40" x2="208" y2="392" class="line"/>
+  <text x="60" y="64" font-size="10.5" font-weight="700" class="accent">❖ TÜM ALANLAR</text>
+  <text x="60" y="88" font-size="11" class="txt">🚀 Yazılım &amp; Ürün</text>
+  <text x="68" y="108" font-size="10.5" class="mut">📄 Mimari-Kararlar.md</text>
+  <text x="68" y="126" font-size="10.5" class="mut">📄 API-Tasarim.md</text>
+  <text x="60" y="154" font-size="11" class="txt">🔬 Araştırma &amp; Bilgi</text>
+  <text x="68" y="174" font-size="10.5" class="mut">📄 Yerel-AI-Analiz.md</text>
+  <text x="68" y="192" font-size="10.5" class="mut">📄 Zihin-Agaci.md</text>
+  <text x="60" y="220" font-size="11" class="txt">🧭 Kişisel &amp; Plan</text>
+  <text x="68" y="240" font-size="10.5" class="mut">📄 Haftalik-Odak.md</text>
+  <text x="60" y="268" font-size="11" class="txt">📚 Öğrenme</text>
+  <text x="68" y="288" font-size="10.5" class="mut">📄 Rust-Ownership.md</text>
+  <text x="60" y="372" font-size="10" class="mut">● 17 Gerçek Tema</text>
+
+  <!-- 4 Pencere (2x2 Grid) -->
+  <!-- 1: AgyNote -->
+  <g class="pane1" transform="translate(220, 52)">
+    <rect width="268" height="158" rx="10" class="bg-pane accent-stroke" stroke-width="1.2"/>
+    <text x="14" y="24" font-size="12" font-weight="700" class="accent">✎ AgyNote · Mimari-Kararlar.md</text>
+    <line x1="12" y1="34" x2="256" y2="34" class="line"/>
+    <text x="14" y="56" font-size="11" class="txt">Yerel-öncelikli Markdown + SQLite FTS5</text>
+    <text x="14" y="76" font-size="10.5" class="mut">• Sıfır bulut zorunluluğu, anlık açılış</text>
+    <text x="14" y="95" font-size="10.5" class="mut">• Çift yönlü [[wikilink]] bağlantıları</text>
+    <rect x="14" y="114" width="136" height="24" rx="6" class="bg-card"/>
+    <text x="24" y="130" font-size="10.5" class="accent">[[Yerel-AI-Karsilastirma]]</text>
+  </g>
+
+  <!-- 2: AgyStudy -->
+  <g class="pane2" transform="translate(500, 52)">
+    <rect width="268" height="158" rx="10" class="bg-pane line"/>
+    <text x="14" y="24" font-size="12" font-weight="700" class="accent">📖 AgyStudy · Bilgi Atölyesi</text>
+    <line x1="12" y1="34" x2="256" y2="34" class="line"/>
+    <rect x="14" y="46" width="240" height="58" rx="8" class="bg-card"/>
+    <text x="24" y="66" font-size="10.5" font-weight="700" class="accent">KAVRAM KARTI · 1/4</text>
+    <text x="24" y="86" font-size="11" class="txt">Local-First mimarinin temel avantajı?</text>
+    <text x="14" y="130" font-size="12" class="mono accent">⏱ 25:00</text>
+    <text x="90" y="130" font-size="10.5" class="mut">Pomodoro · 3 kaynak</text>
+  </g>
+
+  <!-- 3: AgyCal -->
+  <g class="pane3" transform="translate(220, 222)">
+    <rect width="268" height="158" rx="10" class="bg-pane line"/>
+    <text x="14" y="24" font-size="12" font-weight="700" class="accent">📅 AgyCal · Odak Blokları</text>
+    <line x1="12" y1="34" x2="256" y2="34" class="line"/>
+    <rect x="14" y="46" width="240" height="30" rx="6" class="bg-card"/>
+    <text x="24" y="65" font-size="10.5" class="txt">09:30  Derin Çalışma: Mimari Tasarım</text>
+    <rect x="14" y="84" width="240" height="30" rx="6" class="bg-card"/>
+    <text x="24" y="103" font-size="10.5" class="txt">14:00  Makale &amp; Literatür Okuması</text>
+    <rect x="14" y="122" width="240" height="26" rx="6" class="bg-card"/>
+    <text x="24" y="139" font-size="10.5" class="mut">17:30  Yürüyüş &amp; Ekransız Mola</text>
+  </g>
+
+  <!-- 4: AgyAI -->
+  <g class="pane4" transform="translate(500, 222)">
+    <rect width="268" height="158" rx="10" class="bg-pane line"/>
+    <text x="14" y="24" font-size="12" font-weight="700" class="accent">◆ AgyAI · Zihin Ağacı Asistanı</text>
+    <line x1="12" y1="34" x2="256" y2="34" class="line"/>
+    <rect x="14" y="46" width="240" height="62" rx="8" class="bg-card"/>
+    <text x="24" y="65" font-size="10.5" class="txt">İlgili 3 düğüm yerel graftan çekildi:</text>
+    <text x="24" y="83" font-size="10" class="mut">• Markdown + SQLite FTS5</text>
+    <text x="24" y="98" font-size="10" class="mut">• Hibrit agy CLI / Ollama seçimi</text>
+    <rect x="14" y="118" width="132" height="22" rx="6" class="bg-card"/>
+    <text x="22" y="133" font-size="10" class="mono accent">🧠 ~135 tok · 4 ms</text>
+    <text x="156" y="133" font-size="10" class="mut">🟡 Akıllı Mod</text>
+  </g>
+
+  <!-- Sağ Panel -->
+  <rect x="780" y="40" width="138" height="352" class="bg-pane"/>
+  <line x1="780" y1="40" x2="780" y2="392" class="line"/>
+  <text x="792" y="62" font-size="10.5" font-weight="700" class="accent">AI  ·  Özellik  ·  Graf</text>
+  <line x1="780" y1="72" x2="918" y2="72" class="line"/>
+  <rect x="790" y="84" width="118" height="66" rx="8" class="bg-card"/>
+  <text x="798" y="102" font-size="10" font-weight="700" class="txt">Zihin Ağacı</text>
+  <text x="798" y="120" font-size="9.5" class="mut">10 düğüm · 18 bağ</text>
+  <text x="798" y="136" font-size="9.5" class="accent">~74% token tasarrufu</text>
+  <rect x="790" y="162" width="118" height="66" rx="8" class="bg-card"/>
+  <text x="798" y="180" font-size="10" font-weight="700" class="txt">Kısayollar</text>
+  <text x="798" y="198" font-size="9.5" class="mono mut">Ctrl+B Sol Panel</text>
+  <text x="798" y="214" font-size="9.5" class="mono mut">Ctrl+J Sağ Panel</text>
+
+  <!-- Alt Durum Çubuğu -->
+  <rect x="46" y="392" width="872" height="26" class="bg-pane"/>
+  <line x1="46" y1="392" x2="918" y2="392" class="line"/>
+  <text x="60" y="409" font-size="10.5" class="mut">● AgyDesk Canlı Web Demosu — Tıkla ve tüm pencereleri, sekmeleri, 17 temayı hemen dene</text>
+</svg>

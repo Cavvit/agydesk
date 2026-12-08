@@ -1,5 +1,6 @@
 # AgyDesk — Yerel-Öncelikli AI Çalışma İstasyonu
 
+[![Live Demo](https://img.shields.io/badge/Canl%C4%B1%20Demo-Taray%C4%B1c%C4%B1da%20Dene-e0a458?style=flat&logo=googlechrome&logoColor=white)](https://cavvit.github.io/agydesk/)
 [![Latest Release](https://img.shields.io/github/v/release/Cavvit/agydesk?label=S%C3%BCr%C3%BCm&color=8b5e34)](https://github.com/Cavvit/agydesk/releases/latest)
 [![License: MIT](https://img.shields.io/badge/Lisans-MIT-blue.svg)](LICENSE)
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6.svg)](https://github.com/Cavvit/agydesk/releases/latest)
@@ -8,6 +9,22 @@
 **AgyDesk**, notlarını, çalışma sekmelerini ve yapay zeka asistanını tek bir hızlı masaüstü uygulamasında (`AgyDesk.exe` — Native Rust + WebView2) birleştiren, verilerini tamamen kendi bilgisayarında tutan modern bir çalışma istasyonudur.
 
 Bulut AI modelleri doğrudan **Antigravity CLI (`agy`)** üzerinden çalışır; harici API anahtarı veya karmaşık yapılandırma gerekmez. İstersen yerel **Ollama** modelleriyle çevrimdışı da kullanabilirsin.
+
+---
+
+## 🚀 Tarayıcıda Canlı Demo (Kurulumsuz)
+
+Uygulamayı indirmeden önce **sekme geçişlerini**, **sağ/sol panelleri (`Ctrl+B` / `Ctrl+J`)**, **AgyNote · AgyStudy · AgyCal · AgyAI** görünümlerini, **⊞ 4 Pencere (2×2)** modunu, **4 evrensel çalışma alanını** (*Yazılım & Ürün, Araştırma & Bilgi, Kişisel & Planlama, Öğrenme*) ve **17 gerçek AgyDesk temasını** doğrudan tarayıcında deneyebilirsin:
+
+<p align="center">
+  <a href="https://cavvit.github.io/agydesk/" target="_blank">
+    <img src="docs/demo-preview.svg" alt="AgyDesk Canlı Demo — Tıkla ve Tarayıcıda Dene" width="100%">
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://cavvit.github.io/agydesk/"><strong>▶ Canlı Etkileşimli Demoyu Aç (cavvit.github.io/agydesk)</strong></a>
+</p>
 
 ---
 
