@@ -1,4 +1,4 @@
-/* ===== AgyDesk Canlı Etkileşimli Demo — Sıfır Kişisel Veri, 4 Evrensel Çalışma Alanı ===== */
+/* ===== AgyDesk v2.x Canlı Demo — Gerçek v2.x Görünümleri, 4 Evrensel Alan, Sıfır Kişisel Veri ===== */
 (() => {
   const THEMES = [
     { id: 'obsidian',      name: 'Obsidian',       cat: 'Koyu',  bg: '#0f1110', cu: '#e0a458' },
@@ -21,196 +21,190 @@
   ];
 
   const WORKSPACES = {
-    all:      { label: 'Tüm Çalışma Alanları', color: '#e0a458' },
-    dev:      { label: '🚀 Yazılım & Ürün',    color: '#79c0ff' },
-    research: { label: '🔬 Araştırma & Bilgi', color: '#88bc6e' },
-    personal: { label: '🧭 Kişisel & Planlama',color: '#dfa844' },
-    learn:    { label: '📚 Öğrenme & Beceriler',color: '#d9919b' },
+    dev: {
+      id: 'dev', icon: '🚀', badge: 'Mühendislik · Ürün', label: 'Yazılım & Ürün', color: '#e0a458',
+      desc: 'Mimari karar kayıtları (ADR), API tasarımları ve sürüm kontrol listeleri.'
+    },
+    research: {
+      id: 'research', icon: '🔬', badge: 'Araştırma · İkinci Beyin', label: 'Araştırma & Bilgi', color: '#52b788',
+      desc: 'Yerel AI kıyaslamaları, Zihin Ağacı kavramları ve kitap özetleri.'
+    },
+    personal: {
+      id: 'personal', icon: '🧭', badge: 'Planlama · Rutin', label: 'Kişisel & Planlama', color: '#6ea5d1',
+      desc: 'Haftalık odak blokları, hızlı fikirler ve okuma listeleri.'
+    },
+    learn: {
+      id: 'learn', icon: '📚', badge: 'Beceri · Derin Öğrenme', label: 'Öğrenme & Beceriler', color: '#9c7ce3',
+      desc: 'Rust bellek modeli, sistem tasarımı kavram kartları ve teknik notlar.'
+    }
   };
 
   const NOTES = {
     'mimari': {
-      id: 'mimari',
-      title: 'Mimari-Kararlar.md',
-      ws: 'dev',
-      tags: ['#mimari', '#rust', '#yerel-oncelikli'],
-      updated: 'Bugün 10:15',
+      id: 'mimari', title: 'Mimari-Kararlar.md', ws: 'dev', updated: 'Bugün 10:15',
+      tags: ['#mimari', '#yerel-oncelikli', '#rust'],
+      callout: '💡 Temel İlke: Verilerin tamamı düz Markdown ve yerel SQLite FTS5 dosyasında kalır; bulut AI yalnızca istendiğinde bağlanır.',
       links: ['yerel-ai', 'api-tasarim', 'zihin-agaci'],
       html: `
-        <p>Uygulama çekirdeği <b>yerel-öncelikli (local-first)</b> prensibiyle tasarlandı: tüm notlar düz Markdown dosyalarında, indeks ve hafıza grafı ise tek bir SQLite + FTS5 veritabanında tutulur.</p>
-        <h3>Temel Kararlar</h3>
+        <p>Masaüstü çalışma istasyonu <b>yerel-öncelikli (local-first)</b> prensibiyle kurgulandı. Çevrimdışı açılışta sıfır ağ beklentisi ve deterministik performans hedeflenir.</p>
+        <h3>Çekirdek Tasarım Kararları</h3>
         <ul>
-          <li><b>Sıfır Bulut Zorunluluğu:</b> Çevrimdışı çalışma tam desteklenir; bulut AI yalnızca istendiğinde çağrılır.</li>
-          <li><b>Hızlı Başlatma:</b> Native WebView2 kabuğu ile <code>&lt; 250 ms</code> soğuk açılış hedefi.</li>
-          <li><b>Bağlantılı Bilgi:</b> İlgili karşılaştırma için [[yerel-ai|Yerel-AI-Karsilastirma]] ve [[api-tasarim|API-Tasarim-Notlari]] belgelerine bak.</li>
+          <li><b>Native Kabuk:</b> Rust + WebView2 ile <code>&lt; 250 ms</code> açılış ve düşük bellek kullanımı.</li>
+          <li><b>Sinaptik Bilgi Grafı:</b> Her <code>[[wikilink]]</code>, başlık ve etiket otomatik düğüm–kenar ilişkisine dönüşür.</li>
+          <li><b>İlgili Belgeler:</b> [[yerel-ai|Yerel-AI-Karsilastirma]] · [[api-tasarim|API-Tasarim-Notlari]]</li>
         </ul>
-        <h3>Sonraki Adım</h3>
-        <p>[[zihin-agaci|Zihin-Agaci-Kavramlari]] üzerinden adaptif token kapısını doğrulamak ve [[surum-liste|Surum-Kontrol-Listesi]] maddelerini kapatmak.</p>
+        <h3>Sonraki Adımlar</h3>
+        <p>[[zihin-agaci|Zihin-Agaci-Kavramlari]] üzerinden adaptif token kapısını ölçmek ve [[surum-liste|Surum-Kontrol-Listesi]] maddelerini tamamlamak.</p>
       `,
-      scratch: 'Örnek not: Bu alan canlı düzenlenebilir — kendi fikrini yazıp diğer sekmelere geçebilirsin.'
+      scratch: 'Canlı deneme: Buraya kendi notunu yazıp başka sekmelere geçebilirsin; oturum boyunca korunur.'
     },
     'api-tasarim': {
-      id: 'api-tasarim',
-      title: 'API-Tasarim-Notlari.md',
-      ws: 'dev',
-      tags: ['#api', '#performans'],
-      updated: 'Dün 18:40',
+      id: 'api-tasarim', title: 'API-Tasarim-Notlari.md', ws: 'dev', updated: 'Dün 18:40',
+      tags: ['#api', '#sse', '#performans'],
+      callout: '⚡ Yerel 127.0.0.1 sunucusu üzerinden SSE akışı ile AI yanıtları milisaniye gecikmeyle akar.',
       links: ['mimari', 'surum-liste'],
       html: `
-        <p>İstemci ile yerel motor arasındaki iletişim <b>küçük, öngörülebilir JSON uçları</b> üzerinden yürütülür.</p>
-        <h3>İlkeler</h3>
+        <p>İstemci ile yerel motor arasındaki tüm uçlar sade, öngörülebilir JSON sözleşmeleri kullanır.</p>
+        <h3>Tasarım Kuralları</h3>
         <ul>
-          <li>Her uç nokta <code>127.0.0.1</code> üzerinde yalnızca yerel dinler.</li>
-          <li>Uzun AI yanıtları SSE (Server-Sent Events) ile parça parça akar.</li>
-          <li>Hata mesajları kullanıcıya doğrudan çözüm önerisiyle döner.</li>
+          <li>Tüm istekler yalnızca <code>127.0.0.1</code> yerel arayüzünde dinlenir.</li>
+          <li>Uzun AI yanıtları parça parça (streaming) işlenir; kullanıcı istediği anda durdurabilir.</li>
         </ul>
         <p>Bağlantılar: [[mimari|Mimari-Kararlar]] · [[surum-liste|Surum-Kontrol-Listesi]]</p>
       `,
       scratch: ''
     },
     'surum-liste': {
-      id: 'surum-liste',
-      title: 'Surum-Kontrol-Listesi.md',
-      ws: 'dev',
+      id: 'surum-liste', title: 'Surum-Kontrol-Listesi.md', ws: 'dev', updated: '2 gün önce',
       tags: ['#release', '#qa'],
-      updated: '2 gün önce',
+      callout: '✅ Her kararlı sürüm öncesi 17 tema, sekme kalıcılığı ve gizlilik filtresi doğrulanır.',
       links: ['mimari', 'api-tasarim'],
       html: `
-        <p>Yeni sürüm paketlenmeden önce doğrulanan çekirdek maddeler:</p>
         <ul>
-          <li>✅ Tüm 17 tema için kontrast ve okunabilirlik kontrolü</li>
-          <li>✅ Sekme grupları ve panel genişliği kalıcılığı</li>
-          <li>✅ Sıfır kişisel veri sızıntısı (<code>notes/</code> ve <code>.db</code> dışlanır)</li>
-          <li>⏳ Otomatik paketleme ve sürüm notu yayını</li>
+          <li>✅ 17 birleşik tema (Koyu, Açık, E-Ink, Monokrom) kontrast doğrulaması</li>
+          <li>✅ Sol/sağ panel genişliği ve sekme grubu kaydı</li>
+          <li>✅ Kişisel <code>notes/</code> ve <code>.db</code> dosyalarının depodan dışlanması</li>
         </ul>
         <p>Referans: [[mimari|Mimari-Kararlar]]</p>
       `,
       scratch: ''
     },
     'yerel-ai': {
-      id: 'yerel-ai',
-      title: 'Yerel-AI-Karsilastirma.md',
-      ws: 'research',
-      tags: ['#ai', '#ollama', '#arastirma'],
-      updated: 'Bugün 09:20',
+      id: 'yerel-ai', title: 'Yerel-AI-Karsilastirma.md', ws: 'research', updated: 'Bugün 09:20',
+      tags: ['#ai', '#ollama', '#hibrit'],
+      callout: '🔬 Hibrit model: Günlük bilgi erişimi yerel FTS5 grafında, karmaşık akıl yürütme seçilen modelde çalışır.',
       links: ['zihin-agaci', 'mimari'],
       html: `
-        <p>Bulut modelleri ile yerel (Ollama) modeller arasındaki gecikme, gizlilik ve maliyet dengesi:</p>
+        <p>Bulut CLI modelleri ile yerel <code>Ollama</code> modelleri arasındaki hız, gizlilik ve bağlam dengesi:</p>
         <ul>
-          <li><b>Bulut CLI Modelleri:</b> Karmaşık akıl yürütme ve uzun bağlam analizinde yüksek doğruluk.</li>
-          <li><b>Yerel Modeller (Ollama):</b> %100 çevrimdışı, sıfır veri paylaşımı, hızlı özetleme ve taslak üretimi.</li>
-          <li><b>Hibrit Yaklaşım:</b> Günlük not araması [[zihin-agaci|Zihin-Agaci-Kavramlari]] ile yerel FTS5'te çözülür; modele sadece en alakalı düğümler gider.</li>
+          <li><b>Bulut CLI (agy):</b> Derin kod analizi ve çok dosyalı sentezlerde yüksek doğruluk.</li>
+          <li><b>Yerel Ollama:</b> %100 çevrimdışı, sıfır veri aktarımı, anlık taslak ve özetleme.</li>
+          <li><b>Adaptif Bağlam:</b> [[zihin-agaci|Zihin-Agaci-Kavramlari]] sayesinde yalnızca en alakalı düğümler gönderilir.</li>
         </ul>
-        <p>Ayrıca bkz: [[mimari|Mimari-Kararlar]] · [[kitap-ozet|Kitap-Ozeti-Odak]]</p>
+        <p>İlgili: [[mimari|Mimari-Kararlar]] · [[kitap-ozet|Kitap-Ozeti-Odak]]</p>
       `,
       scratch: ''
     },
     'zihin-agaci': {
-      id: 'zihin-agaci',
-      title: 'Zihin-Agaci-Kavramlari.md',
-      ws: 'research',
+      id: 'zihin-agaci', title: 'Zihin-Agaci-Kavramlari.md', ws: 'research', updated: 'Dün 16:05',
       tags: ['#ikinci-beyin', '#graf', '#fts5'],
-      updated: 'Dün 16:05',
+      callout: '🧠 Adaptif kapı ilgisiz bağlamları eleyerek her soruda ~%74 daha az hafıza tokenı harcar.',
       links: ['yerel-ai', 'mimari'],
       html: `
-        <p>Notlar arasındaki <code>[[wikilink]]</code> bağlantıları, başlıklar ve etiketler otomatik olarak bir <b>düğüm–kenar bilgi grafına</b> dönüşür.</p>
-        <h3>Adaptif Hafıza Kapısı</h3>
+        <p>Notlarındaki <code>[[wikilink]]</code> bağlantıları ve başlıklar taranarak yerel bir bilgi grafı kurulur.</p>
         <ul>
-          <li>Her soruda tüm arşivi göndermek yerine yalnızca skor eşiğini geçen en alakalı düğümler seçilir.</li>
-          <li>Kullanıcı ilgisiz bir hafıza çipini <code>×</code> ile kapattığında sistem ağırlıkları kalibre eder.</li>
+          <li>İlgisiz bir hafıza çipini <code>×</code> ile kapattığında sistem bunu kara listeye alır ve ağırlıkları günceller.</li>
+          <li>Tek tıkla <code>🧠</code> kapatılarak <b>0 hafıza tokenı</b> ile saf sohbet yapılabilir.</li>
         </ul>
         <p>Bağlı notlar: [[yerel-ai|Yerel-AI-Karsilastirma]] · [[mimari|Mimari-Kararlar]]</p>
       `,
       scratch: ''
     },
     'kitap-ozet': {
-      id: 'kitap-ozet',
-      title: 'Kitap-Ozeti-Odak.md',
-      ws: 'research',
-      tags: ['#okuma', '#verimlilik'],
-      updated: '3 gün önce',
+      id: 'kitap-ozet', title: 'Kitap-Ozeti-Odak.md', ws: 'research', updated: '3 gün önce',
+      tags: ['#okuma', '#derin-calisma'],
+      callout: '📖 Pencere ve uygulama karmaşasını azaltmak, bağlam değiştirme maliyetini doğrudan düşürür.',
       links: ['haftalik-plan'],
       html: `
-        <p>Derin çalışma (Deep Work) üzerine temel çıkarımlar:</p>
         <ul>
-          <li>Bağlam değiştirme maliyeti her kesintide 15–20 dakikalık odak kaybına yol açar.</li>
-          <li>Tek bir çalışma ortamında not, takvim ve asistanı birleştirmek pencere karmaşasını azaltır.</li>
+          <li>Her kesinti ortalama 15–20 dakikalık odak kaybı üretir.</li>
+          <li>Not, takvim, kaynak ve AI asistanının tek çalışma alanında birleşmesi zihinsel sürtünmeyi azaltır.</li>
         </ul>
-        <p>Uygulama planı: [[haftalik-plan|Haftalik-Odak-Plani]]</p>
+        <p>Plan bağlantısı: [[haftalik-plan|Haftalik-Odak-Plani]]</p>
       `,
       scratch: ''
     },
     'haftalik-plan': {
-      id: 'haftalik-plan',
-      title: 'Haftalik-Odak-Plani.md',
-      ws: 'personal',
-      tags: ['#planlama', '#haftalik'],
-      updated: 'Bugün 08:30',
+      id: 'haftalik-plan', title: 'Haftalik-Odak-Plani.md', ws: 'personal', updated: 'Bugün 08:30',
+      tags: ['#planlama', '#odak'],
+      callout: '🧭 Kural: Her gün en fazla 2 derin çalışma bloğu + 1 ekransız dinlenme rutini.',
       links: ['hizli-fikirler', 'kitap-ozet'],
       html: `
-        <p>Bu haftanın 3 ana önceliği (karmaşayı azaltmak için her gün en fazla 2 derin blok):</p>
         <ul>
-          <li><b>Öncelik 1:</b> Mimari taslağı bitir ve [[mimari|Mimari-Kararlar]] belgesini güncelle.</li>
-          <li><b>Öncelik 2:</b> [[yerel-ai|Yerel-AI-Karsilastirma]] notundaki özet tabloyu tamamla.</li>
-          <li><b>Öncelik 3:</b> Akşamları 40 dakika yürüyüş + ekransız okuma rutini.</li>
+          <li><b>Öncelik 1:</b> [[mimari|Mimari-Kararlar]] belgesindeki açık soruları kapat.</li>
+          <li><b>Öncelik 2:</b> [[yerel-ai|Yerel-AI-Karsilastirma]] özet tablosunu tamamla.</li>
+          <li><b>Öncelik 3:</b> Akşam 40 dk yürüyüş + kitap okuma.</li>
         </ul>
         <p>İlgili: [[hizli-fikirler|Hizli-Fikirler]] · [[kitap-ozet|Kitap-Ozeti-Odak]]</p>
       `,
       scratch: ''
     },
     'hizli-fikirler': {
-      id: 'hizli-fikirler',
-      title: 'Hizli-Fikirler.md',
-      ws: 'personal',
+      id: 'hizli-fikirler', title: 'Hizli-Fikirler.md', ws: 'personal', updated: 'Dün 21:10',
       tags: ['#fikirler', '#gelen-kutusu'],
-      updated: 'Dün 21:10',
+      callout: '✨ Aklına gelen ham fikirleri önce buraya at, haftalık değerlendirmede ilgili kasaya taşı.',
       links: ['haftalik-plan'],
       html: `
         <ul>
-          <li>Hafta sonu fotoğraf yürüyüşü rotası çıkar.</li>
-          <li>Okuma listesine 2 yeni tasarım &amp; sistem düşüncesi kitabı ekle.</li>
-          <li>Aylık abonelikleri gözden geçirip kullanılmayanları kapat.</li>
+          <li>Hafta sonu doğa yürüyüşü + fotoğraf rotası</li>
+          <li>Okuma listesine sistem düşüncesi üzerine 2 yeni kitap ekle</li>
+          <li>Aylık abonelikleri gözden geçir</li>
         </ul>
-        <p>Dönüş: [[haftalik-plan|Haftalik-Odak-Plani]]</p>
       `,
       scratch: ''
     },
     'rust-ozet': {
-      id: 'rust-ozet',
-      title: 'Rust-Ownership-Ozeti.md',
-      ws: 'learn',
-      tags: ['#rust', '#ogrenme'],
-      updated: '2 gün önce',
+      id: 'rust-ozet', title: 'Rust-Ownership-Ozeti.md', ws: 'learn', updated: '2 gün önce',
+      tags: ['#rust', '#bellek'],
+      callout: '🦀 Derleme zamanında bellek güvenliği: Çöp toplayıcı (GC) olmadan sıfır maliyetli sahiplik.',
       links: ['sistem-kartlar', 'mimari'],
       html: `
-        <p>Rust bellek güvenliğini çöp toplayıcı (GC) olmadan derleme zamanında garanti eder:</p>
         <ul>
           <li>Her değerin tek bir <b>sahibi (owner)</b> vardır.</li>
-          <li>Aynı anda ya <b>birden fazla değişmez referans</b> (<code>&amp;T</code>) ya da <b>tek bir değiştirilebilir referans</b> (<code>&amp;mut T</code>) bulunabilir.</li>
-          <li>Sahip kapsam dışına çıktığında bellek deterministik olarak serbest bırakılır.</li>
+          <li>Aynı anda ya birden fazla <code>&amp;T</code> ya da tek bir <code>&amp;mut T</code> referans bulunabilir.</li>
         </ul>
         <p>Pratik kartlar: [[sistem-kartlar|Sistem-Tasarimi-Kartlari]]</p>
       `,
       scratch: ''
     },
     'sistem-kartlar': {
-      id: 'sistem-kartlar',
-      title: 'Sistem-Tasarimi-Kartlari.md',
-      ws: 'learn',
+      id: 'sistem-kartlar', title: 'Sistem-Tasarimi-Kartlari.md', ws: 'learn', updated: '4 gün önce',
       tags: ['#sistem-tasarimi', '#kartlar'],
-      updated: '4 gün önce',
+      callout: '📐 CAP Teoremi, önbellekleme ve kuyruk mimarileri için hızlı tekrar notları.',
       links: ['rust-ozet', 'api-tasarim'],
       html: `
-        <p>Teknik mülakatlar ve mimari kararlar için kısa özet notları:</p>
         <ul>
           <li><b>CAP Teoremi:</b> Ağ bölünmesi (P) anında Tutarlılık (C) ile Erişilebilirlik (A) arasında seçim yapılır.</li>
-          <li><b>Önbellekleme (Caching):</b> Okuma yoğun iş yüklerinde gecikmeyi düşürür; geçersiz kılma stratejisi kritiktir.</li>
+          <li><b>Önbellek Geçersiz Kılma:</b> Write-through vs TTL tabanlı dengeleme.</li>
         </ul>
         <p>Ayrıca bkz: [[api-tasarim|API-Tasarim-Notlari]]</p>
       `,
       scratch: ''
     }
   };
+
+  const AI_SESSIONS = [
+    { id: 's1', title: 'Mimari & Yerel AI Analizi', meta: '2 mesaj · Bugün' },
+    { id: 's2', title: 'Haftalık Odak Önceliklendirme', meta: '4 mesaj · Dün' },
+    { id: 's3', title: 'Rust Ownership Hızlı Tekrar', meta: '3 mesaj · 2 gün önce' },
+  ];
+
+  const STUDY_SOURCES = [
+    { id: 'src1', title: 'Local-First Software (Makale Özeti)', checked: true },
+    { id: 'src2', title: 'Designing Data-Intensive Apps — Böl. 5', checked: true },
+    { id: 'src3', title: 'Zihin Ağacı & FTS5 İndeksleme Notu', checked: true },
+    { id: 'src4', title: 'Rust Ownership & Borrowing Özeti', checked: false },
+  ];
 
   const FLASHCARDS = [
     {
@@ -220,25 +214,14 @@
     },
     {
       cat: 'Bilgi Yönetimi',
-      q: 'Zihin Ağacı (Knowledge Graph) + Adaptif Kapı neden tüm notları AI’a göndermekten iyidir?',
-      a: 'Yalnızca skor eşiğini geçen alakalı düğümleri göndererek token maliyetini %70+ düşürür, gürültüyü azaltır ve yanıt isabetini artırır.'
+      q: 'Zihin Ağacı + Adaptif Kapı neden tüm notları AI’a göndermekten iyidir?',
+      a: 'Yalnızca skor eşiğini geçen alakalı düğümleri göndererek token maliyetini ~%74 düşürür, gürültüyü azaltır ve yanıt isabetini artırır.'
     },
     {
       cat: 'Yazılım Mimarisi',
-      q: 'CAP Teoremi’nde ağ bölünmesi (Partition) oluştuğunda hangi iki özellik arasında ödünleşim yapılır?',
-      a: 'Tutarlılık (Consistency) ile Erişilebilirlik (Availability) arasında seçim yapılır (CP veya AP).'
-    },
-    {
-      cat: 'Öğrenme Bilimi',
-      q: 'Aralıklı Tekrar (Spaced Repetition) neden tek seferlik uzun ezberden daha kalıcıdır?',
-      a: 'Bilgiyi tam unutulmak üzereyken geri çağırmak sinaptik bağlantıları güçlendirir ve uzun süreli belleğe aktarımı hızlandırır.'
+      q: 'CAP Teoremi’nde ağ bölünmesi (P) anında hangi iki özellik arasında seçim yapılır?',
+      a: 'Tutarlılık (Consistency) ile Erişilebilirlik (Availability) arasında ödünleşim yapılır (CP veya AP).'
     }
-  ];
-
-  const STUDY_SOURCES = [
-    { icon: '📄', title: 'Local-First Software (Makale Özeti)', meta: 'Araştırma · 6 kavram çıkarıldı' },
-    { icon: '📘', title: 'Designing Data-Intensive Apps — Bölüm 5', meta: 'Teknik Kitap · 12 kart hazır' },
-    { icon: '🧠', title: 'Zihin Ağacı & FTS5 İndeksleme Notu', meta: 'Kasa Kaynağı · Güncel' }
   ];
 
   const DEFAULT_EVENTS = [
@@ -258,18 +241,25 @@
     theme: 'obsidian',
     scale: 1,
     workspace: 'all',
-    mode: 'write', // write | study | plan | ai | quad
+    mode: 'home', // home | write | study | plan | ai | quad
     leftOpen: true,
     rightOpen: true,
     zen: false,
-    rightTab: 'ai', // ai | props | graph | studio
+    rightTab: 'ai',
+    calView: 'week', // week | agenda
+    noteLocked: false,
+    memEnabled: true,
+    permMode: 'Akıllı',
+    homeQuery: '',
+    activeSessionId: 's1',
     tabs: [
-      { id: 't-mimari', type: 'note', noteId: 'mimari', title: 'Mimari-Kararlar.md', ws: 'dev' },
-      { id: 't-yerel',  type: 'note', noteId: 'yerel-ai', title: 'Yerel-AI-Karsilastirma.md', ws: 'research' },
-      { id: 't-plan',   type: 'note', noteId: 'haftalik-plan', title: 'Haftalik-Odak-Plani.md', ws: 'personal' },
-      { id: 't-ai',     type: 'ai',   title: 'AgyAI · Asistan', ws: 'all' },
+      { id: 't-home',   type: 'home',  title: 'Çalışma Alanları', ws: 'all' },
+      { id: 't-mimari', type: 'note',  noteId: 'mimari', title: 'Mimari-Kararlar.md', ws: 'dev' },
+      { id: 't-study',  type: 'study', title: 'AgyStudy · Atölye', ws: 'research' },
+      { id: 't-cal',    type: 'plan',  title: 'AgyCal · Hafta', ws: 'personal' },
+      { id: 't-ai',     type: 'ai',    title: 'AgyAI · Analiz', ws: 'all' },
     ],
-    activeTabId: 't-mimari',
+    activeTabId: 't-home',
     collapsedGroups: {},
     cardIdx: 0,
     cardFlipped: false,
@@ -277,26 +267,35 @@
     pomoRunning: false,
     pomoTimer: null,
     events: DEFAULT_EVENTS.map(e => ({ ...e })),
-    permMode: 'smart', // approve | smart | auto
+    sources: STUDY_SOURCES.map(s => ({ ...s })),
     messages: [
       {
         role: 'user',
-        text: 'Notlarımdaki yerel-öncelikli mimari kararlarla yerel AI yaklaşımını 3 maddede özetler misin?'
+        text: 'Notlarımdaki yerel-öncelikli mimari kararlarla hibrit AI yaklaşımını karşılaştırıp özetler misin?'
       },
       {
         role: 'bot',
-        text: 'Elbette! İlgili düğümleri Zihin Ağacı’ndan çekerek özetledim:\n• Veri mülkiyeti: Notlar düz Markdown, indeks SQLite FTS5’te tamamen yerel tutulur.\n• Hibrit AI: Günlük arama yerel graf üzerinden çözülür; karmaşık analizde bulut veya Ollama seçilebilir.\n• Token koruması: Adaptif kapı sayesinde modele yalnızca en yüksek skorlu düğümler aktarılır.',
+        html: `
+          <p>İlgili 3 düğüm yerel <b>Zihin Ağacı</b> grafından çekilerek sentezlendi:</p>
+          <h4>1. Yerel-Öncelikli Veri Mülkiyeti</h4>
+          <ul>
+            <li>Notlar düz <code>.md</code> dosyalarında, arama ve graf ilişkileri yerel <code>SQLite FTS5</code> veritabanında saklanır.</li>
+            <li>İnternet yokken bile tam hızda arama, düzenleme ve graf gezintisi yapılır.</li>
+          </ul>
+          <h4>2. Hibrit AI &amp; Adaptif Token Kapısı</h4>
+          <ul>
+            <li><b>Bulut CLI (<code>agy</code>):</b> Karmaşık mimari analiz ve çok dosyalı sentezlerde devreye girer.</li>
+            <li><b>Yerel Ollama:</b> %100 çevrimdışı taslak ve özetleme sağlar; tek tıkla geçiş yapılabilir.</li>
+          </ul>
+        `,
         chips: ['Mimari-Kararlar', 'Yerel-AI-Karsilastirma', 'Zihin-Agaci-Kavramlari'],
-        meta: '🧠 ~135 tok · 4 ms'
+        tokens: '🧠 ~135 tok · 4 ms'
       }
     ]
   };
 
-  // URL ?theme=... desteği
   const urlTheme = new URLSearchParams(location.search).get('theme');
-  if (urlTheme && THEMES.some(t => t.id === urlTheme)) {
-    state.theme = urlTheme;
-  }
+  if (urlTheme && THEMES.some(t => t.id === urlTheme)) state.theme = urlTheme;
 
   const $ = id => document.getElementById(id);
 
@@ -305,7 +304,6 @@
     state.theme = t.id;
     document.body.setAttribute('data-theme', t.id);
     $('themePill').innerHTML = `<span class="swatch"></span><span>${t.name}</span>`;
-    $('stTheme').textContent = `Tema: ${t.name}`;
     renderThemePop();
   }
 
@@ -325,6 +323,8 @@
     $('zenBtn').classList.toggle('on', state.zen);
     $('zenExitBtn').hidden = !state.zen;
     $('quadPill').classList.toggle('on', state.mode === 'quad');
+    $('logoBtn').classList.toggle('on', state.mode === 'home');
+    $('homeTopBtn').classList.toggle('on', state.mode === 'home');
 
     document.querySelectorAll('.rail .rbtn[data-mode]').forEach(btn => {
       btn.classList.toggle('on', btn.dataset.mode === state.mode);
@@ -339,10 +339,9 @@
     const note = NOTES[noteId];
     if (!note) return;
     const existing = state.tabs.find(t => t.type === 'note' && t.noteId === noteId);
-    if (existing) {
-      state.activeTabId = existing.id;
-    } else {
-      const id = 't-' + noteId + '-' + Math.random().toString(36).slice(2, 5);
+    if (existing) state.activeTabId = existing.id;
+    else {
+      const id = 't-' + noteId;
       state.tabs.push({ id, type: 'note', noteId, title: note.title, ws: note.ws });
       state.activeTabId = id;
     }
@@ -352,23 +351,22 @@
 
   function openModeTab(mode) {
     if (mode === 'quad') {
-      state.mode = state.mode === 'quad' ? 'write' : 'quad';
+      state.mode = state.mode === 'quad' ? 'home' : 'quad';
       renderAll();
       return;
     }
     if (mode === 'write') {
-      const noteTab = state.tabs.find(t => t.type === 'note');
-      if (noteTab) state.activeTabId = noteTab.id;
+      const nt = state.tabs.find(t => t.type === 'note');
+      if (nt) state.activeTabId = nt.id;
       else openNoteTab('mimari');
       state.mode = 'write';
       renderAll();
       return;
     }
-    const labels = { study: 'AgyStudy · Atölye', plan: 'AgyCal · Planlayıcı', ai: 'AgyAI · Asistan' };
+    const labels = { home: 'Çalışma Alanları', study: 'AgyStudy · Atölye', plan: 'AgyCal · Hafta', ai: 'AgyAI · Analiz' };
     const existing = state.tabs.find(t => t.type === mode);
-    if (existing) {
-      state.activeTabId = existing.id;
-    } else {
+    if (existing) state.activeTabId = existing.id;
+    else {
       const id = 't-' + mode;
       state.tabs.push({ id, type: mode, title: labels[mode], ws: 'all' });
       state.activeTabId = id;
@@ -391,14 +389,16 @@
   }
 
   function renderTabs() {
+    const icons = { home: '⊞', note: '✎', study: '📖', plan: '📅', ai: '◆' };
     const el = $('tabs');
     el.innerHTML = state.tabs.map(t => {
-      const color = (WORKSPACES[t.ws] || WORKSPACES.all).color;
       const on = state.mode !== 'quad' && t.id === state.activeTabId ? 'on' : '';
+      const dotCol = t.ws && WORKSPACES[t.ws] ? WORKSPACES[t.ws].color : 'var(--cu)';
       return `
         <div class="tab ${on}" role="tab" data-tab-id="${t.id}" title="${t.title}">
-          <span class="tab-badge" style="background:${color}"></span>
+          <span class="tab-ic">${icons[t.type] || '📄'}</span>
           <span class="tab-lbl">${t.title}</span>
+          <span class="tab-dot" style="background:${dotCol}"></span>
           <button type="button" class="tab-x" data-close-id="${t.id}" aria-label="Sekmeyi kapat">✕</button>
         </div>
       `;
@@ -420,23 +420,62 @@
 
   function renderLeft() {
     const body = $('leftBody');
-    const wsKeys = state.workspace === 'all' ? ['dev', 'research', 'personal', 'learn'] : [state.workspace];
+    const wsKeys = state.workspace === 'all' ? Object.keys(WORKSPACES) : [state.workspace];
     const activeTab = getActiveTab();
     const activeNoteId = activeTab && activeTab.type === 'note' ? activeTab.noteId : null;
+    const totalNotes = Object.values(NOTES).filter(n => state.workspace === 'all' || n.ws === state.workspace).length;
 
-    let html = wsKeys.map(ws => {
-      const notes = Object.values(NOTES).filter(n => n.ws === ws);
-      const collapsed = !!state.collapsedGroups[ws];
+    $('kasaLbl').textContent = state.workspace === 'all' ? 'Tüm Kasalar' : WORKSPACES[state.workspace].label;
+    $('kasaCnt').textContent = String(totalNotes);
+    $('stWorkspace').textContent = `Alan: ${state.workspace === 'all' ? 'Tüm Alanlar' : WORKSPACES[state.workspace].label} (${totalNotes} not)`;
+
+    let html = '';
+
+    // AgyAI modunda gerçek v2.x'teki gibi üstte AI Oturumları
+    if (state.mode === 'ai') {
+      html += `
+        <div class="left-sec-hd"><span>AI Oturumları</span><span>${AI_SESSIONS.length}</span></div>
+        <button type="button" class="newses" id="newSessBtn">＋ Yeni Sohbet</button>
+        <input type="text" class="ai-search" placeholder="Sohbetlerde ara…" aria-label="Sohbetlerde ara">
+        ${AI_SESSIONS.map(s => `
+          <button type="button" class="sess-item ${s.id === state.activeSessionId ? 'on' : ''}" data-sess="${s.id}">
+            <b>${s.title}</b>
+            <small>${s.meta}</small>
+          </button>
+        `).join('')}
+        <div class="left-sec-hd" style="margin-top:8px;border-top:1px solid var(--line);padding-top:10px"><span>AgyDesk Notları</span></div>
+      `;
+    }
+
+    // AgyStudy modunda gerçek v2.x'teki gibi Kaynaklar (checkbox)
+    if (state.mode === 'study') {
+      const activeSrc = state.sources.filter(s => s.checked).length;
+      html += `
+        <div class="left-sec-hd"><span>Kaynaklar (${activeSrc}/${state.sources.length})</span></div>
+        ${state.sources.map(s => `
+          <label class="src-check">
+            <input type="checkbox" data-src-id="${s.id}" ${s.checked ? 'checked' : ''}>
+            <span>${s.title}</span>
+          </label>
+        `).join('')}
+        <div class="left-sec-hd" style="margin-top:8px;border-top:1px solid var(--line);padding-top:10px"><span>Kasa Notları</span></div>
+      `;
+    }
+
+    html += wsKeys.map(wsId => {
+      const ws = WORKSPACES[wsId];
+      const notes = Object.values(NOTES).filter(n => n.ws === wsId);
+      const collapsed = !!state.collapsedGroups[wsId];
       return `
         <div class="tree-grp">
-          <div class="tree-hd" data-grp="${ws}">
-            <span>${WORKSPACES[ws].label}</span>
-            <span>${collapsed ? '▸' : '▾'}</span>
+          <div class="tree-hd" data-grp="${wsId}">
+            <span class="chev">${collapsed ? '▸' : '▾'}</span>
+            <span>${ws.icon} ${ws.label} (${notes.length})</span>
           </div>
           ${collapsed ? '' : `<div class="tree-items">
             ${notes.map(n => `
               <button type="button" class="tree-item ${n.id === activeNoteId && state.mode === 'write' ? 'on' : ''}" data-note="${n.id}">
-                <span class="tree-ic">📄</span>
+                <span>📄</span>
                 <span class="tree-name">${n.title}</span>
               </button>
             `).join('')}
@@ -445,28 +484,11 @@
       `;
     }).join('');
 
-    html += `
-      <div class="tree-grp">
-        <div class="tree-hd" data-grp="modes">
-          <span>Hızlı Pencereler</span>
-          <span>▾</span>
-        </div>
-        <div class="tree-items">
-          <button type="button" class="tree-item ${state.mode === 'study' ? 'on' : ''}" data-open-mode="study"><span class="tree-ic">📖</span><span class="tree-name">AgyStudy · Atölye</span></button>
-          <button type="button" class="tree-item ${state.mode === 'plan' ? 'on' : ''}" data-open-mode="plan"><span class="tree-ic">📅</span><span class="tree-name">AgyCal · Planlayıcı</span></button>
-          <button type="button" class="tree-item ${state.mode === 'ai' ? 'on' : ''}" data-open-mode="ai"><span class="tree-ic">◆</span><span class="tree-name">AgyAI · İstasyon</span></button>
-          <button type="button" class="tree-item ${state.mode === 'quad' ? 'on' : ''}" data-open-mode="quad"><span class="tree-ic">⊞</span><span class="tree-name">4 Pencere (2×2)</span></button>
-        </div>
-      </div>
-    `;
-
     body.innerHTML = html;
-    $('stWorkspace').textContent = `Alan: ${WORKSPACES[state.workspace].label}`;
 
     body.querySelectorAll('.tree-hd[data-grp]').forEach(h => {
       h.addEventListener('click', () => {
         const g = h.dataset.grp;
-        if (g === 'modes') return;
         state.collapsedGroups[g] = !state.collapsedGroups[g];
         renderLeft();
       });
@@ -474,9 +496,82 @@
     body.querySelectorAll('.tree-item[data-note]').forEach(b => {
       b.addEventListener('click', () => openNoteTab(b.dataset.note));
     });
-    body.querySelectorAll('.tree-item[data-open-mode]').forEach(b => {
-      b.addEventListener('click', () => openModeTab(b.dataset.openMode));
+    body.querySelectorAll('[data-sess]').forEach(b => {
+      b.addEventListener('click', () => { state.activeSessionId = b.dataset.sess; renderLeft(); });
     });
+    body.querySelectorAll('[data-src-id]').forEach(cb => {
+      cb.addEventListener('change', () => {
+        const src = state.sources.find(x => x.id === cb.dataset.srcId);
+        if (src) src.checked = cb.checked;
+        renderLeft();
+        renderMain();
+      });
+    });
+    const newSess = $('newSessBtn');
+    if (newSess) {
+      newSess.addEventListener('click', () => {
+        state.messages = [{
+          role: 'bot',
+          html: '<p>Yeni demo sohbeti başlatıldı. Aşağıdaki önerilerden birine tıklayabilir veya kendi sorunu yazabilirsin.</p>',
+          chips: ['Zihin-Agaci-Kavramlari'],
+          tokens: '🧠 0 tok · hazır'
+        }];
+        renderMain();
+      });
+    }
+  }
+
+  function renderHomeView() {
+    const q = state.homeQuery.trim().toLowerCase();
+    const list = Object.values(WORKSPACES).filter(ws => {
+      if (!q) return true;
+      const notes = Object.values(NOTES).filter(n => n.ws === ws.id);
+      return ws.label.toLowerCase().includes(q) || ws.desc.toLowerCase().includes(q) || notes.some(n => n.title.toLowerCase().includes(q));
+    });
+
+    return `
+      <section class="home-wrap">
+        <h1 class="home-title"><span class="ic">❖</span> Çalışma Alanları</h1>
+        <p class="home-sub">Projelerini, araştırmalarını, planlarını ve öğrenme notlarını tek bir yerel çalışma istasyonunda düzenli tut · <b>4 alan, 10 not, 4 kaynak.</b></p>
+
+        <div class="home-bar">
+          <input id="homeSearchIn" class="home-search" type="text" value="${state.homeQuery}" placeholder="Alan, kasa veya not ara…">
+          <button type="button" class="hb pri" id="homeQuadBtn">⊞ 4 Pencereyi Aç</button>
+          <button type="button" class="hb" id="homeAiBtn">◆ AgyAI İstasyonu</button>
+          <button type="button" class="hb" id="homeThemeBtn">🎨 17 Temayı Dene</button>
+        </div>
+
+        <div class="home-sec">
+          <span>📁 Çalışma Alanların (${list.length})</span>
+          <span>Bir nota veya alana tıkla → sekmede aç</span>
+        </div>
+
+        <div class="ws-grid">
+          ${list.map(ws => {
+            const notes = Object.values(NOTES).filter(n => n.ws === ws.id);
+            return `
+              <div class="ws-card" style="--ws-col:${ws.color}" data-enter-ws="${ws.id}">
+                <div class="ws-top">
+                  <div class="ws-ic">${ws.icon}</div>
+                  <div>
+                    <span class="ws-badge">${ws.badge}</span>
+                    <h3>${ws.label}</h3>
+                  </div>
+                </div>
+                <p class="ws-desc">${ws.desc}</p>
+                <div class="ws-chips">
+                  ${notes.map(n => `<button type="button" class="ws-chip" data-open-note="${n.id}">📄 ${n.title.replace('.md', '')}</button>`).join('')}
+                </div>
+                <div class="ws-foot">
+                  <span>${notes.length} not · yerel kasa</span>
+                  <b>Alana Gir →</b>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </section>
+    `;
   }
 
   function formatWikiLinks(html) {
@@ -489,19 +584,30 @@
     const note = NOTES[noteId] || NOTES['mimari'];
     const ws = WORKSPACES[note.ws];
     return `
-      <article class="note-wrap">
-        <div class="note-meta">
-          <span class="pill accent">${ws.label}</span>
-          ${note.tags.map(t => `<span class="pill">${t}</span>`).join('')}
-          <span class="pill">Son düzenleme: ${note.updated}</span>
+      <div class="note-shell">
+        <article class="note-wrap">
+          <div class="note-crumb">
+            <span>${ws.icon} ${ws.label} / <b>${note.title}</b></span>
+            <button type="button" class="hb" id="noteLockBtn">${state.noteLocked ? '🔒 Salt Okunur' : '🔓 Düzenlenebilir'}</button>
+          </div>
+          <div class="note-meta">
+            <span class="pill accent">${ws.badge}</span>
+            ${note.tags.map(t => `<span class="pill">${t}</span>`).join('')}
+            <span class="pill">${note.updated}</span>
+          </div>
+          <h1 class="note-title">${note.title.replace('.md', '')}</h1>
+          <div class="note-callout">${note.callout}</div>
+          <div class="note-body">${formatWikiLinks(note.html)}</div>
+          <div class="scratch">
+            <label for="scratchIn">Canlı Not Alanı (${state.noteLocked ? 'kilitli' : 'düzenlenebilir'}):</label>
+            <textarea id="scratchIn" ${state.noteLocked ? 'readonly' : ''} placeholder="Buraya bir fikir yazıp başka sekmeye geçebilirsin…">${note.scratch || ''}</textarea>
+          </div>
+        </article>
+        <div class="minimap" aria-hidden="true">
+          <i class="h"></i><i style="width:16px"></i><i style="width:20px"></i><i style="width:14px"></i>
+          <i class="h"></i><i style="width:18px"></i><i style="width:12px"></i><i style="width:20px"></i>
         </div>
-        <h1 class="note-title">${note.title.replace('.md', '')}</h1>
-        <div class="note-body">${formatWikiLinks(note.html)}</div>
-        <div class="scratch">
-          <label for="scratchIn">Canlı Deneme Alanı (yazdıkların bu oturumda sekme geçişlerinde korunur):</label>
-          <textarea id="scratchIn" placeholder="Buraya bir not veya görev yazıp başka sekmeye geçebilirsin...">${note.scratch || ''}</textarea>
-        </div>
-      </article>
+      </div>
     `;
   }
 
@@ -513,46 +619,47 @@
 
   function renderStudyView() {
     const fc = FLASHCARDS[state.cardIdx];
+    const activeSrc = state.sources.filter(s => s.checked).length;
     return `
-      <section class="view-pad">
-        <div class="view-head">
-          <div>
-            <h2>AgyStudy — Derin Öğrenme &amp; Bilgi Atölyesi</h2>
-            <p>Teknik makale, kitap özeti, etkileşimli kavram kartları ve Pomodoro odak sayacı tek pencerede.</p>
-          </div>
-          <span class="pill accent">Kart ${state.cardIdx + 1} / ${FLASHCARDS.length}</span>
+      <section class="ai-shell">
+        <div class="ai-head">
+          <b>📖 AgyStudy · Sohbet &amp; Studio</b>
+          <span class="pill accent">📚 ${activeSrc} kaynak bağlı</span>
+          <span style="flex:1"></span>
+          <button type="button" class="hb" id="fcPrev">← Önceki Kart</button>
+          <button type="button" class="hb" id="fcNext">Sonraki Kart →</button>
         </div>
 
-        <div class="study-grid">
-          <div class="flashcard" id="flashcardBox" title="Cevabı görmek için tıkla">
-            <div class="fc-tag">${fc.cat} · ${state.cardFlipped ? 'Yanıt' : 'Soru'}</div>
-            <div class="fc-text">${state.cardFlipped ? fc.a : fc.q}</div>
-            <div class="fc-hint">
-              <span>${state.cardFlipped ? 'Tekrar soruya dönmek için tıkla' : 'Çevirmek için karta tıkla'}</span>
-              <span class="btn-row">
-                <button type="button" class="btn" id="fcPrev">← Önceki</button>
-                <button type="button" class="btn" id="fcNext">Sonraki →</button>
-              </span>
+        <div class="ai-scroll">
+          <div class="ai-inner">
+            <div class="study-studio">
+              <div class="flashcard" id="flashcardBox" title="Cevabı görmek için tıkla">
+                <div class="fc-tag">${fc.cat} · ${state.cardFlipped ? 'Yanıt' : 'Soru'} (${state.cardIdx + 1}/${FLASHCARDS.length})</div>
+                <div class="fc-text">${state.cardFlipped ? fc.a : fc.q}</div>
+                <div class="fc-hint"><span>${state.cardFlipped ? 'Soruya dönmek için tıkla' : 'Cevabı çevirmek için karta tıkla'}</span></div>
+              </div>
+              <div class="pomo-box">
+                <span class="pill">Odak Zamanlayıcısı</span>
+                <div class="pomo-time" id="pomoTime">${formatTime(state.pomoSec)}</div>
+                <div class="btn-row">
+                  <button type="button" class="hb pri" id="pomoToggle">${state.pomoRunning ? 'Duraklat' : 'Başlat'}</button>
+                  <button type="button" class="hb" id="pomoReset">Sıfırla</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="ai-msg-bot">
+              <p>Seçili <b>${activeSrc} kaynak</b> üzerinden hızlı sentez hazır. Sol panelden kaynak tiklerini değiştirerek kapsamı daraltabilir veya genişletebilirsin.</p>
+              <ul>
+                ${state.sources.filter(s => s.checked).map(s => `<li><b>${s.title}</b> — aktif bağlamda</li>`).join('')}
+              </ul>
+              <div class="meta-bar">
+                <span class="meta-tag hi">AgyStudy Studio</span>
+                <span class="meta-tag">${activeSrc} kaynak</span>
+                <span class="meta-tag">yerel indeks · 0 bulut yükleme</span>
+              </div>
             </div>
           </div>
-
-          <div class="pomo-box">
-            <span class="pill">Odak Zamanlayıcısı</span>
-            <div class="pomo-time" id="pomoTime">${formatTime(state.pomoSec)}</div>
-            <div class="btn-row">
-              <button type="button" class="btn pri" id="pomoToggle">${state.pomoRunning ? 'Duraklat' : 'Başlat'}</button>
-              <button type="button" class="btn" id="pomoReset">Sıfırla</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="src-list">
-          ${STUDY_SOURCES.map(s => `
-            <div class="card">
-              <h4>${s.icon} ${s.title}</h4>
-              <p>${s.meta}</p>
-            </div>
-          `).join('')}
         </div>
       </section>
     `;
@@ -560,146 +667,150 @@
 
   function renderCalView() {
     return `
-      <section class="view-pad">
-        <div class="view-head">
-          <div>
-            <h2>AgyCal — Haftalık Odak &amp; Zaman Blokları</h2>
-            <p>Yazılım, araştırma, kişisel rutinler ve öğrenme bloklarını tek takvimde dengele.</p>
+      <section class="cal-shell">
+        <div class="cal-head">
+          <button type="button" class="hb">Bugün</button>
+          <h2>Aralık 2026 · Odak Takvimi</h2>
+          <div class="seg">
+            <button type="button" class="${state.calView === 'week' ? 'on' : ''}" data-cal-view="week">Hafta</button>
+            <button type="button" class="${state.calView === 'agenda' ? 'on' : ''}" data-cal-view="agenda">Ajanda</button>
           </div>
-          <span class="pill accent">Bu Hafta · ${state.events.length} Blok</span>
         </div>
-
-        <div class="cal-grid">
-          ${DAYS.map((d, idx) => {
-            const evs = state.events.filter(e => e.day === idx);
-            return `
-              <div class="cal-col">
-                <div class="cal-day ${idx === 2 ? 'today' : ''}">
-                  <span>${d}</span>
-                  <span>${idx === 2 ? 'Bugün' : (idx + 12) + ' Ara'}</span>
-                </div>
-                ${evs.map(e => `
-                  <div class="cal-ev ${e.tone}">
-                    <small>${e.time}</small>
-                    <div>${e.title}</div>
+        <div class="cal-body">
+          ${state.calView === 'week' ? `
+            <div class="cal-grid">
+              ${DAYS.map((d, idx) => {
+                const evs = state.events.filter(e => e.day === idx);
+                return `
+                  <div class="cal-col">
+                    <div class="cal-day ${idx === 2 ? 'today' : ''}">
+                      <span>${d}</span>
+                      <span>${idx === 2 ? 'Bugün' : (idx + 7) + ' Ara'}</span>
+                    </div>
+                    ${evs.map(e => `
+                      <div class="cal-ev ${e.tone}">
+                        <small>${e.time}</small>
+                        <div>${e.title}</div>
+                      </div>
+                    `).join('')}
                   </div>
-                `).join('')}
-              </div>
-            `;
-          }).join('')}
-        </div>
+                `;
+              }).join('')}
+            </div>
+          ` : `
+            <div style="max-width:700px;margin:0 auto;display:flex;flex-direction:column;gap:8px">
+              ${state.events.map(e => `
+                <div class="cal-ev ${e.tone}" style="display:flex;justify-content:space-between;align-items:center">
+                  <div><b>${e.title}</b><small>${DAYS[e.day]} · ${e.time}</small></div>
+                  <span class="pill">Odak Bloğu</span>
+                </div>
+              `).join('')}
+            </div>
+          `}
 
-        <form class="cal-add" id="calAddForm">
-          <select id="calDaySel">
-            ${DAYS.map((d, i) => `<option value="${i}" ${i === 2 ? 'selected' : ''}>${d}</option>`).join('')}
-          </select>
-          <input id="calTimeIn" type="text" value="16:00" style="width:76px" aria-label="Saat">
-          <input id="calTitleIn" type="text" placeholder="Yeni demo bloğu ekle (ör. Tasarım İnceleme)..." style="flex:1;min-width:200px">
-          <button type="submit" class="btn pri">＋ Blok Ekle</button>
-        </form>
+          <form class="cal-add" id="calAddForm">
+            <select id="calDaySel">
+              ${DAYS.map((d, i) => `<option value="${i}" ${i === 2 ? 'selected' : ''}>${d}</option>`).join('')}
+            </select>
+            <input id="calTimeIn" type="text" value="16:00" style="width:76px" aria-label="Saat">
+            <input id="calTitleIn" type="text" placeholder="Yeni odak bloğu ekle (ör. Tasarım İnceleme)…" style="flex:1;min-width:200px">
+            <button type="submit" class="hb pri">＋ Etkinlik Ekle</button>
+          </form>
+        </div>
       </section>
     `;
   }
 
   function renderAiView() {
-    const perms = [
-      { id: 'approve', label: '🟢 Onaylı' },
-      { id: 'smart',   label: '🟡 Akıllı' },
-      { id: 'auto',    label: '🔴 Tam Otomatik' },
-    ];
+    const sess = AI_SESSIONS.find(s => s.id === state.activeSessionId) || AI_SESSIONS[0];
     return `
-      <section class="ai-wrap">
-        <div class="ai-top">
-          <div>
-            <b>◆ AgyAI İstasyonu</b>
-            <span class="pill" style="margin-left:6px">Yerel Zihin Ağacı Bağlı</span>
-          </div>
-          <div class="perm-group" role="group" aria-label="AI İzin Modu">
-            ${perms.map(p => `<button type="button" class="perm-btn ${state.permMode === p.id ? 'on' : ''}" data-perm="${p.id}">${p.label}</button>`).join('')}
-          </div>
+      <section class="ai-shell">
+        <div class="ai-head">
+          <button type="button" class="hb" id="aiLeftHint">📋 Sohbetler ${AI_SESSIONS.length}</button>
+          <span class="ai-head-title">${sess.title}</span>
+          <button type="button" class="hb" id="aiNewTopBtn">＋ Yeni</button>
         </div>
 
-        <div class="ai-msgs" id="aiMsgs">
-          ${state.messages.map((m, i) => `
-            <div class="msg ${m.role}">
-              <div style="white-space:pre-line">${m.text}</div>
-              ${m.chips && m.chips.length ? `
-                <div class="mem-chips">
-                  <span class="mem-chip">${m.meta}</span>
-                  ${m.chips.map(c => `<span class="mem-chip">${c} <button type="button" data-drop-chip="${i}:${c}" title="Bu bağlamı hariç tut">×</button></span>`).join('')}
+        <div class="ai-scroll" id="aiMsgs">
+          <div class="ai-inner">
+            ${state.messages.map((m, i) => m.role === 'user' ? `
+              <div class="ai-msg-user">${m.text}</div>
+            ` : `
+              <div class="ai-msg-bot">
+                ${m.html}
+                <div class="meta-bar">
+                  <span class="meta-tag hi">Gemini 4 Neon</span>
+                  <span class="meta-tag">medium</span>
+                  <span class="meta-tag">genel sohbet → ana model</span>
+                  <span class="meta-tag">agy CLI</span>
+                  <span class="meta-tag hi">${m.tokens || '🧠 ~110 tok · 3 ms'}</span>
+                  ${(m.chips || []).map(c => `<span class="meta-tag">${c} <button type="button" data-drop-chip="${i}:${c}" title="Bağlamdan çıkar">×</button></span>`).join('')}
                 </div>
-              ` : ''}
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="gem-foot">
+          <div class="gem-wrap">
+            <div class="gem-prompts">
+              <button type="button" class="prompt-chip" data-prompt="Haftalık odak planımı önceliklendir">Haftalık planı önceliklendir</button>
+              <button type="button" class="prompt-chip" data-prompt="Yerel AI ile bulut AI farkını özetle">Yerel vs Bulut AI</button>
+              <button type="button" class="prompt-chip" data-prompt="Rust ownership kuralını tek paragrafta anlat">Rust ownership özeti</button>
             </div>
-          `).join('')}
+            <form class="gem-box" id="aiForm">
+              <span style="color:var(--mut);font-size:16px">＋</span>
+              <input id="aiInput" type="text" placeholder="AgyDesk'e sorun…">
+              <select class="gem-sel" id="permSel" title="AI İzin Modu">
+                <option value="Onaylı" ${state.permMode === 'Onaylı' ? 'selected' : ''}>Oto · Onaylı</option>
+                <option value="Akıllı" ${state.permMode === 'Akıllı' ? 'selected' : ''}>Oto · Akıllı</option>
+                <option value="Tam Otomatik" ${state.permMode === 'Tam Otomatik' ? 'selected' : ''}>Oto · Otomatik</option>
+              </select>
+              <button type="button" class="gem-ic ${state.memEnabled ? 'on' : ''}" id="memTogBtn" title="Zihin Ağacı hafıza bağlamını aç/kapat">🧠</button>
+              <button type="submit" class="gem-send">Gönder</button>
+            </form>
+            <div class="gem-hint">Sadece bağlı çalışma alanı düğümleri aktarılır · Demo yanıtları anlık simüle edilir</div>
+          </div>
         </div>
-
-        <div class="ai-prompts">
-          <button type="button" class="prompt-chip" data-prompt="Haftalık odak planımı önceliklendir">Haftalık planı önceliklendir</button>
-          <button type="button" class="prompt-chip" data-prompt="Yerel AI ile bulut AI farkını tablo yap">Yerel vs Bulut AI</button>
-          <button type="button" class="prompt-chip" data-prompt="Rust ownership kuralını tek paragrafta anlat">Rust ownership özeti</button>
-        </div>
-
-        <form class="ai-form" id="aiForm">
-          <input id="aiInput" type="text" placeholder="Demo asistana bir soru sor (Enter ile gönder)...">
-          <button type="submit" class="btn pri">Gönder</button>
-        </form>
       </section>
     `;
   }
 
   function renderQuadView() {
     const fc = FLASHCARDS[state.cardIdx];
-    const todayEvs = state.events.filter(e => e.day <= 2).slice(0, 4);
+    const todayEvs = state.events.filter(e => e.day <= 2).slice(0, 3);
     const lastBot = [...state.messages].reverse().find(m => m.role === 'bot');
     return `
       <section class="quad-grid">
         <div class="qpane">
-          <div class="qhead">
-            <span>✎ AgyNote · Mimari-Kararlar.md</span>
-            <button type="button" data-focus-mode="write">Büyüt ⤢</button>
-          </div>
+          <div class="qhead"><span>✎ AgyNote · Mimari-Kararlar.md</span><button type="button" data-focus-mode="write">Büyüt ⤢</button></div>
           <div class="qbody">
             <div class="note-meta"><span class="pill accent">🚀 Yazılım &amp; Ürün</span><span class="pill">#yerel-oncelikli</span></div>
-            <p style="margin:6px 0">Notlar düz Markdown, indeks SQLite + FTS5 tabanlı yerel bilgi grafında tutulur.</p>
-            <p style="margin:6px 0;color:var(--mut)">Bağlantılar: [[Yerel-AI-Karsilastirma]] · [[Zihin-Agaci-Kavramlari]]</p>
+            <div class="note-callout" style="margin:8px 0;padding:8px 10px;font-size:12px">Notlar düz Markdown, indeks SQLite + FTS5 yerel grafında tutulur.</div>
+            <p style="margin:4px 0;color:var(--mut)">Bağlantılar: [[Yerel-AI-Karsilastirma]] · [[Zihin-Agaci-Kavramlari]]</p>
           </div>
         </div>
 
         <div class="qpane">
-          <div class="qhead">
-            <span>📖 AgyStudy · Kavram Kartı &amp; Odak</span>
-            <button type="button" data-focus-mode="study">Büyüt ⤢</button>
-          </div>
+          <div class="qhead"><span>📖 AgyStudy · Kaynak &amp; Kavram Kartı</span><button type="button" data-focus-mode="study">Büyüt ⤢</button></div>
           <div class="qbody">
             <div class="fc-tag">${fc.cat}</div>
-            <p style="font-weight:600;margin:6px 0">${fc.q}</p>
-            <p style="color:var(--mut);margin:6px 0">⏱ Pomodoro: <b>${formatTime(state.pomoSec)}</b> · 3 kaynak aktif</p>
+            <p style="font-family:var(--serif);font-weight:600;margin:6px 0">${fc.q}</p>
+            <p style="color:var(--mut);margin:6px 0">⏱ Pomodoro: <b>${formatTime(state.pomoSec)}</b> · ${state.sources.filter(s => s.checked).length} aktif kaynak</p>
           </div>
         </div>
 
         <div class="qpane">
-          <div class="qhead">
-            <span>📅 AgyCal · Yaklaşan Bloklar</span>
-            <button type="button" data-focus-mode="plan">Büyüt ⤢</button>
-          </div>
+          <div class="qhead"><span>📅 AgyCal · Yaklaşan Bloklar</span><button type="button" data-focus-mode="plan">Büyüt ⤢</button></div>
           <div class="qbody" style="display:flex;flex-direction:column;gap:6px">
-            ${todayEvs.map(e => `
-              <div class="cal-ev ${e.tone}">
-                <small>${DAYS[e.day]} · ${e.time}</small>
-                <div>${e.title}</div>
-              </div>
-            `).join('')}
+            ${todayEvs.map(e => `<div class="cal-ev ${e.tone}"><small>${DAYS[e.day]} · ${e.time}</small><div>${e.title}</div></div>`).join('')}
           </div>
         </div>
 
         <div class="qpane">
-          <div class="qhead">
-            <span>◆ AgyAI · Zihin Ağacı Asistanı</span>
-            <button type="button" data-focus-mode="ai">Büyüt ⤢</button>
-          </div>
-          <div class="qbody">
-            <div style="white-space:pre-line">${lastBot ? lastBot.text : ''}</div>
-            <div class="mem-chips"><span class="mem-chip">🧠 ~135 tok · 4 ms</span><span class="mem-chip">Mimari-Kararlar</span></div>
+          <div class="qhead"><span>◆ AgyAI · Zihin Ağacı İstasyonu</span><button type="button" data-focus-mode="ai">Büyüt ⤢</button></div>
+          <div class="qbody" style="font-family:var(--serif)">
+            ${lastBot ? lastBot.html : ''}
           </div>
         </div>
       </section>
@@ -708,41 +819,59 @@
 
   function generateMockReply(prompt) {
     const p = prompt.toLowerCase();
+    const memOff = !state.memEnabled;
     if (p.includes('plan') || p.includes('hafta')) {
       return {
-        text: 'Haftalık odak planın için önerilen sıra:\n1. Sabah bloğu (09:30): Mimari-Kararlar.md taslağını kapat.\n2. Öğleden sonra (14:00): Yerel-AI-Karsilastirma tablosunu tamamla.\n3. Akşam (17:30): Ekransız yürüyüş ile zihni dinlendir.',
-        chips: ['Haftalik-Odak-Plani', 'Mimari-Kararlar'],
-        meta: '🧠 ~112 tok · 3 ms'
+        html: `<p>Haftalık odak planın için önerilen öncelik sırası:</p><ul><li><b>09:30:</b> <code>Mimari-Kararlar.md</code> taslağını tamamla.</li><li><b>14:00:</b> <code>Yerel-AI-Karsilastirma.md</code> tablosunu güncelle.</li><li><b>17:30:</b> Ekransız yürüyüş ile zihinsel kapanış.</li></ul>`,
+        chips: memOff ? [] : ['Haftalik-Odak-Plani', 'Mimari-Kararlar'],
+        tokens: memOff ? '🧠 0 tok (hafıza kapalı)' : '🧠 ~112 tok · 3 ms'
       };
     }
     if (p.includes('rust') || p.includes('ownership')) {
       return {
-        text: 'Rust Ownership özeti: Her değerin tek bir sahibi vardır; aynı anda ya birden çok immutable (&T) ya da tek bir mutable (&mut T) referans alınabilir. Kapsam bitince bellek GC olmadan otomatik temizlenir.',
-        chips: ['Rust-Ownership-Ozeti', 'Sistem-Tasarimi-Kartlari'],
-        meta: '🧠 ~94 tok · 2 ms'
-      };
-    }
-    if (p.includes('yerel') || p.includes('bulut') || p.includes('ollama')) {
-      return {
-        text: 'Kısa karşılaştırma:\n• Yerel (Ollama): %100 çevrimdışı, maksimum gizlilik, hızlı taslak ve özetleme.\n• Bulut (agy CLI): Derin akıl yürütme ve çok dosyalı mimari analiz.\n• AgyDesk hibrit yapısı ikisi arasında tek tıkla geçiş sağlar.',
-        chips: ['Yerel-AI-Karsilastirma', 'Zihin-Agaci-Kavramlari'],
-        meta: '🧠 ~128 tok · 4 ms'
+        html: `<p><b>Rust Ownership:</b> Her değerin tek bir sahibi vardır; aynı anda ya birden çok <code>&amp;T</code> ya da tek bir <code>&amp;mut T</code> referans alınabilir. Kapsam bitince bellek GC olmadan deterministik serbest bırakılır.</p>`,
+        chips: memOff ? [] : ['Rust-Ownership-Ozeti', 'Sistem-Tasarimi-Kartlari'],
+        tokens: memOff ? '🧠 0 tok (hafıza kapalı)' : '🧠 ~94 tok · 2 ms'
       };
     }
     return {
-      text: `"${prompt}" için yerel Zihin Ağacı tarandı (Demo simülasyonu).\nAgyDesk masaüstü sürümünde bu soru gerçek agy CLI veya yerel Ollama modelinle yanıtlanır ve ilgili not düğümlerin otomatik bağlam olarak eklenir.`,
-      chips: ['Mimari-Kararlar', 'Zihin-Agaci-Kavramlari'],
-      meta: '🧠 ~88 tok · 3 ms'
+      html: `<p><b>"${prompt}"</b> için yerel Zihin Ağacı tarandı (Demo simülasyonu).</p><p>Gerçek <code>AgyDesk.exe</code> sürümünde bu soru <code>agy CLI</code> veya yerel <code>Ollama</code> modelinle doğrudan yanıtlanır.</p>`,
+      chips: memOff ? [] : ['Mimari-Kararlar', 'Zihin-Agaci-Kavramlari'],
+      tokens: memOff ? '🧠 0 tok (hafıza kapalı)' : '🧠 ~88 tok · 3 ms'
     };
   }
 
   function renderMain() {
     const stage = $('mainStage');
     const tab = getActiveTab();
+
     if (state.mode === 'quad') {
       stage.innerHTML = renderQuadView();
-      stage.querySelectorAll('[data-focus-mode]').forEach(btn => {
-        btn.addEventListener('click', () => openModeTab(btn.dataset.focusMode));
+      stage.querySelectorAll('[data-focus-mode]').forEach(btn => btn.addEventListener('click', () => openModeTab(btn.dataset.focusMode)));
+      return;
+    }
+
+    if (state.mode === 'home') {
+      stage.innerHTML = renderHomeView();
+      $('homeSearchIn').addEventListener('input', e => {
+        state.homeQuery = e.target.value;
+        renderMain();
+        const inp = $('homeSearchIn');
+        if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+      });
+      $('homeQuadBtn').addEventListener('click', () => openModeTab('quad'));
+      $('homeAiBtn').addEventListener('click', () => openModeTab('ai'));
+      $('homeThemeBtn').addEventListener('click', ev => togglePop('themePop', ev));
+      stage.querySelectorAll('[data-open-note]').forEach(b => {
+        b.addEventListener('click', ev => { ev.stopPropagation(); openNoteTab(b.dataset.openNote); });
+      });
+      stage.querySelectorAll('[data-enter-ws]').forEach(card => {
+        card.addEventListener('click', () => {
+          state.workspace = card.dataset.enterWs;
+          $('spaceSelect').value = state.workspace;
+          const firstNote = Object.values(NOTES).find(n => n.ws === state.workspace);
+          if (firstNote) openNoteTab(firstNote.id);
+        });
       });
       return;
     }
@@ -750,56 +879,33 @@
     if (state.mode === 'write') {
       const noteId = tab && tab.noteId ? tab.noteId : 'mimari';
       stage.innerHTML = renderNoteView(noteId);
-      stage.querySelectorAll('[data-wiki]').forEach(btn => {
-        btn.addEventListener('click', () => openNoteTab(btn.dataset.wiki));
-      });
+      stage.querySelectorAll('[data-wiki]').forEach(btn => btn.addEventListener('click', () => openNoteTab(btn.dataset.wiki)));
+      $('noteLockBtn').addEventListener('click', () => { state.noteLocked = !state.noteLocked; renderMain(); });
       const scratch = $('scratchIn');
-      if (scratch) {
-        scratch.addEventListener('input', () => {
-          NOTES[noteId].scratch = scratch.value;
-        });
-      }
+      if (scratch) scratch.addEventListener('input', () => { NOTES[noteId].scratch = scratch.value; });
       return;
     }
 
     if (state.mode === 'study') {
       stage.innerHTML = renderStudyView();
-      $('flashcardBox').addEventListener('click', ev => {
-        if (ev.target.closest('button')) return;
-        state.cardFlipped = !state.cardFlipped;
-        renderMain();
-      });
-      $('fcPrev').addEventListener('click', () => {
-        state.cardIdx = (state.cardIdx - 1 + FLASHCARDS.length) % FLASHCARDS.length;
-        state.cardFlipped = false;
-        renderMain();
-      });
-      $('fcNext').addEventListener('click', () => {
-        state.cardIdx = (state.cardIdx + 1) % FLASHCARDS.length;
-        state.cardFlipped = false;
-        renderMain();
-      });
+      $('flashcardBox').addEventListener('click', () => { state.cardFlipped = !state.cardFlipped; renderMain(); });
+      $('fcPrev').addEventListener('click', () => { state.cardIdx = (state.cardIdx - 1 + FLASHCARDS.length) % FLASHCARDS.length; state.cardFlipped = false; renderMain(); });
+      $('fcNext').addEventListener('click', () => { state.cardIdx = (state.cardIdx + 1) % FLASHCARDS.length; state.cardFlipped = false; renderMain(); });
       $('pomoToggle').addEventListener('click', togglePomo);
-      $('pomoReset').addEventListener('click', () => {
-        stopPomo();
-        state.pomoSec = 25 * 60;
-        renderMain();
-      });
+      $('pomoReset').addEventListener('click', () => { stopPomo(); state.pomoSec = 25 * 60; renderMain(); });
       return;
     }
 
     if (state.mode === 'plan') {
       stage.innerHTML = renderCalView();
+      stage.querySelectorAll('[data-cal-view]').forEach(b => {
+        b.addEventListener('click', () => { state.calView = b.dataset.calView; renderMain(); });
+      });
       $('calAddForm').addEventListener('submit', ev => {
         ev.preventDefault();
         const title = $('calTitleIn').value.trim();
         if (!title) return;
-        state.events.push({
-          day: Number($('calDaySel').value),
-          time: $('calTimeIn').value.trim() || '16:00',
-          title,
-          tone: 'blue'
-        });
+        state.events.push({ day: Number($('calDaySel').value), time: $('calTimeIn').value.trim() || '16:00', title, tone: 'blue' });
         renderMain();
       });
       return;
@@ -807,12 +913,13 @@
 
     if (state.mode === 'ai') {
       stage.innerHTML = renderAiView();
-      stage.querySelectorAll('[data-perm]').forEach(b => {
-        b.addEventListener('click', () => {
-          state.permMode = b.dataset.perm;
-          renderMain();
-        });
+      $('aiLeftHint').addEventListener('click', () => { state.leftOpen = true; syncLayout(); });
+      $('aiNewTopBtn').addEventListener('click', () => {
+        state.messages = [{ role: 'bot', html: '<p>Yeni demo oturumu açıldı. Sorunu aşağıya yazabilirsin.</p>', chips: [], tokens: '🧠 0 tok · hazır' }];
+        renderMain();
       });
+      $('permSel').addEventListener('change', e => { state.permMode = e.target.value; renderRight(); });
+      $('memTogBtn').addEventListener('click', () => { state.memEnabled = !state.memEnabled; renderMain(); });
       stage.querySelectorAll('[data-drop-chip]').forEach(b => {
         b.addEventListener('click', () => {
           const [idxStr, chip] = b.dataset.dropChip.split(':');
@@ -821,9 +928,7 @@
           renderMain();
         });
       });
-      stage.querySelectorAll('[data-prompt]').forEach(b => {
-        b.addEventListener('click', () => sendAiMessage(b.dataset.prompt));
-      });
+      stage.querySelectorAll('[data-prompt]').forEach(b => b.addEventListener('click', () => sendAiMessage(b.dataset.prompt)));
       $('aiForm').addEventListener('submit', ev => {
         ev.preventDefault();
         const text = $('aiInput').value.trim();
@@ -837,17 +942,12 @@
 
   function sendAiMessage(text) {
     state.messages.push({ role: 'user', text });
-    const reply = generateMockReply(text);
-    state.messages.push({ role: 'bot', ...reply });
+    state.messages.push({ role: 'bot', ...generateMockReply(text) });
     renderMain();
   }
 
   function togglePomo() {
-    if (state.pomoRunning) {
-      stopPomo();
-      renderMain();
-      return;
-    }
+    if (state.pomoRunning) { stopPomo(); renderMain(); return; }
     state.pomoRunning = true;
     state.pomoTimer = setInterval(() => {
       if (state.pomoSec > 0) state.pomoSec -= 1;
@@ -860,16 +960,11 @@
 
   function stopPomo() {
     state.pomoRunning = false;
-    if (state.pomoTimer) {
-      clearInterval(state.pomoTimer);
-      state.pomoTimer = null;
-    }
+    if (state.pomoTimer) { clearInterval(state.pomoTimer); state.pomoTimer = null; }
   }
 
   function renderRight() {
-    document.querySelectorAll('#rtabs .rt').forEach(b => {
-      b.classList.toggle('on', b.dataset.rt === state.rightTab);
-    });
+    document.querySelectorAll('#rtabs .rt').forEach(b => b.classList.toggle('on', b.dataset.rt === state.rightTab));
     const body = $('rbody');
     const tab = getActiveTab();
     const note = tab && tab.noteId ? NOTES[tab.noteId] : NOTES['mimari'];
@@ -877,28 +972,51 @@
     if (state.rightTab === 'ai') {
       body.innerHTML = `
         <div class="card">
-          <h4>◆ Hızlı AI Bağlamı</h4>
-          <p>Aktif görünüm: <b>${state.mode === 'quad' ? '4 Pencere (2×2)' : tab.title}</b></p>
+          <h4>◆ Aktif Bağlam</h4>
+          <p>Görünüm: <b>${state.mode === 'quad' ? '4 Pencere (2×2)' : tab.title}</b></p>
         </div>
         <div class="card">
-          <h4>Önerilen Eylemler</h4>
+          <h4>Hızlı Eylemler</h4>
           <div class="btn-row" style="margin-top:6px">
-            <button type="button" class="btn" id="rActSum">3 Maddede Özetle</button>
-            <button type="button" class="btn" id="rActPlan">Haftaya Planla</button>
+            <button type="button" class="hb" id="rActSum">3 Maddede Özetle</button>
+            <button type="button" class="hb" id="rActQuad">⊞ 4 Pencere</button>
           </div>
         </div>
         <div class="card">
           <h4>Yerel Motor Durumu</h4>
-          <div class="kv"><span>Sağlayıcı</span><b>Demo Simülasyonu</b></div>
+          <div class="kv"><span>Motor</span><b>Rust + WebView2 (Demo)</b></div>
           <div class="kv"><span>Hafıza Grafı</span><b>10 düğüm · 18 bağ</b></div>
-          <div class="kv"><span>İzin Modu</span><b>${state.permMode === 'approve' ? '🟢 Onaylı' : state.permMode === 'auto' ? '🔴 Tam Otomatik' : '🟡 Akıllı'}</b></div>
+          <div class="kv"><span>İzin Modu</span><b>${state.permMode}</b></div>
         </div>
       `;
-      $('rActSum').addEventListener('click', () => {
-        openModeTab('ai');
-        sendAiMessage(`${note.title} belgesini özetle`);
-      });
-      $('rActPlan').addEventListener('click', () => openModeTab('plan'));
+      $('rActSum').addEventListener('click', () => { openModeTab('ai'); sendAiMessage(`${note.title} belgesini özetle`); });
+      $('rActQuad').addEventListener('click', () => openModeTab('quad'));
+      return;
+    }
+
+    if (state.rightTab === 'studio') {
+      body.innerHTML = `
+        <div class="card">
+          <h4>🎛 AgyStudy Studio</h4>
+          <p>Seçili kaynaklardan kart, özet veya odak zamanlayıcısı üret.</p>
+          <div class="btn-row" style="margin-top:8px">
+            <button type="button" class="hb pri" id="rOpenStudy">📖 AgyStudy Aç</button>
+            <button type="button" class="hb" id="rOpenCal">📅 AgyCal Aç</button>
+          </div>
+        </div>
+        <div class="card">
+          <h4>Tema Önerisi</h4>
+          <p>Gündüz okuma için <b>Papirüs Sepya</b>, gece odak için <b>Obsidian</b> veya <b>Tokyo Night</b> dene.</p>
+          <div class="btn-row" style="margin-top:8px">
+            <button type="button" class="hb" data-quick-theme="sepia">Papirüs Sepya</button>
+            <button type="button" class="hb" data-quick-theme="obsidian">Obsidian</button>
+            <button type="button" class="hb" data-quick-theme="tokyo">Tokyo Night</button>
+          </div>
+        </div>
+      `;
+      $('rOpenStudy').addEventListener('click', () => openModeTab('study'));
+      $('rOpenCal').addEventListener('click', () => openModeTab('plan'));
+      body.querySelectorAll('[data-quick-theme]').forEach(b => b.addEventListener('click', () => applyTheme(b.dataset.quickTheme)));
       return;
     }
 
@@ -909,54 +1027,27 @@
           <div class="kv"><span>Dosya</span><b>${note.title}</b></div>
           <div class="kv"><span>Çalışma Alanı</span><b>${WORKSPACES[note.ws].label}</b></div>
           <div class="kv"><span>Güncelleme</span><b>${note.updated}</b></div>
-          <div class="kv"><span>Bağlantı Sayısı</span><b>${note.links.length} wikilink</b></div>
-        </div>
-        <div class="card">
-          <h4>Etiketler</h4>
-          <div class="note-meta" style="margin:6px 0 0">${note.tags.map(t => `<span class="pill">${t}</span>`).join('')}</div>
+          <div class="kv"><span>Bağlantı</span><b>${note.links.length} wikilink</b></div>
         </div>
       `;
-      return;
-    }
-
-    if (state.rightTab === 'graph') {
-      body.innerHTML = `
-        <div class="card">
-          <h4>🧠 Zihin Ağacı Komşuları</h4>
-          <p style="margin-bottom:8px"><b>${note.title}</b> belgesine doğrudan bağlı düğümler:</p>
-          <div class="btn-row">
-            ${note.links.map(id => `<button type="button" class="btn" data-graph-note="${id}">↗ ${NOTES[id].title}</button>`).join('')}
-          </div>
-        </div>
-        <div class="card">
-          <h4>Adaptif Token Koruması</h4>
-          <div class="kv"><span>Aktif Kapı</span><b>Açık (FTS5 + Graf)</b></div>
-          <div class="kv"><span>Tasarruf</span><b>~74% daha az token</b></div>
-        </div>
-      `;
-      body.querySelectorAll('[data-graph-note]').forEach(b => {
-        b.addEventListener('click', () => openNoteTab(b.dataset.graphNote));
-      });
       return;
     }
 
     body.innerHTML = `
       <div class="card">
-        <h4>🎛 Studio &amp; Hızlı Araçlar</h4>
-        <p>Tek tıkla pencereler arası geçiş veya 4 pencereli genel bakış açabilirsin.</p>
-        <div class="btn-row" style="margin-top:8px">
-          <button type="button" class="btn pri" id="rQuadBtn">⊞ 4 Pencere</button>
-          <button type="button" class="btn" id="rStudyBtn">📖 Kartlar</button>
+        <h4>🧠 Zihin Ağacı Komşuları</h4>
+        <p style="margin-bottom:8px"><b>${note.title}</b> belgesine bağlı düğümler:</p>
+        <div class="btn-row">
+          ${note.links.map(id => `<button type="button" class="hb" data-graph-note="${id}">↗ ${NOTES[id].title}</button>`).join('')}
         </div>
       </div>
       <div class="card">
-        <h4>Masaüstü Sürümü</h4>
-        <p>Gerçek <code>AgyDesk.exe</code> (Rust + WebView2), çevrimdışı SQLite hafıza ve <code>agy</code> / Ollama entegrasyonuyla Windows’ta çalışır.</p>
-        <div style="margin-top:8px"><a href="https://github.com/Cavvit/agydesk/releases/latest" target="_blank" rel="noopener">Son Sürümü İndir →</a></div>
+        <h4>Adaptif Token Koruması</h4>
+        <div class="kv"><span>Durum</span><b>${state.memEnabled ? 'Açık (FTS5 + Graf)' : 'Kapalı (0 tok)'}</b></div>
+        <div class="kv"><span>Tasarruf</span><b>~%74 daha az token</b></div>
       </div>
     `;
-    $('rQuadBtn').addEventListener('click', () => openModeTab('quad'));
-    $('rStudyBtn').addEventListener('click', () => openModeTab('study'));
+    body.querySelectorAll('[data-graph-note]').forEach(b => b.addEventListener('click', () => openNoteTab(b.dataset.graphNote)));
   }
 
   function renderThemePop() {
@@ -975,9 +1066,7 @@
       <div class="pop-title">Açık &amp; E-Ink Temalar (${light.length})</div>
       <div class="theme-grid">${light.map(card).join('')}</div>
     `;
-    pop.querySelectorAll('[data-set-theme]').forEach(b => {
-      b.addEventListener('click', () => applyTheme(b.dataset.setTheme));
-    });
+    pop.querySelectorAll('[data-set-theme]').forEach(b => b.addEventListener('click', () => applyTheme(b.dataset.setTheme)));
   }
 
   function renderFontPop() {
@@ -986,18 +1075,17 @@
     pop.innerHTML = `
       <div class="pop-title">AgyType · Yazı Ölçeği</div>
       <div class="btn-row">
-        ${scales.map(s => `<button type="button" class="btn ${state.scale === s ? 'pri' : ''}" data-scale="${s}">%${Math.round(s * 100)}</button>`).join('')}
+        ${scales.map(s => `<button type="button" class="hb ${state.scale === s ? 'pri' : ''}" data-scale="${s}">%${Math.round(s * 100)}</button>`).join('')}
       </div>
     `;
-    pop.querySelectorAll('[data-scale]').forEach(b => {
-      b.addEventListener('click', () => applyScale(Number(b.dataset.scale)));
-    });
+    pop.querySelectorAll('[data-scale]').forEach(b => b.addEventListener('click', () => applyScale(Number(b.dataset.scale))));
   }
 
   function renderNewTabPop() {
     const pop = $('newTabPop');
     pop.innerHTML = `
       <div class="pop-title">Yeni Sekme Aç</div>
+      <button type="button" class="nt-item" data-nt-mode="home">⊞ Çalışma Alanları</button>
       <button type="button" class="nt-item" data-nt-note="api-tasarim">🚀 API-Tasarim-Notlari.md</button>
       <button type="button" class="nt-item" data-nt-note="zihin-agaci">🔬 Zihin-Agaci-Kavramlari.md</button>
       <button type="button" class="nt-item" data-nt-note="rust-ozet">📚 Rust-Ownership-Ozeti.md</button>
@@ -1005,12 +1093,8 @@
       <button type="button" class="nt-item" data-nt-mode="plan">📅 AgyCal · Planlayıcı</button>
       <button type="button" class="nt-item" data-nt-mode="ai">◆ AgyAI · İstasyon</button>
     `;
-    pop.querySelectorAll('[data-nt-note]').forEach(b => {
-      b.addEventListener('click', () => { closeAllPops(); openNoteTab(b.dataset.ntNote); });
-    });
-    pop.querySelectorAll('[data-nt-mode]').forEach(b => {
-      b.addEventListener('click', () => { closeAllPops(); openModeTab(b.dataset.ntMode); });
-    });
+    pop.querySelectorAll('[data-nt-note]').forEach(b => b.addEventListener('click', () => { closeAllPops(); openNoteTab(b.dataset.ntNote); }));
+    pop.querySelectorAll('[data-nt-mode]').forEach(b => b.addEventListener('click', () => { closeAllPops(); openModeTab(b.dataset.ntMode); }));
   }
 
   function closeAllPops() {
@@ -1029,9 +1113,7 @@
 
   function initResizers() {
     const bind = (resEl, cssVar, isRight, defVal) => {
-      resEl.addEventListener('dblclick', () => {
-        document.documentElement.style.setProperty(cssVar, defVal + 'px');
-      });
+      resEl.addEventListener('dblclick', () => document.documentElement.style.setProperty(cssVar, defVal + 'px'));
       resEl.addEventListener('mousedown', ev => {
         ev.preventDefault();
         const startX = ev.clientX;
@@ -1041,21 +1123,17 @@
           const next = Math.max(190, Math.min(440, isRight ? startW - dx : startW + dx));
           document.documentElement.style.setProperty(cssVar, next + 'px');
         };
-        const onUp = () => {
-          window.removeEventListener('mousemove', onMove);
-          window.removeEventListener('mouseup', onUp);
-        };
+        const onUp = () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
         window.addEventListener('mousemove', onMove);
         window.addEventListener('mouseup', onUp);
       });
     };
-    bind($('resLeft'), '--left', false, 252);
-    bind($('resRight'), '--right', true, 328);
+    bind($('resLeft'), '--left', false, 256);
+    bind($('resRight'), '--right', true, 324);
   }
 
   function tickClock() {
-    const d = new Date();
-    $('appClock').textContent = d.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+    $('appClock').textContent = new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
   }
 
   function renderAll() {
@@ -1067,62 +1145,49 @@
   }
 
   function bindEvents() {
-    document.querySelectorAll('.rail .rbtn[data-mode]').forEach(btn => {
-      btn.addEventListener('click', () => openModeTab(btn.dataset.mode));
-    });
-    $('logoBtn').addEventListener('click', () => openModeTab('quad'));
+    document.querySelectorAll('.rail .rbtn[data-mode]').forEach(btn => btn.addEventListener('click', () => openModeTab(btn.dataset.mode)));
+    $('logoBtn').addEventListener('click', () => openModeTab('home'));
+    $('homeTopBtn').addEventListener('click', () => openModeTab('home'));
+    $('homeQuickBtn').addEventListener('click', () => openModeTab('home'));
+    $('newNoteQuickBtn').addEventListener('click', () => openNoteTab('hizli-fikirler'));
     $('quadPill').addEventListener('click', () => openModeTab('quad'));
+    $('memBtn').addEventListener('click', () => { state.rightOpen = true; state.rightTab = 'graph'; syncLayout(); renderRight(); });
+    $('playBtn').addEventListener('click', () => { openModeTab('study'); togglePomo(); });
 
     $('leftTog').addEventListener('click', () => { state.leftOpen = !state.leftOpen; syncLayout(); });
     $('rightTog').addEventListener('click', () => { state.rightOpen = !state.rightOpen; syncLayout(); });
     $('zenBtn').addEventListener('click', () => { state.zen = !state.zen; syncLayout(); });
     $('zenExitBtn').addEventListener('click', () => { state.zen = false; syncLayout(); });
 
-    $('spaceSelect').addEventListener('change', e => {
-      state.workspace = e.target.value;
-      renderLeft();
+    $('navBackBtn').addEventListener('click', () => {
+      const i = state.tabs.findIndex(t => t.id === state.activeTabId);
+      const prev = state.tabs[(i - 1 + state.tabs.length) % state.tabs.length];
+      state.activeTabId = prev.id; state.mode = prev.type === 'note' ? 'write' : prev.type; renderAll();
+    });
+    $('navFwdBtn').addEventListener('click', () => {
+      const i = state.tabs.findIndex(t => t.id === state.activeTabId);
+      const next = state.tabs[(i + 1) % state.tabs.length];
+      state.activeTabId = next.id; state.mode = next.type === 'note' ? 'write' : next.type; renderAll();
     });
 
-    document.querySelectorAll('#rtabs .rt').forEach(b => {
-      b.addEventListener('click', () => {
-        state.rightTab = b.dataset.rt;
-        renderRight();
-      });
-    });
+    $('spaceSelect').addEventListener('change', e => { state.workspace = e.target.value; renderLeft(); });
+    document.querySelectorAll('#rtabs .rt').forEach(b => b.addEventListener('click', () => { state.rightTab = b.dataset.rt; renderRight(); }));
 
     $('themeBtn').addEventListener('click', ev => togglePop('themePop', ev));
     $('themePill').addEventListener('click', ev => togglePop('themePop', ev));
+    $('uring').addEventListener('click', ev => togglePop('themePop', ev));
     $('fontBtn').addEventListener('click', ev => togglePop('fontPop', ev));
     $('addTabBtn').addEventListener('click', ev => togglePop('newTabPop', ev));
 
-    document.addEventListener('click', ev => {
-      if (!ev.target.closest('.pop')) closeAllPops();
-    });
-
+    document.addEventListener('click', ev => { if (!ev.target.closest('.pop')) closeAllPops(); });
     document.addEventListener('keydown', ev => {
-      if (ev.key === 'Escape') {
-        closeAllPops();
-        if (state.zen) { state.zen = false; syncLayout(); }
-      }
-      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'b') {
-        ev.preventDefault();
-        state.leftOpen = !state.leftOpen;
-        syncLayout();
-      }
-      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'j') {
-        ev.preventDefault();
-        state.rightOpen = !state.rightOpen;
-        syncLayout();
-      }
-      if ((ev.ctrlKey || ev.metaKey) && ev.key === '.') {
-        ev.preventDefault();
-        state.zen = !state.zen;
-        syncLayout();
-      }
+      if (ev.key === 'Escape') { closeAllPops(); if (state.zen) { state.zen = false; syncLayout(); } }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'b') { ev.preventDefault(); state.leftOpen = !state.leftOpen; syncLayout(); }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'j') { ev.preventDefault(); state.rightOpen = !state.rightOpen; syncLayout(); }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key === '.') { ev.preventDefault(); state.zen = !state.zen; syncLayout(); }
     });
   }
 
-  // Başlat
   renderThemePop();
   renderFontPop();
   renderNewTabPop();
