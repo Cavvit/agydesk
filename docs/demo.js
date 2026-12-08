@@ -206,33 +206,30 @@
     { id: 'src4', title: 'Rust Ownership & Borrowing Özeti', checked: false },
   ];
 
-  const FLASHCARDS = [
-    {
-      cat: 'Sistem Tasarımı',
-      q: 'Yerel-öncelikli (Local-First) yazılım mimarisinin temel avantajı nedir?',
-      a: 'Veri kullanıcının cihazında yaşar; ağ gecikmesi olmadan anlık tepki verir, çevrimdışı tam çalışır ve gizlilik tamamen kullanıcı kontrolündedir.'
-    },
-    {
-      cat: 'Bilgi Yönetimi',
-      q: 'Zihin Ağacı + Adaptif Kapı neden tüm notları AI’a göndermekten iyidir?',
-      a: 'Yalnızca skor eşiğini geçen alakalı düğümleri göndererek token maliyetini ~%74 düşürür, gürültüyü azaltır ve yanıt isabetini artırır.'
-    },
-    {
-      cat: 'Yazılım Mimarisi',
-      q: 'CAP Teoremi’nde ağ bölünmesi (P) anında hangi iki özellik arasında seçim yapılır?',
-      a: 'Tutarlılık (Consistency) ile Erişilebilirlik (Availability) arasında ödünleşim yapılır (CP veya AP).'
-    }
+  const STUDIO_TILES = [
+    { id: 'sum',   icon: '📝', label: 'Özet Çıkar',      out: 'Seçili kaynakların ortak özeti: Yerel-öncelikli mimari, veriyi cihazda tutarak gecikmeyi sıfırlar ve Zihin Ağacı grafıyla token maliyetini düşürür.' },
+    { id: 'guide', icon: '📘', label: 'Çalışma Rehberi', out: '3 Adımlı Rehber: 1) Local-First prensipleri, 2) SQLite FTS5 + Wikilink indeksleme, 3) Hibrit bulut/Ollama yönlendirme.' },
+    { id: 'cards', icon: '🗂', label: 'Kavram Kartları', out: 'Soru: CAP Teoremi ağ bölünmesinde hangi ikili arasında seçim yaptırır? → Yanıt: Tutarlılık (C) vs Erişilebilirlik (A).' },
+    { id: 'quiz',  icon: '✅', label: 'Mini Test',       out: 'Soru 1: Adaptif hafıza kapısı neden tüm notları göndermez? (A) Token tasarrufu & yüksek isabet ✓' },
+    { id: 'map',   icon: '🧠', label: 'Zihin Haritası',  out: 'Merkez: AgyDesk → [AgyNote, AgyStudy, AgyCal, AgyAI] → Yerel SQLite FTS5 Grafı.' },
+    { id: 'brief', icon: '⚡', label: 'Kısa Notlar',     out: '• 0 bulut zorunluluğu • <250 ms açılış • 17 birleşik tema • Tek tıkla Ollama geçişi.' }
   ];
 
   const DEFAULT_EVENTS = [
-    { day: 0, time: '09:30', title: 'Derin Çalışma: Mimari Tasarım', tone: '' },
-    { day: 0, time: '14:00', title: 'Makale & Literatür Okuması', tone: 'blue' },
-    { day: 1, time: '10:00', title: 'API İnceleme & Dokümantasyon', tone: '' },
-    { day: 1, time: '17:30', title: 'Yürüyüş & Ekransız Mola', tone: 'ok' },
-    { day: 2, time: '09:00', title: 'Haftalık Odak Gözden Geçirme', tone: '' },
-    { day: 2, time: '15:00', title: 'AgyStudy: Sistem Tasarımı Kartları', tone: 'blue' },
-    { day: 3, time: '11:00', title: 'Yerel AI Benchmark Testleri', tone: 'blue' },
-    { day: 4, time: '10:30', title: 'Sürüm Kontrol & Kapanış', tone: 'ok' },
+    { id: 1, day: 2, hour: 9,  time: '09:00–10:30', title: 'Derin Çalışma: Mimari Tasarım', tone: '', done: true },
+    { id: 2, day: 2, hour: 11, time: '11:00–12:00', title: 'API İnceleme & Dokümantasyon', tone: 'blue', done: false },
+    { id: 3, day: 2, hour: 14, time: '14:00–15:30', title: 'Makale & Literatür Okuması', tone: 'blue', done: false },
+    { id: 4, day: 2, hour: 17, time: '17:30–18:15', title: 'Yürüyüş & Ekransız Mola', tone: 'ok', done: false },
+    { id: 5, day: 0, hour: 9,  time: '09:30–11:00', title: 'Haftalık Planlama & Öncelikler', tone: '', done: true },
+    { id: 6, day: 1, hour: 10, time: '10:00–11:30', title: 'Yerel AI Benchmark Testleri', tone: 'blue', done: true },
+    { id: 7, day: 3, hour: 14, time: '14:00–15:00', title: 'Tasarım & Tema Kontrast Kontrolü', tone: '', done: false },
+    { id: 8, day: 4, hour: 10, time: '10:30–12:00', title: 'Sürüm Kontrol & Kapanış', tone: 'ok', done: false },
+  ];
+
+  const RADAR_ITEMS = [
+    { title: 'v2.1 Sürüm Teslimi', days: 2, date: '10 Ara', pct: 86 },
+    { title: 'Mimari Tasarım Sunumu', days: 5, date: '13 Ara', pct: 64 },
+    { title: 'Aylık Bilgi Grafı Bakımı', days: 9, date: '17 Ara', pct: 36 },
   ];
 
   const DAYS = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum'];
@@ -246,7 +243,7 @@
     rightOpen: true,
     zen: false,
     rightTab: 'ai',
-    calView: 'week', // week | agenda
+    calView: 'day', // day | week | month | agenda
     noteLocked: false,
     memEnabled: true,
     permMode: 'Akıllı',
@@ -255,19 +252,28 @@
     tabs: [
       { id: 't-home',   type: 'home',  title: 'Çalışma Alanları', ws: 'all' },
       { id: 't-mimari', type: 'note',  noteId: 'mimari', title: 'Mimari-Kararlar.md', ws: 'dev' },
-      { id: 't-study',  type: 'study', title: 'AgyStudy · Atölye', ws: 'research' },
-      { id: 't-cal',    type: 'plan',  title: 'AgyCal · Hafta', ws: 'personal' },
+      { id: 't-study',  type: 'study', title: 'AgyStudy · Sohbet', ws: 'research' },
+      { id: 't-cal',    type: 'plan',  title: 'AgyCal · Odak', ws: 'personal' },
       { id: 't-ai',     type: 'ai',    title: 'AgyAI · Analiz', ws: 'all' },
     ],
     activeTabId: 't-home',
     collapsedGroups: {},
-    cardIdx: 0,
-    cardFlipped: false,
+    pomoTotal: 25 * 60,
     pomoSec: 25 * 60,
+    pomoMode: '25 dk Odak',
     pomoRunning: false,
     pomoTimer: null,
     events: DEFAULT_EVENTS.map(e => ({ ...e })),
     sources: STUDY_SOURCES.map(s => ({ ...s })),
+    studioNotes: [
+      { title: '📝 Özet · Local-First & Zihin Ağacı', body: 'Seçili 3 kaynaktan üretildi: Veriler düz Markdown + SQLite FTS5 ile yerel kalır; adaptif kapı token yükünü ~%74 düşürür.' }
+    ],
+    studyMessages: [
+      {
+        role: 'bot',
+        html: `<p>Sol panelde işaretli <b>3 kaynak</b> içeriğine bağlıyım. Kaynaklardan özet, karşılaştırma veya derin analiz isteyebilir; sağdaki <b>✦ Studio</b> panelinden tek tıkla rehber veya kavram kartı üretebilirsin.</p>`
+      }
+    ],
     messages: [
       {
         role: 'user',
@@ -363,7 +369,7 @@
       renderAll();
       return;
     }
-    const labels = { home: 'Çalışma Alanları', study: 'AgyStudy · Atölye', plan: 'AgyCal · Hafta', ai: 'AgyAI · Analiz' };
+    const labels = { home: 'Çalışma Alanları', study: 'AgyStudy · Sohbet', plan: 'AgyCal · Odak', ai: 'AgyAI · Analiz' };
     const existing = state.tabs.find(t => t.type === mode);
     if (existing) state.activeTabId = existing.id;
     else {
@@ -372,6 +378,7 @@
       state.activeTabId = id;
     }
     state.mode = mode;
+    if (mode === 'study') state.rightTab = 'studio';
     renderAll();
   }
 
@@ -459,6 +466,32 @@
           </label>
         `).join('')}
         <div class="left-sec-hd" style="margin-top:8px;border-top:1px solid var(--line);padding-top:10px"><span>Kasa Notları</span></div>
+      `;
+    }
+
+    // AgyCal modunda gerçek v2.x'teki gibi Mini Takvim + Yaklaşan Hedef Radarı
+    if (state.mode === 'plan') {
+      const miniDays = Array.from({ length: 31 }, (_, i) => i + 1);
+      const busy = new Set([7, 8, 9, 10, 11, 13, 17]);
+      html += `
+        <div class="gmini">
+          <div class="gmini-hd"><span>Aralık 2026</span><span>◀ ▶</span></div>
+          <div class="gmini-grid">
+            ${['P','S','Ç','P','C','C','P'].map(d => `<div class="gmini-dh">${d}</div>`).join('')}
+            <div class="gmini-d"></div>
+            ${miniDays.map(d => `<div class="gmini-d ${d === 9 ? 'today' : busy.has(d) ? 'has' : ''}">${d}</div>`).join('')}
+          </div>
+        </div>
+        <div class="left-sec-hd"><span>YAKLAŞAN RADAR</span><span>${RADAR_ITEMS.length}</span></div>
+        <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px">
+          ${RADAR_ITEMS.map(r => `
+            <div class="gcal-cd">
+              <div class="gcal-cd-top"><span>🎯 ${r.title}</span><span class="gcal-cd-badge">${r.days} gün</span></div>
+              <div class="gcal-cd-bar"><i style="width:${r.pct}%"></i></div>
+            </div>
+          `).join('')}
+        </div>
+        <div class="left-sec-hd" style="border-top:1px solid var(--line);padding-top:8px"><span>İlgili Notlar</span></div>
       `;
     }
 
@@ -618,47 +651,47 @@
   }
 
   function renderStudyView() {
-    const fc = FLASHCARDS[state.cardIdx];
-    const activeSrc = state.sources.filter(s => s.checked).length;
+    const activeSrc = state.sources.filter(s => s.checked);
     return `
       <section class="ai-shell">
         <div class="ai-head">
-          <b>📖 AgyStudy · Sohbet &amp; Studio</b>
-          <span class="pill accent">📚 ${activeSrc} kaynak bağlı</span>
+          <b>Sohbet</b>
+          <span class="pill accent">📚 ${activeSrc.length} kaynak bağlı</span>
           <span style="flex:1"></span>
-          <button type="button" class="hb" id="fcPrev">← Önceki Kart</button>
-          <button type="button" class="hb" id="fcNext">Sonraki Kart →</button>
+          <button type="button" class="hb" id="studyOpenStudio">✦ Studio (${state.studioNotes.length})</button>
+          <button type="button" class="hb" id="studyClearBtn">🧹 Temizle</button>
         </div>
 
-        <div class="ai-scroll">
+        <div class="ai-scroll" id="studyMsgs">
           <div class="ai-inner">
-            <div class="study-studio">
-              <div class="flashcard" id="flashcardBox" title="Cevabı görmek için tıkla">
-                <div class="fc-tag">${fc.cat} · ${state.cardFlipped ? 'Yanıt' : 'Soru'} (${state.cardIdx + 1}/${FLASHCARDS.length})</div>
-                <div class="fc-text">${state.cardFlipped ? fc.a : fc.q}</div>
-                <div class="fc-hint"><span>${state.cardFlipped ? 'Soruya dönmek için tıkla' : 'Cevabı çevirmek için karta tıkla'}</span></div>
-              </div>
-              <div class="pomo-box">
-                <span class="pill">Odak Zamanlayıcısı</span>
-                <div class="pomo-time" id="pomoTime">${formatTime(state.pomoSec)}</div>
-                <div class="btn-row">
-                  <button type="button" class="hb pri" id="pomoToggle">${state.pomoRunning ? 'Duraklat' : 'Başlat'}</button>
-                  <button type="button" class="hb" id="pomoReset">Sıfırla</button>
+            ${state.studyMessages.map(m => m.role === 'user' ? `
+              <div class="ai-msg-user">${m.text}</div>
+            ` : `
+              <div class="ai-msg-bot">
+                ${m.html}
+                <div class="meta-bar">
+                  <span class="meta-tag hi">AgyStudy Kaynak Sohbeti</span>
+                  <span class="meta-tag">${activeSrc.length} kaynak</span>
+                  ${activeSrc.map(s => `<span class="meta-tag">${s.title.slice(0, 26)}</span>`).join('')}
                 </div>
               </div>
-            </div>
+            `).join('')}
+          </div>
+        </div>
 
-            <div class="ai-msg-bot">
-              <p>Seçili <b>${activeSrc} kaynak</b> üzerinden hızlı sentez hazır. Sol panelden kaynak tiklerini değiştirerek kapsamı daraltabilir veya genişletebilirsin.</p>
-              <ul>
-                ${state.sources.filter(s => s.checked).map(s => `<li><b>${s.title}</b> — aktif bağlamda</li>`).join('')}
-              </ul>
-              <div class="meta-bar">
-                <span class="meta-tag hi">AgyStudy Studio</span>
-                <span class="meta-tag">${activeSrc} kaynak</span>
-                <span class="meta-tag">yerel indeks · 0 bulut yükleme</span>
-              </div>
+        <div class="gem-foot">
+          <div class="gem-wrap">
+            <div class="gem-prompts">
+              <button type="button" class="prompt-chip" data-sprompt="Seçili kaynakları 3 maddede karşılaştır">Kaynakları karşılaştır</button>
+              <button type="button" class="prompt-chip" data-sprompt="Bu kaynaklardan kritik kavramları çıkar">Kritik kavramları çıkar</button>
+              <button type="button" class="prompt-chip" data-sprompt="Kısa bir tekrar özeti hazırla">Tekrar özeti hazırla</button>
             </div>
+            <form class="gem-box" id="studyForm">
+              <span style="color:var(--mut);font-size:16px">＋</span>
+              <input id="studyInput" type="text" placeholder="Kaynaklarınıza ve AgyDesk'e sorun…">
+              <button type="submit" class="gem-send">Gönder</button>
+            </form>
+            <div class="gem-hint">Sol paneldeki işaretli kaynaklar bu sohbete ve sağdaki ✦ Studio araçlarına bağlanır</div>
           </div>
         </div>
       </section>
@@ -666,53 +699,128 @@
   }
 
   function renderCalView() {
-    return `
-      <section class="cal-shell">
-        <div class="cal-head">
-          <button type="button" class="hb">Bugün</button>
-          <h2>Aralık 2026 · Odak Takvimi</h2>
-          <div class="seg">
-            <button type="button" class="${state.calView === 'week' ? 'on' : ''}" data-cal-view="week">Hafta</button>
-            <button type="button" class="${state.calView === 'agenda' ? 'on' : ''}" data-cal-view="agenda">Ajanda</button>
-          </div>
-        </div>
-        <div class="cal-body">
-          ${state.calView === 'week' ? `
-            <div class="cal-grid">
-              ${DAYS.map((d, idx) => {
-                const evs = state.events.filter(e => e.day === idx);
-                return `
-                  <div class="cal-col">
-                    <div class="cal-day ${idx === 2 ? 'today' : ''}">
-                      <span>${d}</span>
-                      <span>${idx === 2 ? 'Bugün' : (idx + 7) + ' Ara'}</span>
-                    </div>
-                    ${evs.map(e => `
-                      <div class="cal-ev ${e.tone}">
+    const pct = Math.round((state.pomoSec / Math.max(1, state.pomoTotal)) * 100);
+    const todayEvs = state.events.filter(e => e.day === 2);
+    const hours = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
+
+    let bodyHtml = '';
+    if (state.calView === 'day') {
+      bodyHtml = `
+        <div class="gday-wrap">
+          <div class="gtime-grid">
+            ${hours.map(h => {
+              const slotEvs = todayEvs.filter(e => e.hour === h);
+              return `
+                <div class="gtime-row">
+                  <div class="gtime-lbl">${String(h).padStart(2, '0')}:00</div>
+                  <div class="gtime-slot">
+                    ${slotEvs.map(e => `
+                      <div class="cal-ev ${e.tone}" style="${e.done ? 'opacity:.55;text-decoration:line-through' : ''}">
                         <small>${e.time}</small>
                         <div>${e.title}</div>
                       </div>
                     `).join('')}
                   </div>
-                `;
-              }).join('')}
-            </div>
-          ` : `
-            <div style="max-width:700px;margin:0 auto;display:flex;flex-direction:column;gap:8px">
-              ${state.events.map(e => `
-                <div class="cal-ev ${e.tone}" style="display:flex;justify-content:space-between;align-items:center">
-                  <div><b>${e.title}</b><small>${DAYS[e.day]} · ${e.time}</small></div>
-                  <span class="pill">Odak Bloğu</span>
                 </div>
+              `;
+            }).join('')}
+          </div>
+
+          <div class="gday-cockpit">
+            <div class="gpomo">
+              <div class="gpomo-ring" id="gpomoRing" style="--pp:${pct}">
+                <span id="pomoTime">${formatTime(state.pomoSec)}</span>
+              </div>
+              <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:6px">
+                <div style="font:600 10.5px var(--mono);color:var(--cu)">⏱ POMODORO ODAK SAYACI · ${state.pomoMode}</div>
+                <div style="font-size:12.5px;font-weight:600">🎯 Derin Çalışma: Mimari Tasarım</div>
+                <div class="btn-row">
+                  <button type="button" class="hb pri" id="pomoToggle">${state.pomoRunning ? '⏸ Duraklat' : '▶ Başlat'}</button>
+                  <button type="button" class="hb" data-pomo-min="25">25 dk</button>
+                  <button type="button" class="hb" data-pomo-min="50">50 dk</button>
+                  <button type="button" class="hb" data-pomo-min="5">Mola</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="gcal-sec">
+              <div class="gcal-sec-hd"><span>GÜNÜN PLANI (${todayEvs.length})</span><span style="color:var(--cu)">Çarşamba · 9 Ara</span></div>
+              ${todayEvs.map(e => `
+                <label class="gag-card">
+                  <input type="checkbox" data-done-ev="${e.id}" ${e.done ? 'checked' : ''}>
+                  <div style="flex:1;min-width:0">
+                    <div style="font-weight:600;${e.done ? 'text-decoration:line-through;opacity:.55' : ''}">${e.title}</div>
+                    <div style="font:11px var(--mono);color:var(--mut)">${e.time}</div>
+                  </div>
+                  <span class="pill ${e.done ? '' : 'accent'}">${e.done ? 'Bitti' : 'Planlı'}</span>
+                </label>
               `).join('')}
             </div>
-          `}
+          </div>
+        </div>
+      `;
+    } else if (state.calView === 'week') {
+      bodyHtml = `
+        <div class="cal-grid">
+          ${DAYS.map((d, idx) => {
+            const evs = state.events.filter(e => e.day === idx);
+            return `
+              <div class="cal-col">
+                <div class="cal-day ${idx === 2 ? 'today' : ''}"><span>${d}</span><span>${idx === 2 ? 'Bugün' : (idx + 7) + ' Ara'}</span></div>
+                ${evs.map(e => `<div class="cal-ev ${e.tone}"><small>${e.time}</small><div>${e.title}</div></div>`).join('')}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    } else if (state.calView === 'month') {
+      const cells = Array.from({ length: 28 }, (_, i) => i + 1);
+      bodyHtml = `
+        <div class="gmonth-grid">
+          ${cells.map(d => {
+            const ev = d === 9 ? 'Mimari Tasarım' : d === 10 ? 'v2.1 Teslim' : d === 13 ? 'Tasarım Sunumu' : d === 17 ? 'Graf Bakımı' : '';
+            return `
+              <div class="gmcell ${d === 9 ? 'today' : ''}">
+                <span class="gmcell-num">${d} Ara</span>
+                ${ev ? `<span class="gm-pill">${ev}</span>` : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    } else {
+      bodyHtml = `
+        <div style="max-width:720px;margin:0 auto;display:flex;flex-direction:column;gap:8px">
+          ${state.events.map(e => `
+            <label class="gag-card">
+              <input type="checkbox" data-done-ev="${e.id}" ${e.done ? 'checked' : ''}>
+              <div style="flex:1"><b>${e.title}</b><div style="font:11px var(--mono);color:var(--mut)">${DAYS[e.day]} · ${e.time}</div></div>
+              <span class="pill">${e.done ? 'Tamamlandı' : 'Planlı'}</span>
+            </label>
+          `).join('')}
+        </div>
+      `;
+    }
 
+    return `
+      <section class="cal-shell">
+        <div class="cal-head">
+          <button type="button" class="hb" id="calTodayBtn">Bugün</button>
+          <h2>9 Aralık 2026 · AgyCal</h2>
+          <div class="seg">
+            <button type="button" class="${state.calView === 'day' ? 'on' : ''}" data-cal-view="day">Gün</button>
+            <button type="button" class="${state.calView === 'week' ? 'on' : ''}" data-cal-view="week">Hafta</button>
+            <button type="button" class="${state.calView === 'month' ? 'on' : ''}" data-cal-view="month">Ay</button>
+            <button type="button" class="${state.calView === 'agenda' ? 'on' : ''}" data-cal-view="agenda">Ajanda</button>
+          </div>
+        </div>
+        <div class="cal-body">
+          ${bodyHtml}
           <form class="cal-add" id="calAddForm">
             <select id="calDaySel">
               ${DAYS.map((d, i) => `<option value="${i}" ${i === 2 ? 'selected' : ''}>${d}</option>`).join('')}
             </select>
-            <input id="calTimeIn" type="text" value="16:00" style="width:76px" aria-label="Saat">
+            <input id="calTimeIn" type="text" value="16:00–17:00" style="width:104px" aria-label="Saat">
             <input id="calTitleIn" type="text" placeholder="Yeni odak bloğu ekle (ör. Tasarım İnceleme)…" style="flex:1;min-width:200px">
             <button type="submit" class="hb pri">＋ Etkinlik Ekle</button>
           </form>
@@ -777,9 +885,10 @@
   }
 
   function renderQuadView() {
-    const fc = FLASHCARDS[state.cardIdx];
-    const todayEvs = state.events.filter(e => e.day <= 2).slice(0, 3);
+    const activeSrc = state.sources.filter(s => s.checked);
+    const todayEvs = state.events.filter(e => e.day === 2).slice(0, 3);
     const lastBot = [...state.messages].reverse().find(m => m.role === 'bot');
+    const pct = Math.round((state.pomoSec / Math.max(1, state.pomoTotal)) * 100);
     return `
       <section class="quad-grid">
         <div class="qpane">
@@ -792,18 +901,21 @@
         </div>
 
         <div class="qpane">
-          <div class="qhead"><span>📖 AgyStudy · Kaynak &amp; Kavram Kartı</span><button type="button" data-focus-mode="study">Büyüt ⤢</button></div>
+          <div class="qhead"><span>📖 AgyStudy · Kaynak Sohbeti &amp; Studio</span><button type="button" data-focus-mode="study">Büyüt ⤢</button></div>
           <div class="qbody">
-            <div class="fc-tag">${fc.cat}</div>
-            <p style="font-family:var(--serif);font-weight:600;margin:6px 0">${fc.q}</p>
-            <p style="color:var(--mut);margin:6px 0">⏱ Pomodoro: <b>${formatTime(state.pomoSec)}</b> · ${state.sources.filter(s => s.checked).length} aktif kaynak</p>
+            <div class="note-meta"><span class="pill accent">📚 ${activeSrc.length} kaynak bağlı</span><span class="pill">✦ Studio</span></div>
+            <p style="font-family:var(--serif);margin:6px 0">İşaretli kaynaklardan anlık özet, çalışma rehberi, kavram kartı ve zihin haritası üretilir.</p>
+            <div class="btn-row">${STUDIO_TILES.slice(0, 3).map(t => `<span class="pill">${t.icon} ${t.label}</span>`).join('')}</div>
           </div>
         </div>
 
         <div class="qpane">
-          <div class="qhead"><span>📅 AgyCal · Yaklaşan Bloklar</span><button type="button" data-focus-mode="plan">Büyüt ⤢</button></div>
-          <div class="qbody" style="display:flex;flex-direction:column;gap:6px">
-            ${todayEvs.map(e => `<div class="cal-ev ${e.tone}"><small>${DAYS[e.day]} · ${e.time}</small><div>${e.title}</div></div>`).join('')}
+          <div class="qhead"><span>📅 AgyCal · Günlük Odak &amp; Pomodoro</span><button type="button" data-focus-mode="plan">Büyüt ⤢</button></div>
+          <div class="qbody" style="display:flex;gap:10px;align-items:center">
+            <div class="gpomo-ring" style="--pp:${pct};width:68px;height:68px"><span style="width:56px;height:56px;font-size:13px">${formatTime(state.pomoSec)}</span></div>
+            <div style="flex:1;display:flex;flex-direction:column;gap:5px;min-width:0">
+              ${todayEvs.map(e => `<div class="cal-ev ${e.tone}" style="padding:5px 8px"><small>${e.time}</small><div>${e.title}</div></div>`).join('')}
+            </div>
           </div>
         </div>
 
@@ -888,24 +1000,60 @@
 
     if (state.mode === 'study') {
       stage.innerHTML = renderStudyView();
-      $('flashcardBox').addEventListener('click', () => { state.cardFlipped = !state.cardFlipped; renderMain(); });
-      $('fcPrev').addEventListener('click', () => { state.cardIdx = (state.cardIdx - 1 + FLASHCARDS.length) % FLASHCARDS.length; state.cardFlipped = false; renderMain(); });
-      $('fcNext').addEventListener('click', () => { state.cardIdx = (state.cardIdx + 1) % FLASHCARDS.length; state.cardFlipped = false; renderMain(); });
-      $('pomoToggle').addEventListener('click', togglePomo);
-      $('pomoReset').addEventListener('click', () => { stopPomo(); state.pomoSec = 25 * 60; renderMain(); });
+      $('studyOpenStudio').addEventListener('click', () => { state.rightOpen = true; state.rightTab = 'studio'; syncLayout(); renderRight(); });
+      $('studyClearBtn').addEventListener('click', () => {
+        state.studyMessages = [{ role: 'bot', html: '<p>Kaynak sohbeti temizlendi. Seçili kaynaklar hakkında yeni bir soru sorabilirsin.</p>' }];
+        renderMain();
+      });
+      const sendStudy = q => {
+        const cnt = state.sources.filter(s => s.checked).length;
+        state.studyMessages.push({ role: 'user', text: q });
+        state.studyMessages.push({
+          role: 'bot',
+          html: `<p><b>${cnt} seçili kaynak</b> taranarak yanıtlandı:</p><ul><li><b>Temel Bulgu:</b> Yerel-öncelikli depolama ve SQLite FTS5 grafı sayesinde arama milisaniyede tamamlanır.</li><li><b>Uygulama:</b> Sağdaki <b>✦ Studio</b> panelinden bu yanıtı rehbere veya kavram kartına dönüştürebilirsin.</li></ul>`
+        });
+        renderMain();
+      };
+      stage.querySelectorAll('[data-sprompt]').forEach(b => b.addEventListener('click', () => sendStudy(b.dataset.sprompt)));
+      $('studyForm').addEventListener('submit', ev => {
+        ev.preventDefault();
+        const text = $('studyInput').value.trim();
+        if (!text) return;
+        sendStudy(text);
+      });
       return;
     }
 
     if (state.mode === 'plan') {
       stage.innerHTML = renderCalView();
-      stage.querySelectorAll('[data-cal-view]').forEach(b => {
-        b.addEventListener('click', () => { state.calView = b.dataset.calView; renderMain(); });
+      $('calTodayBtn').addEventListener('click', () => { state.calView = 'day'; renderMain(); });
+      stage.querySelectorAll('[data-cal-view]').forEach(b => b.addEventListener('click', () => { state.calView = b.dataset.calView; renderMain(); }));
+      const pTog = $('pomoToggle');
+      if (pTog) pTog.addEventListener('click', togglePomo);
+      stage.querySelectorAll('[data-pomo-min]').forEach(b => {
+        b.addEventListener('click', () => {
+          stopPomo();
+          const mins = Number(b.dataset.pomoMin);
+          state.pomoTotal = mins * 60;
+          state.pomoSec = mins * 60;
+          state.pomoMode = mins === 5 ? '5 dk Mola' : `${mins} dk Odak`;
+          renderMain();
+        });
+      });
+      stage.querySelectorAll('[data-done-ev]').forEach(cb => {
+        cb.addEventListener('change', () => {
+          const evObj = state.events.find(x => x.id === Number(cb.dataset.doneEv));
+          if (evObj) evObj.done = cb.checked;
+          renderMain();
+        });
       });
       $('calAddForm').addEventListener('submit', ev => {
         ev.preventDefault();
         const title = $('calTitleIn').value.trim();
         if (!title) return;
-        state.events.push({ day: Number($('calDaySel').value), time: $('calTimeIn').value.trim() || '16:00', title, tone: 'blue' });
+        const timeStr = $('calTimeIn').value.trim() || '16:00–17:00';
+        const hour = parseInt(timeStr.slice(0, 2), 10) || 16;
+        state.events.push({ id: Date.now(), day: Number($('calDaySel').value), hour, time: timeStr, title, tone: 'blue', done: false });
         renderMain();
       });
       return;
@@ -997,26 +1145,25 @@
     if (state.rightTab === 'studio') {
       body.innerHTML = `
         <div class="card">
-          <h4>🎛 AgyStudy Studio</h4>
-          <p>Seçili kaynaklardan kart, özet veya odak zamanlayıcısı üret.</p>
-          <div class="btn-row" style="margin-top:8px">
-            <button type="button" class="hb pri" id="rOpenStudy">📖 AgyStudy Aç</button>
-            <button type="button" class="hb" id="rOpenCal">📅 AgyCal Aç</button>
+          <h4>✦ Studio · Oluştur</h4>
+          <p style="margin-bottom:8px">Seçili kaynaklardan tek tıkla çıktı üret:</p>
+          <div class="st-grid">
+            ${STUDIO_TILES.map(t => `<button type="button" class="st-tile" data-studio-gen="${t.id}"><span>${t.icon}</span><span>${t.label}</span></button>`).join('')}
           </div>
         </div>
         <div class="card">
-          <h4>Tema Önerisi</h4>
-          <p>Gündüz okuma için <b>Papirüs Sepya</b>, gece odak için <b>Obsidian</b> veya <b>Tokyo Night</b> dene.</p>
-          <div class="btn-row" style="margin-top:8px">
-            <button type="button" class="hb" data-quick-theme="sepia">Papirüs Sepya</button>
-            <button type="button" class="hb" data-quick-theme="obsidian">Obsidian</button>
-            <button type="button" class="hb" data-quick-theme="tokyo">Tokyo Night</button>
-          </div>
+          <h4>Studio Notları (${state.studioNotes.length})</h4>
+          ${state.studioNotes.map(n => `<div class="st-note"><b>${n.title}</b><p>${n.body}</p></div>`).join('')}
         </div>
       `;
-      $('rOpenStudy').addEventListener('click', () => openModeTab('study'));
-      $('rOpenCal').addEventListener('click', () => openModeTab('plan'));
-      body.querySelectorAll('[data-quick-theme]').forEach(b => b.addEventListener('click', () => applyTheme(b.dataset.quickTheme)));
+      body.querySelectorAll('[data-studio-gen]').forEach(b => {
+        b.addEventListener('click', () => {
+          const tile = STUDIO_TILES.find(t => t.id === b.dataset.studioGen);
+          if (!tile) return;
+          state.studioNotes.unshift({ title: `${tile.icon} ${tile.label}`, body: tile.out });
+          renderRight();
+        });
+      });
       return;
     }
 
@@ -1152,7 +1299,7 @@
     $('newNoteQuickBtn').addEventListener('click', () => openNoteTab('hizli-fikirler'));
     $('quadPill').addEventListener('click', () => openModeTab('quad'));
     $('memBtn').addEventListener('click', () => { state.rightOpen = true; state.rightTab = 'graph'; syncLayout(); renderRight(); });
-    $('playBtn').addEventListener('click', () => { openModeTab('study'); togglePomo(); });
+    $('playBtn').addEventListener('click', () => { openModeTab('plan'); togglePomo(); });
 
     $('leftTog').addEventListener('click', () => { state.leftOpen = !state.leftOpen; syncLayout(); });
     $('rightTog').addEventListener('click', () => { state.rightOpen = !state.rightOpen; syncLayout(); });
