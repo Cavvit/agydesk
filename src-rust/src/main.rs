@@ -5289,7 +5289,7 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>) {
                         providers::kill_all_procs();
                     }
                     drop(webview_opt.take());
-                    media::shutdown();
+                    media::shutdown(!is_detached);
                     std::thread::spawn(|| {
                         std::thread::sleep(Duration::from_millis(300));
                         std::process::exit(0);
@@ -5380,7 +5380,7 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>) {
                     providers::kill_all_procs();
                 }
                 drop(webview_opt.take());
-                media::shutdown();
+                media::shutdown(!is_detached);
                 std::thread::spawn(|| {
                     std::thread::sleep(Duration::from_millis(300));
                     std::process::exit(0);
@@ -5397,7 +5397,7 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>) {
                     providers::kill_all_procs();
                 }
                 drop(webview_opt.take());
-                media::shutdown();
+                media::shutdown(!is_detached);
                 std::process::exit(0);
             }
             _ => {}

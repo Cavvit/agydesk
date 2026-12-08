@@ -394,6 +394,18 @@ public static class AudioVolHelper {
         }
     }
 
+    public static bool ClearAllAppOutputs() {
+        var fac = GetPolicyFactory();
+        if (fac == null) return false;
+        try {
+            return fac.ClearAllPersistedApplicationDefaultEndpoints() == 0;
+        } catch {
+            return false;
+        } finally {
+            ReleaseAll(fac, null, null);
+        }
+    }
+
     public static string GetAppOutput(string appId, string platform) {
         string procName = WinTitleHelper.ExpectedProcName(appId, platform);
         if (string.IsNullOrWhiteSpace(procName)) return "";
@@ -736,6 +748,22 @@ function Get-AudioVol($deviceId = $null) {
     return @{ volume = $null; muted = $false }
 }
 
+$script:RoutedApps = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+
+function Invoke-ResetAppOutputs($force = $false) {
+    $count = $script:RoutedApps.Count
+    if ($count -eq 0 -and -not $force) {
+        return [ordered]@{ ok = $true; cleared = 0 }
+    }
+    foreach ($a in @($script:RoutedApps)) {
+        try { [void][AudioVolHelper]::SetAppOutput($a, '', '') } catch {}
+    }
+    $clearedAll = $false
+    try { $clearedAll = [AudioVolHelper]::ClearAllAppOutputs() } catch {}
+    $script:RoutedApps.Clear()
+    return [ordered]@{ ok = $true; cleared = $count; all = $clearedAll }
+}
+
 function Invoke-MediaCmd($action, $targetApp, $positionMs, $deviceId = $null) {
     if ($action -eq 'audio_output') {
         $ok = $false
@@ -744,8 +772,13 @@ function Invoke-MediaCmd($action, $targetApp, $positionMs, $deviceId = $null) {
     }
     if ($action -eq 'app_audio_output') {
         $ok = $false
-        try { $ok = [AudioVolHelper]::SetAppOutput(($targetApp + '').Trim(), '', ($deviceId + '').Trim()) } catch {}
-        if ($ok) { return [ordered]@{ ok = $true; handled = $true; app = $targetApp; device_id = $deviceId } }
+        $appKey = ($targetApp + '').Trim()
+        $devKey = ($deviceId + '').Trim()
+        try { $ok = [AudioVolHelper]::SetAppOutput($appKey, '', $devKey) } catch {}
+        if ($ok) {
+            if ($devKey) { [void]$script:RoutedApps.Add($appKey) } else { [void]$script:RoutedApps.Remove($appKey) }
+            return [ordered]@{ ok = $true; handled = $true; app = $targetApp; device_id = $deviceId }
+        }
         return [ordered]@{ ok = $false; handled = $false; error = 'Uygulama ses çıkışı değiştirilemedi (aktif ses oturumu bulunamadı)' }
     }
     $sessions = $mgr.GetSessions()
@@ -865,6 +898,8 @@ while ($true) {
             $out = Invoke-MediaOpen $req.app $req.title $req.platform
         } elseif ($req.op -eq 'volume') {
             $out = Invoke-VolumeCmd $req.volume $req.muted $req.toggle_mute $req.device_id
+        } elseif ($req.op -eq 'reset_app_outputs') {
+            $out = Invoke-ResetAppOutputs ([bool]$req.force)
         } else {
             $out = [ordered]@{ ok = $false; error = 'Bilinmeyen op' }
         }

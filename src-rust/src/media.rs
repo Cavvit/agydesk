@@ -134,8 +134,18 @@ pub fn set_volume(volume: Option<i64>, muted: Option<bool>, toggle_mute: bool, d
     rpc(&payload)
 }
 
-pub fn shutdown() {
+pub fn shutdown(reset_audio: bool) {
     if let Ok(mut guard) = WORKER.try_lock() {
+        if reset_audio {
+            if let Some(w) = guard.as_mut() {
+                if matches!(w.child.try_wait(), Ok(None)) {
+                    let _ = w.stdin.write_all(b"{\"op\":\"reset_app_outputs\"}\n");
+                    let _ = w.stdin.flush();
+                    let mut resp = String::new();
+                    let _ = w.stdout.read_line(&mut resp);
+                }
+            }
+        }
         *guard = None;
     }
 }

@@ -86,6 +86,16 @@ body[data-theme="mono-dark"]{ /* Saf Siyah-Beyaz */
   --bg:#000000; --bg2:#0b0b0b; --bg3:#161616; --line:#2a2a2a; --txt:#f2f2f2; --mut:#a3a3a3;
   --cu:#ffffff; --cu-d:#ffffff1c; --on-cu:#000000; --ok:#d4d4d4; --err:#ff8a80; --blue:#a6c8ff; --gblue:#8ab4f8;
 }
+body[data-theme="crimson"]{ /* Kızıl Obsidyen / Derin Siyah & Kan Kızılı */
+  color-scheme:dark;
+  --bg:#070505; --bg2:#0f0a0a; --bg3:#191010; --line:#341818; --txt:#ede2d8; --mut:#9e8680;
+  --cu:#c8191e; --cu-d:#c8191e28; --on-cu:#f5ede6; --ok:#6cb882; --err:#ff3b3f; --blue:#7ab8f5; --gblue:#5a9cf5;
+}
+body[data-theme="ergo-crimson"]{ /* Crimson Dusk / Koyu Antrasit & Keskin Kızıl */
+  color-scheme:dark;
+  --bg:#0b090a; --bg2:#120e10; --bg3:#1b1417; --line:#2d2025; --txt:#f0e8ea; --mut:#9e8a90;
+  --cu:#dc2638; --cu-d:#dc263826; --on-cu:#ffffff; --ok:#6bbf8a; --err:#ff5c6c; --blue:#7ab8ff; --gblue:#5b9cf6;
+}
 body[data-theme="mono-light"]{ /* Saf Beyaz-Siyah */
   color-scheme:light;
   --bg:#ffffff; --bg2:#f6f6f6; --bg3:#ececec; --line:#d4d4d4; --txt:#0a0a0a; --mut:#555555;
@@ -156,6 +166,14 @@ body[data-display="vg"][data-theme="mono-dark"]{
   --bg:#0a0a0a; --bg2:#131313; --bg3:#1d1d1d; --line:#303030; --txt:#e4e4e4; --mut:#9c9c9c;
   --cu:#ebebeb; --cu-d:#ebebeb1e; --on-cu:#0a0a0a; --ok:#cccccc; --err:#e6857c; --blue:#99bde6; --gblue:#85ade0;
 }
+body[data-display="vg"][data-theme="crimson"]{
+  --bg:#0c0909; --bg2:#140e0e; --bg3:#1e1414; --line:#3a1d1d; --txt:#e4d9cf; --mut:#9d8781;
+  --cu:#c42429; --cu-d:#c424292a; --on-cu:#f2eae3; --ok:#6db281; --err:#f0484c; --blue:#7ab3eb; --gblue:#5e97eb;
+}
+body[data-display="vg"][data-theme="ergo-crimson"]{
+  --bg:#0f0c0d; --bg2:#161113; --bg3:#20181b; --line:#33242a; --txt:#e6dee0; --mut:#9d8b91;
+  --cu:#d43242; --cu-d:#d4324228; --on-cu:#ffffff; --ok:#6db588; --err:#f06070; --blue:#7ab4eb; --gblue:#5f98eb;
+}
 body[data-display="vg"][data-theme="mono-light"]{
   --bg:#f5f5f5; --bg2:#ececec; --bg3:#e0e0e0; --line:#c4c4c4; --txt:#111111; --mut:#525252;
   --cu:#111111; --cu-d:#11111114; --on-cu:#f5f5f5; --ok:#222222; --err:#a6261e; --blue:#0a5ec2; --gblue:#0b52bd;
@@ -177,7 +195,7 @@ body[data-theme-cat="light"] .acal-tab-pill.pomo{color:#188038;background:#18803
 select option{background:var(--bg2);color:var(--txt)}
 .doc a,.msg a,.rview-docx a{color:var(--blue)}
 *{box-sizing:border-box;margin:0;padding:0}
-html,body{height:100%;background:var(--bg);color:var(--txt);font:14px/1.55 var(--sans);overflow:hidden}
+html,body{height:100%;background:var(--bg);color:var(--txt);font:14px/1.55 var(--sans);overflow:clip}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .app{display:grid;height:100vh;grid-template-columns:var(--rail) var(--left) 1fr var(--right);grid-template-rows:40px 1fr;transition:grid-template-columns .24s cubic-bezier(.22,1,.36,1)}
 .app.resizing,.app.resizing .left .pane-in,.app.resizing .right .pane-in{transition:none!important;user-select:none!important}
@@ -1071,7 +1089,7 @@ canvas{width:100%;background:var(--bg);border:1px solid var(--line);border-radiu
 .guard-banner .gb-bar>i.urg{background:#ef4444}
 .appr-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
 .uring{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;cursor:pointer;margin-top:6px;position:relative}
-.uring::before{content:"";position:absolute;inset:0;border-radius:50%;background:conic-gradient(var(--cu) calc(var(--p)*1%),var(--bg3) 0)}
+.uring::before{content:"";position:absolute;inset:0;border-radius:50%;background:conic-gradient(var(--bg) 0deg 2deg,var(--gblue,var(--blue)) 2deg calc(2deg + var(--pg,100)*1.76deg),var(--bg3) calc(2deg + var(--pg,100)*1.76deg) 178deg,var(--bg) 178deg 182deg,var(--bg3) 182deg calc(358deg - var(--pc,100)*1.76deg),var(--cu) calc(358deg - var(--pc,100)*1.76deg) 358deg,var(--bg) 358deg 360deg)}
 .uring::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--bg)}
 .uring span{position:relative;z-index:1;font:600 10px var(--mono);color:var(--txt)}
 .rail-pomo{display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer;padding:4px 3px;border-radius:10px;margin-top:4px;transition:background .14s ease}

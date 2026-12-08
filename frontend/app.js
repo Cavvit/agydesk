@@ -5024,14 +5024,15 @@ function switchAiSession(id,opts={}){
   if(isSavedAiSession(id)){ aiMeta.lastActive=id; saveAiMeta(); }
 }
 function newSession(opts={}){
-  if(!opts.newTab&&isAI(active)&&ai[active]&&!hasChatActivity(ai[active])&&!ai[active].running&&!ai[active].pending){
+  const useNewTab=opts.newTab!==false;
+  if(!useNewTab&&isAI(active)&&ai[active]&&!hasChatActivity(ai[active])&&!ai[active].running&&!ai[active].pending){
     const inp=$('#aiInput');
     if(inp) inp.focus();
     toast('Zaten yeni bir sohbettesin');
     return;
   }
   const id=createFreshAiDraft();
-  switchAiSession(id,opts);
+  switchAiSession(id,{...opts,newTab:useNewTab});
   if(aiNoLeft) peekAiLeftDrawer();
   requestAnimationFrame(()=>{ const inp=$('#aiInput'); if(inp) inp.focus(); });
 }
@@ -14325,7 +14326,7 @@ function togglePane(side){
     }else if(curMode!=='study'&&!$('#rb-ai.on')){
       rtab('ai');
     }
-    requestAnimationFrame(()=>{ const inp=$('#chatIn'); if(inp&&$('#rb-ai.on')) inp.focus(); });
+    requestAnimationFrame(()=>{ const inp=$('#chatIn'); if(inp&&$('#rb-ai.on')) inp.focus({preventScroll:true}); });
   }
 }
 function toggleAllTreeFolders(){
@@ -14640,7 +14641,7 @@ function setMode(m){
   layoutMode(m);
   if(m==='kasalar')openPage('kasalar');
   if(m==='plan')openPage('cal');
-  if(m==='ai'){const cur=isAI(active)?active:ensureWindowAiSession(); openPage(cur);}
+  if(m==='ai'){ newSession({newTab:true}); }
   if(m==='study') openPage('studychat');
   else if(m==='write'&&(isAI(active)||active==='kasalar')){
     const o=openTabs.find(x=>!isAI(x)&&x!=='kasalar')||firstVaultTab();
@@ -15085,8 +15086,32 @@ function quotaRows(){
 function renderUsage(){
   const cloud=[]; const seenGroups=new Set();
   quota.forEach(q=>{ if(q.u!==null){ const gk=q.group||q.n; if(!seenGroups.has(gk)){ seenGroups.add(gk); cloud.push(q); } } });
-  const left=cloud.length?Math.round(cloud.reduce((a,q)=>a+(100-q.u),0)/cloud.length):100;
-  $('#uring').style.setProperty('--p',left); $('#uringTxt').textContent=left+'%';
+  const gem=[], cld=[], oth=[];
+  cloud.forEach(q=>{
+    const rem=Math.max(0,Math.min(100,100-q.u));
+    const hay=((q.group||'')+' '+(q.n||'')+' '+(q.models||'')).toLowerCase();
+    if(hay.includes('gemini')) gem.push(rem);
+    else if(hay.includes('claude')) cld.push(rem);
+    else oth.push(rem);
+  });
+  const avg=arr=>arr.reduce((a,v)=>a+v,0)/arr.length;
+  let wSum=0, wTot=0;
+  const gemRem=gem.length?avg(gem):null;
+  const cldRem=cld.length?avg(cld):null;
+  if(gemRem!==null){ wSum+=gemRem*5; wTot+=5; }
+  if(cldRem!==null){ wSum+=cldRem*1; wTot+=1; }
+  oth.forEach(v=>{ wSum+=v; wTot+=1; });
+  const left=wTot?Math.round(wSum/wTot):100;
+  const pg=Math.round(gemRem!==null?gemRem:left);
+  const pc=Math.round(cldRem!==null?cldRem:left);
+  const ring=$('#uring');
+  ring.style.setProperty('--p',left);
+  ring.style.setProperty('--pg',pg);
+  ring.style.setProperty('--pc',pc);
+  ring.title=(gemRem!==null||cldRem!==null)
+    ? `AI kullanım & kalan haklar · Genel: %${left} (Gemini 5×: %${pg} · Claude 1×: %${pc})`
+    : 'AI kullanım & kalan haklar';
+  $('#uringTxt').textContent=left+'%';
   const liveTag=quota.some(q=>q.source==='agy_cli')?' <span class="chip c" style="font-size:9.5px;padding:1px 5px;text-transform:none">agy /usage</span>':'';
   $('#upop').innerHTML=`<h4><span>AI kullanımı${liveTag}</span><button class="urefresh" id="urefresh" title="agy /usage ile kotaları yenile" onclick="refreshQuota(event)">⟳ Yenile</button></h4>${quotaRows()}
    <div style="font:11px var(--mono);color:var(--mut);border-top:1px solid var(--line);padding-top:8px">Kota havuzları doğrudan <code>agy -p "/usage"</code> üzerinden otomatik okunur ve 5 dk'da bir kendini günceller.</div>`;
@@ -15112,6 +15137,8 @@ const THEMES = [
   { id: 'cyberpunk',     name: 'Cyberpunk Neon',    desc: 'Canlı pembe & mor kontrast',         dot: '#f72585', cat: 'dark' },
   { id: 'ergo-rose',     name: 'Rosé Dusk',         desc: 'Derin mürdüm & krem gece',           dot: '#d9919b', cat: 'dark' },
   { id: 'mono-dark',     name: 'Saf Siyah-Beyaz',   desc: 'Sade, Obsidian & NotebookLM tarzı',  dot: '#000000', cat: 'dark' },
+  { id: 'crimson',       name: 'Kızıl Obsidyen',    desc: 'Derin siyah & kan kızılı vurgu',     dot: '#c8191e', cat: 'dark' },
+  { id: 'ergo-crimson',  name: 'Crimson Dusk',      desc: 'Koyu antrasit & keskin kızıl',       dot: '#dc2638', cat: 'dark' },
   { id: 'sepia',         name: 'Papirüs Sepya',     desc: 'Sıcak parşömen gündüz modu',         dot: '#824f1a', cat: 'light' },
   { id: 'ergo-sage',     name: 'Sage Mist',         desc: 'Yumuşak adaçayı · Ofis dengesi',     dot: '#2f664d', cat: 'light' },
   { id: 'ergo-nordday',  name: 'Nordic Daylight',   desc: 'Serin mavi-gri · Yüksek netlik',     dot: '#2e6094', cat: 'light' },
@@ -15129,6 +15156,7 @@ const THEME_CARDS = [
   { key: 'tokyo',     cat: 'dark',  primary: 'tokyo' },
   { key: 'cyberpunk', cat: 'dark',  primary: 'cyberpunk', alt: 'ergo-rose' },
   { key: 'mono-dark', cat: 'dark',  primary: 'mono-dark' },
+  { key: 'crimson',   cat: 'dark',  primary: 'crimson',   alt: 'ergo-crimson' },
   { key: 'sepia',     cat: 'light', primary: 'sepia' },
   { key: 'sage',      cat: 'light', primary: 'ergo-sage' },
   { key: 'nordday',   cat: 'light', primary: 'ergo-nordday' },
@@ -15148,7 +15176,7 @@ function normalizeThemeId(id) {
 }
 
 let themeCardChoices = (() => {
-  const def = { forest: 'forest', gruvbox: 'gruvbox', cyberpunk: 'cyberpunk', eink: 'eink' };
+  const def = { forest: 'forest', gruvbox: 'gruvbox', cyberpunk: 'cyberpunk', crimson: 'crimson', eink: 'eink' };
   try {
     const raw = JSON.parse(localStorage.getItem('agydesk_theme_alts') || '{}');
     if (raw && typeof raw === 'object') {
@@ -15824,14 +15852,24 @@ function renderFontPop(){
     <div class="frow" style="margin-top:6px"><span>Tam genişlik</span><button class="fsw ${fullW?'on':''}" onclick="toggleFullW()" title="Not sayfasını tüm genişliğe yay"></button></div>
     <div style="font:11px var(--mono);color:var(--mut)">Kısayol: Ctrl + / Ctrl − / Ctrl 0</div>`;
 }
+function openFontPop(){
+  const pop=$('#fpop');
+  if(!pop) return;
+  $('#tpop')?.classList.remove('show');
+  $('#mpop')?.classList.remove('show');
+  $('#ppop')?.classList.remove('show');
+  renderFontPop();
+  pop.classList.toggle('show');
+}
 function initTextPrefs(){
   applyTextPrefs(false);
   initMainResizeAnchor();
   const b=$('#fontBtn');
-  if(b) b.onclick=e=>{e.stopPropagation();$('#tpop')?.classList.remove('show');$('#mpop')?.classList.remove('show');$('#ppop')?.classList.remove('show');renderFontPop();$('#fpop').classList.toggle('show');};
+  if(b) b.onclick=e=>{e.stopPropagation();openFontPop();};
   const fp=$('#fpop'); if(fp) fp.addEventListener('click',e=>e.stopPropagation());
-  document.addEventListener('click',e=>{ if(!e.target.closest('#fontBtn')) $('#fpop')?.classList.remove('show'); });
+  document.addEventListener('click',e=>{ if(!e.target.closest('#fpop')&&!e.target.closest('#fontBtn')&&!e.target.closest('#readerFontBtn')) $('#fpop')?.classList.remove('show'); });
   document.addEventListener('keydown',e=>{
+    if(e.key==='Escape') $('#fpop')?.classList.remove('show');
     if(!(e.ctrlKey||e.metaKey)||e.altKey) return;
     if(e.key==='+'||e.key==='='){e.preventDefault();stepTz(1);}
     else if(e.key==='-'||e.key==='_'){e.preventDefault();stepTz(-1);}
@@ -16649,20 +16687,20 @@ async function setAudioOutput(deviceId){
   setTimeout(refreshMediaNow,220);
 }
 async function setAppAudioOutput(deviceId){
-  if(!deviceId) return;
   const app=mediaState.targetApp||'';
   if(mediaState.source!=='pc'||!app) return;
+  const devId=deviceId||'';
   try{
     const r=await fetch('/api/media/cmd',{
       method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({action:'app_audio_output',app,device_id:deviceId})
+      body:JSON.stringify({action:'app_audio_output',app,device_id:devId})
     });
     if(!r.ok){
       const d=await r.json().catch(()=>({}));
       toast(d.error||'Uygulama ses çıkışı değiştirilemedi');
     }else{
-      const dev=(pcVol.outputs||[]).find(o=>o.id===deviceId);
-      toast(`${mediaState.platformLabel||'Uygulama'} → ${dev?dev.name:'Seçili çıkış'}`);
+      const dev=devId?(pcVol.outputs||[]).find(o=>o.id===devId):null;
+      toast(`${mediaState.platformLabel||'Uygulama'} → ${dev?dev.name:'Windows varsayılanı'}`);
     }
   }catch{
     toast('Uygulama ses çıkışı değiştirilemedi');
@@ -16932,11 +16970,14 @@ function patchPortVolState(deviceId,lvl,muted){
 }
 function selectMediaPort(deviceId,rerender=true,routeApp=true){
   if(!deviceId) return;
-  mediaPortByApp[mediaPortKey()]=deviceId;
+  const dev=(pcVol.outputs||[]).find(o=>o.id===deviceId);
+  const isDef=Boolean(dev&&dev.is_default);
+  if(isDef) delete mediaPortByApp[mediaPortKey()];
+  else mediaPortByApp[mediaPortKey()]=deviceId;
   try{localStorage.setItem('agydesk_media_ports',JSON.stringify(mediaPortByApp));}catch{}
   if(routeApp&&mediaState.source==='pc'&&mediaState.targetApp){
-    mediaState.appOutputId=deviceId;
-    setAppAudioOutput(deviceId);
+    mediaState.appOutputId=isDef?'':deviceId;
+    setAppAudioOutput(isDef?'':deviceId);
   }
   syncMediaVolDom();
   if(rerender){

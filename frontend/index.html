@@ -34,7 +34,7 @@
       <div class="rail-pomo-ring"><span id="railPomoMin">25m</span></div>
       <small id="railPomoTime">25:00</small>
     </div>
-    <div class="uring" id="uring" style="--p:100" title="AI kullanım & kalan haklar"><span id="uringTxt">100%</span></div>
+    <div class="uring" id="uring" style="--p:100;--pg:100;--pc:100" title="AI kullanım & kalan haklar"><span id="uringTxt">100%</span></div>
   </nav>
   <div class="upop" id="upop"></div>
   <div class="tpop" id="tpop"></div>
@@ -113,7 +113,7 @@
     <div class="reader-tools">
       <button type="button" class="pbtn" onclick="openExternalMdFile()" title="Harici dosya aç (.md, .pdf, .html, görsel · Ctrl+O)">📂</button>
       <button type="button" class="pbtn" id="readerThemeBtn" onclick="event.stopPropagation();openThemePop()" title="Tema değiştir">🎨</button>
-      <button type="button" class="pbtn" onclick="document.getElementById('fontBtn')?.click()" title="Yazı tipi ve boyutu (Ctrl +/−)" style="font:600 12px var(--sans)">Aa</button>
+      <button type="button" class="pbtn" id="readerFontBtn" onclick="event.stopPropagation();openFontPop()" title="Yazı tipi ve boyutu (Ctrl +/−)" style="font:600 12px var(--sans)">Aa</button>
     </div>
     <div class="win-ctrls">
       <button class="win-btn" onclick="winAct('min')" title="Simge durumuna küçült" aria-label="Simge durumuna küçült"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 5h8" stroke="currentColor" stroke-width="1.2"/></svg></button>
