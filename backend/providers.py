@@ -162,8 +162,10 @@ def run_agy_login_sync() -> None:
 
 
 def _mode_flags(mode: str) -> list[str]:
-    if mode in ("r", "y"):
+    if mode == "r":
         return ["--dangerously-skip-permissions"]
+    if mode == "y":
+        return ["--mode", "auto"]
     return ["--mode", "accept-edits"]
 
 

@@ -17,10 +17,9 @@ pip install -r requirements.txt
 
 ### Adım 2: Antigravity CLI (`agy`) Kurulumu ve Giriş
 AgyDesk, harici API anahtarı yerine doğrudan yerel **Antigravity CLI (`agy`)** altyapısını kullanır.
-1. `agy` kurulu değilse terminalde kur:
+1. `agy` kurulu değilse resmi Google Antigravity yükleyicisini PowerShell'de çalıştır *(Not: npm üzerindeki üçüncü parti `antigravity-cli` placeholder paketini **kullanma**)*:
    ```powershell
-   npm install -g antigravity-cli
-   # veya winget / pip dağıtımınız üzerinden
+   irm https://antigravity.google/cli/install.ps1 | iex
    ```
 2. Hesabınla oturum aç:
    ```powershell

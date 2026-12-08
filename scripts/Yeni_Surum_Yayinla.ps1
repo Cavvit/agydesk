@@ -31,18 +31,22 @@ if ($cargoNew -ne $cargoRaw) {
     Write-Host "[1/4] Cargo.toml zaten $Version" -ForegroundColor Yellow
 }
 
-# 2. Release build
+# 2. Release build (AgyDesk + agydesk-guard + agydesk-mem)
 if (-not $SkipBuild) {
     $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
-    Write-Host "[2/4] Rust release derleniyor..." -ForegroundColor Cyan
-    & cargo build --manifest-path $CargoToml --release --bin AgyDesk
+    Write-Host "[2/4] Rust release derleniyor (AgyDesk, agydesk-guard, agydesk-mem)..." -ForegroundColor Cyan
+    & cargo build --manifest-path $CargoToml --release --bin AgyDesk --bin agydesk-guard --bin agydesk-mem
     if ($LASTEXITCODE -ne 0) { throw "Cargo build basarisiz oldu!" }
 } else {
     Write-Host "[2/4] Build atlandi (-SkipBuild)" -ForegroundColor Yellow
 }
 
 $BuiltExe = Join-Path $RepoRoot "src-rust\target\release\AgyDesk.exe"
+$BuiltGuardExe = Join-Path $RepoRoot "src-rust\target\release\agydesk-guard.exe"
+$BuiltMemExe = Join-Path $RepoRoot "src-rust\target\release\agydesk-mem.exe"
 if (-not (Test-Path $BuiltExe)) { throw "Bulunamadi: $BuiltExe" }
+if (-not (Test-Path $BuiltGuardExe)) { throw "Bulunamadi: $BuiltGuardExe" }
+if (-not (Test-Path $BuiltMemExe)) { throw "Bulunamadi: $BuiltMemExe" }
 
 # 3. Temiz dagitim ZIP paketi olustur (kisisel notes/ ve agydesk.db haric)
 $DistDir = Join-Path $RepoRoot "dist"
@@ -54,6 +58,8 @@ if (Test-Path $ZipPath) { Remove-Item $ZipPath -Force }
 New-Item -ItemType Directory -Path $StageDir -Force | Out-Null
 
 Copy-Item $BuiltExe (Join-Path $StageDir "AgyDesk.exe")
+Copy-Item $BuiltGuardExe (Join-Path $StageDir "agydesk-guard.exe")
+Copy-Item $BuiltMemExe (Join-Path $StageDir "agydesk-mem.exe")
 $DllPath = Join-Path $RepoRoot "WebView2Loader.dll"
 if (Test-Path $DllPath) { Copy-Item $DllPath (Join-Path $StageDir "WebView2Loader.dll") }
 Copy-Item (Join-Path $RepoRoot "README.md") (Join-Path $StageDir "README.md")

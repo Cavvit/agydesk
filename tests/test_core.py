@@ -53,8 +53,8 @@ def test_route_light_local():
     assert router.route("dersi özetle", None, low).provider == "local"
 
 
-def test_route_math_opus():
-    assert router.route("bu integrali ispat et", None, low).provider == "claude-opus"
+def test_route_math_neon():
+    assert router.route("bu integrali ispat et", None, low).provider == "gemini-neon"
 
 
 def test_route_code_sonnet():
@@ -122,7 +122,7 @@ def test_route_argon():
 def test_agy_mode_flags():
     from backend import providers
     assert providers._mode_flags("r") == ["--dangerously-skip-permissions"]
-    assert providers._mode_flags("y") == ["--dangerously-skip-permissions"]
+    assert providers._mode_flags("y") == ["--mode", "auto"]
     assert providers._mode_flags("g") == ["--mode", "accept-edits"]
 
 

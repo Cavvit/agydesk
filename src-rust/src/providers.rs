@@ -369,10 +369,14 @@ fn spawn_warm_proc(
 
     if restricted {
         // Hard security boundary is enforced by PreToolUse hook (agydesk-guard.exe, matcher="*").
-        // Use --dangerously-skip-permissions so whitelisted tools (incl. sandboxed PDF export)
-        // execute without headless print-mode interactive approval cancellation.
+        // Fail-closed: only pass --dangerously-skip-permissions when the guard binary exists
+        // and `<VAULT_DIR>/.agents/hooks.json` is verified on disk.
         let study = is_study_session(session);
-        cmd.arg("--dangerously-skip-permissions");
+        if crate::vault_guard::ensure_vault_guard_installed().is_ok() {
+            cmd.arg("--dangerously-skip-permissions");
+        } else {
+            cmd.args(["--mode", "accept-edits"]);
+        }
         cmd.env("AGYDESK_SCOPE", if study { "study" } else { "restricted" });
         cmd.env("AGYDESK_SESSION", session);
         cmd.env("AGYDESK_API_URL", "http://127.0.0.1:8780");
@@ -394,10 +398,16 @@ fn spawn_warm_proc(
         }
         cmd.current_dir(&*VAULT_DIR);
     } else {
-        if mode == "r" || mode == "y" {
-            cmd.arg("--dangerously-skip-permissions");
-        } else {
-            cmd.args(["--mode", "accept-edits"]);
+        match mode {
+            "r" => {
+                cmd.arg("--dangerously-skip-permissions");
+            }
+            "y" => {
+                cmd.args(["--mode", "auto"]);
+            }
+            _ => {
+                cmd.args(["--mode", "accept-edits"]);
+            }
         }
         cmd.env("AGYDESK_SCOPE", "full");
         if *VAULT_DIR != *CLI_WORKSPACE && VAULT_DIR.exists() {

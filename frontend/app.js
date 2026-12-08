@@ -829,11 +829,11 @@ function mdToHtml(md,base){
     return `@@CODE_${codeBlocks.push(tag)-1}@@`;
   };
   s=s.replace(/```sema[ \t]+([\w-]+)[^\n]*\n([\s\S]*?)```/g,(_,n)=>{
-    const i=codeBlocks.push(wrapWindow(`<div class="sema">${semaSvg(n)}</div>`,'Devre Şeması · '+n,false))-1;
+    const i=codeBlocks.push(wrapWindow(`<div class="sema">${semaSvg(n)}</div>`,'Devre Şeması · '+escHtml(n),false))-1;
     return `@@CODE_${i}@@`;
   });
   s=s.replace(/```mermaid\n([\s\S]*?)```/g,(_,c)=>{
-    const i=codeBlocks.push(wrapWindow(`<div class="mermaid" style="background:var(--bg);padding:14px;border-radius:10px;border:1px solid var(--line)">${c.trim()}</div>`,'Akış / Blok Diyagramı · Mermaid',false))-1;
+    const i=codeBlocks.push(wrapWindow(`<div class="mermaid" style="background:var(--bg);padding:14px;border-radius:10px;border:1px solid var(--line)">${escHtml(c.trim())}</div>`,'Akış / Blok Diyagramı · Mermaid',false))-1;
     return `@@CODE_${i}@@`;
   });
   s=s.replace(/```(\w*)\n([\s\S]*?)```/g,(_,l,c)=>{
@@ -945,7 +945,7 @@ function mdToHtml(md,base){
     if(window.katex){
       try{return katex.renderToString(b.m,{displayMode:b.d,throwOnError:false,macros:KATEX_MACROS});}catch(e){}
     }
-    return b.d?`<div class="math">${b.m}</div>`:`<code style="color:var(--cu)">${b.m}</code>`;
+    return b.d?`<div class="math">${escHtml(b.m)}</div>`:`<code style="color:var(--cu)">${escHtml(b.m)}</code>`;
   });
   out=out.replace(/@@CODE_(\d+)@@/g,(_,i)=>codeBlocks[+i]);
   return out;
@@ -5705,7 +5705,7 @@ function printChatMsg(sessId,idx){
   const doc=frame.contentDocument||frame.contentWindow.document;
   doc.open();
   doc.write(`<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8"><title>AgyDesk Çıktısı</title>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<link rel="stylesheet" href="/vendor/katex/katex.min.css">
 <style>@page{size:A4 portrait;margin:14mm}body{font:11pt/1.55 'Instrument Sans',system-ui,sans-serif;color:#111;background:#fff;margin:0}h1,h2,h3{margin:12px 0 6px;break-after:avoid}pre{background:#f5f5f5;border:1px solid #ddd;padding:10px;border-radius:6px;white-space:pre-wrap;font:9.5pt/1.45 Consolas,monospace}table{width:100%;border-collapse:collapse;margin:8px 0}th,td{border:1px solid #ccc;padding:5px 7px;text-align:left}th{background:#f2f2f2}blockquote{border-left:3px solid #888;margin:8px 0;padding:4px 10px;color:#333}</style>
 </head><body>${d.innerHTML}</body></html>`);
   doc.close();
@@ -6496,7 +6496,7 @@ function runMermaid(sel,force=false,onDone=null){
   if(!todo.length)return;
   try{
     if(_lastMermaidTheme!==mTheme){
-      mermaid.initialize({startOnLoad:false,theme:mTheme});
+      mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:mTheme});
       _lastMermaidTheme=mTheme;
     }
     const p=mermaid.run({nodes:todo});

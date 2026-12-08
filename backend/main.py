@@ -481,7 +481,18 @@ async def raw_file(rel: str):
         p = vault._safe_path(rel)
         if not p.exists():
             raise HTTPException(404, "Dosya bulunamadı")
-        return FileResponse(p)
+        resp = FileResponse(p)
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        ext = p.suffix.lower().lstrip(".")
+        if ext in ("html", "htm", "xhtml", "xml", "mhtml"):
+            resp.headers["Content-Security-Policy"] = (
+                "sandbox allow-scripts; default-src 'unsafe-inline' data: blob:; connect-src 'none'"
+            )
+        elif ext in ("svg", "svgz", "js", "mjs", "cjs"):
+            resp.headers["Content-Security-Policy"] = (
+                "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:"
+            )
+        return resp
     except HTTPException:
         raise
     except Exception as e:
@@ -896,7 +907,12 @@ async def _no_cache(request: Request, call_next):
         # no-cache: ETag ile dogrula (degismediyse 304), her seferinde 570 KB indirme yok
         resp.headers["Cache-Control"] = "no-cache"
         resp.headers["X-Frame-Options"] = "DENY"
-        resp.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+        resp.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+            "font-src 'self' data:; img-src 'self' data: blob: https: http:; media-src 'self' data: blob: https: http:; "
+            "connect-src 'self' https://accounts.spotify.com https://api.spotify.com; object-src 'none'; "
+            "base-uri 'self'; frame-ancestors 'none'"
+        )
         if path in ("/", "/index.html"):
             resp.set_cookie(
                 key="agydesk_session",

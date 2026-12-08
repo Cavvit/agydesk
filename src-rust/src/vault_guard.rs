@@ -2522,6 +2522,108 @@ fn request_ui_approval(
         .unwrap_or_else(|_| deny("AgyDesk onay yanıtı ayrıştırılamadı."))
 }
 
+/// Locate the compiled guard executable (`ROOT/agydesk-guard.exe`, or sibling of current exe,
+/// or fallback `AgyDesk.exe --vault-guard`) and verify it exists on disk.
+pub fn resolve_guard_command() -> Option<(PathBuf, bool)> {
+    let root_guard = ROOT.join("agydesk-guard.exe");
+    if root_guard.is_file() {
+        return Some((root_guard, false));
+    }
+    if let Ok(cur) = std::env::current_exe() {
+        if let Some(dir) = cur.parent() {
+            let sib = dir.join("agydesk-guard.exe");
+            if sib.is_file() {
+                return Some((sib, false));
+            }
+        }
+        let stem = cur
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if stem == "agydesk" && cur.is_file() {
+            return Some((cur, true));
+        }
+    }
+    let root_app = ROOT.join("AgyDesk.exe");
+    if root_app.is_file() {
+        return Some((root_app, true));
+    }
+    None
+}
+
+/// Ensure `<vault_dir>/.agents/hooks.json` registers `agydesk-vault-guard` PreToolUse (`matcher: "*"`)
+/// without clobbering any other user hooks. Returns `Ok(())` only when both the guard binary exists
+/// and `hooks.json` is verified on disk (fail-closed contract for restricted/study sessions).
+pub fn ensure_vault_guard_hook_in(vault_dir: &Path, guard_bin: &Path, via_flag: bool) -> Result<(), String> {
+    if !guard_bin.is_file() {
+        return Err(format!(
+            "agydesk-guard ikili dosyası bulunamadı: {}",
+            guard_bin.display()
+        ));
+    }
+    let cmd_str = if via_flag {
+        format!("\"{}\" --vault-guard", guard_bin.display())
+    } else {
+        format!("\"{}\"", guard_bin.display())
+    };
+    let agents_dir = vault_dir.join(".agents");
+    std::fs::create_dir_all(&agents_dir)
+        .map_err(|e| format!("Kasa .agents klasörü oluşturulamadı: {}", e))?;
+    let hooks_path = agents_dir.join("hooks.json");
+
+    let expected_entry = json!({
+        "PreToolUse": [
+            {
+                "matcher": "*",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": cmd_str,
+                        "timeout": 125
+                    }
+                ]
+            }
+        ]
+    });
+
+    let mut root_obj = if hooks_path.is_file() {
+        let raw = std::fs::read_to_string(&hooks_path)
+            .map_err(|e| format!("hooks.json okunamadı: {}", e))?;
+        match serde_json::from_str::<Value>(&raw) {
+            Ok(Value::Object(map)) => map,
+            _ => serde_json::Map::new(),
+        }
+    } else {
+        serde_json::Map::new()
+    };
+
+    let needs_write = root_obj.get("agydesk-vault-guard") != Some(&expected_entry);
+    if needs_write {
+        root_obj.insert("agydesk-vault-guard".to_string(), expected_entry.clone());
+        let serialized = serde_json::to_string_pretty(&Value::Object(root_obj))
+            .map_err(|e| format!("hooks.json serileştirilemedi: {}", e))?;
+        std::fs::write(&hooks_path, serialized)
+            .map_err(|e| format!("hooks.json yazılamadı: {}", e))?;
+    }
+
+    let verify_raw = std::fs::read_to_string(&hooks_path)
+        .map_err(|e| format!("hooks.json doğrulanamadı: {}", e))?;
+    let verify_val: Value = serde_json::from_str(&verify_raw)
+        .map_err(|e| format!("hooks.json geçersiz JSON: {}", e))?;
+    if verify_val.get("agydesk-vault-guard") != Some(&expected_entry) {
+        return Err("agydesk-vault-guard hook doğrulaması başarısız oldu".to_string());
+    }
+    Ok(())
+}
+
+pub fn ensure_vault_guard_installed() -> Result<(), String> {
+    let (guard_bin, via_flag) = resolve_guard_command().ok_or_else(|| {
+        "agydesk-guard.exe bulunamadı; kısıtlı oturum güvenlik kalkanı devreye alınamadı".to_string()
+    })?;
+    ensure_vault_guard_hook_in(&VAULT_DIR, &guard_bin, via_flag)
+}
+
 /// Entrypoint for `agydesk-guard.exe` invoked by `PreToolUse` hook.
 pub fn run_cli_guard() -> i32 {
     let mut input = String::new();
@@ -3029,5 +3131,36 @@ mod tests {
             json!({ "ServerName": "graphify", "ToolName": "query_graph", "Arguments": {} }),
         );
         assert_eq!(evaluate_hook(&graph_call, "study", &p)["decision"], "deny");
+    }
+
+    #[test]
+    fn ensure_vault_guard_hook_merges_and_fails_closed_when_missing_binary() {
+        let tmp = std::env::temp_dir().join(format!("agydesk_hook_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join(".agents")).unwrap();
+
+        // Missing guard binary must fail-closed.
+        let missing_bin = tmp.join("nonexistent-guard.exe");
+        assert!(ensure_vault_guard_hook_in(&tmp, &missing_bin, false).is_err());
+
+        // Existing custom user hook must be preserved when merging agydesk-vault-guard.
+        let hooks_file = tmp.join(".agents").join("hooks.json");
+        std::fs::write(
+            &hooks_file,
+            r#"{"custom-linter":{"PostToolUse":[{"matcher":"write_file","hooks":[{"command":"lint"}]}]}}"#,
+        )
+        .unwrap();
+        let fake_guard = tmp.join("agydesk-guard.exe");
+        std::fs::write(&fake_guard, b"MZ").unwrap();
+
+        ensure_vault_guard_hook_in(&tmp, &fake_guard, false).expect("hook install must succeed");
+        let parsed: Value =
+            serde_json::from_str(&std::fs::read_to_string(&hooks_file).unwrap()).unwrap();
+        assert!(parsed.get("custom-linter").is_some(), "existing hook preserved");
+        assert_eq!(
+            parsed["agydesk-vault-guard"]["PreToolUse"][0]["matcher"],
+            "*"
+        );
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

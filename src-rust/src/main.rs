@@ -1616,6 +1616,48 @@ struct LocalPathQuery {
     path: String,
 }
 
+fn apply_raw_sandbox_headers(mut resp: Response, path: &std::path::Path) -> Response {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let ct_low = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    resp.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    let is_html_or_xml = matches!(ext.as_str(), "html" | "htm" | "xhtml" | "xml" | "mhtml")
+        || ct_low.starts_with("text/html")
+        || ct_low.starts_with("application/xhtml")
+        || ct_low.starts_with("application/xml")
+        || ct_low.starts_with("text/xml");
+    let is_svg_or_script = matches!(ext.as_str(), "svg" | "svgz" | "js" | "mjs" | "cjs")
+        || ct_low.starts_with("image/svg")
+        || ct_low.contains("javascript");
+    if is_html_or_xml {
+        resp.headers_mut().insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(
+                "sandbox allow-scripts; default-src 'unsafe-inline' data: blob:; connect-src 'none'",
+            ),
+        );
+    } else if is_svg_or_script {
+        resp.headers_mut().insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(
+                "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:",
+            ),
+        );
+    }
+    resp
+}
+
 async fn local_raw_file_ep(
     Query(q): Query<LocalPathQuery>,
     req: axum::extract::Request,
@@ -1626,8 +1668,8 @@ async fn local_raw_file_ep(
     if !p.is_file() {
         return err_resp(StatusCode::NOT_FOUND, "Dosya bulunamadı".to_string());
     }
-    match tower::ServiceExt::oneshot(ServeFile::new(p), req).await {
-        Ok(r) => r.into_response(),
+    match tower::ServiceExt::oneshot(ServeFile::new(p.clone()), req).await {
+        Ok(r) => apply_raw_sandbox_headers(r.into_response(), &p),
         Err(e) => err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
@@ -1734,8 +1776,8 @@ async fn raw_file_ep(
     if !p.exists() {
         return err_resp(StatusCode::NOT_FOUND, "Dosya bulunamadı".to_string());
     }
-    match tower::ServiceExt::oneshot(ServeFile::new(p), req).await {
-        Ok(r) => r.into_response(),
+    match tower::ServiceExt::oneshot(ServeFile::new(p.clone()), req).await {
+        Ok(r) => apply_raw_sandbox_headers(r.into_response(), &p),
         Err(e) => err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
@@ -4003,20 +4045,30 @@ async fn local_auth_mw(req: axum::extract::Request, next: Next) -> Response {
 
     let path = req.uri().path().to_string();
     if !path.starts_with("/api/") {
-        let is_doc_nav = (path == "/" || path == "/index.html")
-            && headers
-                .get("sec-fetch-dest")
-                .and_then(|v| v.to_str().ok())
-                .map(|s| s.eq_ignore_ascii_case("document"))
-                .unwrap_or(false);
+        let query_boot_ok = req
+            .uri()
+            .query()
+            .map(|q| {
+                q.split('&').any(|kv| {
+                    kv.split_once('=')
+                        .map(|(k, v)| k == "boot" && config::ct_eq(v, &config::AUTH_TOKENS.boot_token))
+                        .unwrap_or(false)
+                })
+            })
+            .unwrap_or(false);
+        let already_authed = has_valid_session(headers);
+        let can_issue_cookie = (path == "/" || path == "/index.html")
+            && (query_boot_ok || already_authed);
         let mut resp = next.run(req).await;
         resp.headers_mut()
             .insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
         resp.headers_mut().insert(
             header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_static("frame-ancestors 'none'"),
+            HeaderValue::from_static(
+                "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https: http:; media-src 'self' data: blob: https: http:; connect-src 'self' https://accounts.spotify.com https://api.spotify.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+            ),
         );
-        if is_doc_nav {
+        if can_issue_cookie {
             if let Ok(cv) = HeaderValue::from_str(&format!(
                 "agydesk_session={}; HttpOnly; SameSite=Strict; Path=/",
                 config::AUTH_TOKENS.session_token
@@ -4873,28 +4925,31 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>) {
         == Some("1");
     let mut in_setup_mode = !is_detached && !is_md_reader && !onboarding_done;
 
+    let (ui_sess_tok, ui_guard_tok, ui_boot_tok) = config::read_ui_session_bundle();
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(1);
     let url = if let Some(ref req) = detach_cli {
         format!(
-            "http://127.0.0.1:8780/?v={}&detach_tab={}&detach_token={}",
+            "http://127.0.0.1:8780/?v={}&boot={}&detach_tab={}&detach_token={}",
             ts,
+            ui_boot_tok,
             percent_encode_query(&req.tab),
             percent_encode_query(&req.token)
         )
     } else if let Some(ref ext_path) = open_file_cli {
         let p_str = ext_path.display().to_string();
         format!(
-            "http://127.0.0.1:8780/?v={}&md_reader=1&open_ext={}",
+            "http://127.0.0.1:8780/?v={}&boot={}&md_reader=1&open_ext={}",
             ts,
+            ui_boot_tok,
             percent_encode_query(&p_str)
         )
     } else if in_setup_mode {
-        format!("http://127.0.0.1:8780/?v={}&setup=1", ts)
+        format!("http://127.0.0.1:8780/?v={}&boot={}&setup=1", ts, ui_boot_tok)
     } else {
-        format!("http://127.0.0.1:8780/?v={}", ts)
+        format!("http://127.0.0.1:8780/?v={}&boot={}", ts, ui_boot_tok)
     };
 
     let event_loop = EventLoopBuilder::<WinCmd>::with_user_event().build();
@@ -5040,11 +5095,17 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>) {
         }
     };
 
-    let (ui_sess_tok, ui_guard_tok) = config::read_ui_session_tokens();
     let init_auth_js = format!(
         r#"(function(){{
   const ST = "{st}", GT = "{gt}";
   try {{ document.cookie = "agydesk_session=" + ST + "; SameSite=Strict; Path=/"; }} catch(_) {{}}
+  try {{
+    if (window.location && window.location.search && window.location.search.indexOf("boot=") !== -1) {{
+      const u = new URL(window.location.href);
+      u.searchParams.delete("boot");
+      window.history.replaceState(null, "", u.pathname + (u.search || "") + (u.hash || ""));
+    }}
+  }} catch(_) {{}}
   const origFetch = window.fetch.bind(window);
   window.fetch = function(input, init) {{
     const url = typeof input === "string" ? input : ((input && input.url) || "");
@@ -5560,6 +5621,7 @@ fn main() {
     }
     init_windows_process_lifecycle();
     disable_windows_power_throttling();
+    let _ = vault_guard::ensure_vault_guard_installed();
     let daemon_only = args.iter().any(|a| a == "--daemon-only");
 
     if !daemon_only && parse_detach_cli_args().is_none() {
@@ -5770,9 +5832,97 @@ mod tests {
             .body(Body::from(r#"{"id":"g_1","allow":false,"remember":false}"#))
             .unwrap();
         assert_eq!(
-            app.oneshot(legit_decide).await.unwrap().status(),
+            app.clone().oneshot(legit_decide).await.unwrap().status(),
             StatusCode::OK
         );
+
+        // 7. Spoofed Sec-Fetch-Dest: document WITHOUT boot_token must NOT receive session cookie.
+        let spoof_doc = Request::builder()
+            .method("GET")
+            .uri("/")
+            .header("sec-fetch-dest", "document")
+            .body(Body::empty())
+            .unwrap();
+        let spoof_resp = app.clone().oneshot(spoof_doc).await.unwrap();
+        assert!(
+            spoof_resp.headers().get(header::SET_COOKIE).is_none(),
+            "untrusted local process must not obtain session cookie via Sec-Fetch-Dest header"
+        );
+
+        // 8. Authentic WebView navigation WITH boot_token receives HttpOnly session cookie + strict CSP.
+        let boot_doc = Request::builder()
+            .method("GET")
+            .uri(format!("/?v=1&boot={}", config::AUTH_TOKENS.boot_token))
+            .header("sec-fetch-dest", "document")
+            .body(Body::empty())
+            .unwrap();
+        let boot_resp = app.clone().oneshot(boot_doc).await.unwrap();
+        let set_ck = boot_resp
+            .headers()
+            .get(header::SET_COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(set_ck.contains("agydesk_session=") && set_ck.contains("HttpOnly"));
+        let csp = boot_resp
+            .headers()
+            .get(header::CONTENT_SECURITY_POLICY)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(csp.contains("default-src 'self'"));
+    }
+
+    #[tokio::test]
+    async fn raw_html_and_svg_are_sandboxed_in_vault_and_local_raw() {
+        let app = build_router();
+        let saved_rel = ".chat_images/agydesk_sec_test_sandbox.html";
+        let abs_p = vault::safe_path(saved_rel).expect("safe vault test path");
+        if let Some(parent) = abs_p.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(
+            &abs_p,
+            b"<!doctype html><html><body><script>fetch('/api/vault')</script></body></html>",
+        )
+        .unwrap();
+
+        let raw_req = Request::builder()
+            .method("GET")
+            .uri(format!("/api/raw/{}", saved_rel))
+            .header("x-agydesk-token", &config::AUTH_TOKENS.session_token)
+            .body(Body::empty())
+            .unwrap();
+        let raw_resp = app.clone().oneshot(raw_req).await.unwrap();
+        assert_eq!(raw_resp.status(), StatusCode::OK);
+        let raw_csp = raw_resp
+            .headers()
+            .get(header::CONTENT_SECURITY_POLICY)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(raw_csp.contains("sandbox") && raw_csp.contains("connect-src 'none'"));
+        assert_eq!(
+            raw_resp
+                .headers()
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .and_then(|v| v.to_str().ok()),
+            Some("nosniff")
+        );
+
+        let enc = percent_encode_query(&abs_p.display().to_string());
+        let loc_req = Request::builder()
+            .method("GET")
+            .uri(format!("/api/local_raw?path={}", enc))
+            .header("x-agydesk-token", &config::AUTH_TOKENS.session_token)
+            .body(Body::empty())
+            .unwrap();
+        let loc_resp = app.oneshot(loc_req).await.unwrap();
+        assert_eq!(loc_resp.status(), StatusCode::OK);
+        let loc_csp = loc_resp
+            .headers()
+            .get(header::CONTENT_SECURITY_POLICY)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(loc_csp.contains("sandbox") && loc_csp.contains("connect-src 'none'"));
+        let _ = std::fs::remove_file(&abs_p);
     }
 
     #[test]

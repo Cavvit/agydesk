@@ -251,6 +251,7 @@ pub struct LocalAuthTokens {
     pub session_token: String,
     pub guard_ui_token: String,
     pub guard_req_token: String,
+    pub boot_token: String,
 }
 
 #[cfg(target_os = "windows")]
@@ -312,6 +313,7 @@ pub static AUTH_TOKENS: Lazy<LocalAuthTokens> = Lazy::new(|| LocalAuthTokens {
     session_token: generate_random_hex_256(),
     guard_ui_token: generate_random_hex_256(),
     guard_req_token: generate_random_hex_256(),
+    boot_token: generate_random_hex_256(),
 });
 
 pub fn ui_session_file_path() -> PathBuf {
@@ -328,11 +330,17 @@ pub fn write_ui_session_file() {
     let body = serde_json::json!({
         "session_token": AUTH_TOKENS.session_token,
         "guard_ui_token": AUTH_TOKENS.guard_ui_token,
+        "boot_token": AUTH_TOKENS.boot_token,
     });
     let _ = std::fs::write(&p, body.to_string());
 }
 
 pub fn read_ui_session_tokens() -> (String, String) {
+    let (st, gt, _) = read_ui_session_bundle();
+    (st, gt)
+}
+
+pub fn read_ui_session_bundle() -> (String, String, String) {
     let p = ui_session_file_path();
     if let Ok(raw) = std::fs::read_to_string(&p) {
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
@@ -346,14 +354,25 @@ pub fn read_ui_session_tokens() -> (String, String) {
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .trim();
+            let bt = val
+                .get("boot_token")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
             if st.len() >= 32 && gt.len() >= 32 {
-                return (st.to_string(), gt.to_string());
+                let boot = if bt.len() >= 32 {
+                    bt.to_string()
+                } else {
+                    AUTH_TOKENS.boot_token.clone()
+                };
+                return (st.to_string(), gt.to_string(), boot);
             }
         }
     }
     (
         AUTH_TOKENS.session_token.clone(),
         AUTH_TOKENS.guard_ui_token.clone(),
+        AUTH_TOKENS.boot_token.clone(),
     )
 }
 

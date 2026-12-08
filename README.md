@@ -77,7 +77,7 @@ Hepsi bu kadar! Kurulum sihirbazına veya güncelleme kontrolüne istediğin zam
 - **Her Monitöre ve Ekrana Uyarlanabilir Görüntü:** Her kullanıcının ekranı farklıdır (laptop IPS/OLED ekranları, harici ofis/oyun monitörleri, farklı parlaklık ve renk gamları). AgyDesk varsayılan olarak tüm standart ekranlarda dengeli ve okunaklı çalışan evrensel profil ile açılır; kendi monitörüne göre **tema varyantları (`⇄`)** ve **yazı boyutu (`%90`–`%120`)** ile görüntüyü anında özelleştirebilirsin. *(Belirli donanım panelleri için eklenen özel renk kalibrasyonları yalnızca o donanım algılandığında devreye girer; diğer monitörlerin görüntüsünü bozmaz.)*
 - **Sekme Grupları & Çoklu Çalışma Alanı:** Notlarını, dokümanlarını ve AI oturumlarını renkli sekme gruplarıyla düzenli tut.
 - **Yormayan Güncelleme Bildirimi:** Gün içi geliştirme değişiklikleriyle seni rahatsız etmez. Yalnızca yeni bir kararlı sürüm (GitHub Release) yayınlandığında varsayılan **3 günde bir** (Ayarlar'dan **Haftada bir** veya **Kapalı** yapılabilir) sessizce haber verir.
-- **Verilerin Sende Kalır:** Kişisel notların (`notes/`) ve sohbet veritabanın (`agydesk.db`) yalnızca kendi bilgisayarında saklanır.
+- **Verilerin Yerelde Tutulur & Çevrimdışı Çalışır:** Kişisel notların (`notes/`), sohbet veritabanın (`agydesk.db`), arayüz fontların, KaTeX matematik motorun ve Mermaid diyagram kütüphanen doğrudan bilgisayarında saklanır; internet olmadan da notlarını, formüllerini ve diyagramlarını açıp düzenleyebilirsin. *(Bulut AI modelleri seçildiğinde ilgili istemin `agy` CLI üzerinden seçili model sağlayıcısına, sesli okuma özelliği açıldığında ise okunacak metin parçalarının `edge-tts` servisine iletildiğini unutma; tam çevrimdışı AI için yerel **Ollama** seçilebilir.)*
 - **Yerel AI Desteği (Ollama):** Bulut kotası veya internet olmadan yerel `http://localhost:11434` üzerinden Ollama modelleriyle çalışabilir.
 
 ---
@@ -124,11 +124,8 @@ irm https://antigravity.google/cli/install.ps1 | iex
 
 ### Kaynak Koddan Çalıştırma / Derleme (Windows)
 ```powershell
-# Rust Release Derlemesi:
-cargo build --manifest-path src-rust/Cargo.toml --release --bin AgyDesk
-
-# Zihin Ağacı / Hafıza CLI Aracı:
-cargo build --manifest-path src-rust/Cargo.toml --release --bin agydesk-mem
+# Rust Release Derlemesi (Masaüstü + Kasa Güvenlik Kalkanı + Zihin Ağacı CLI):
+cargo build --manifest-path src-rust/Cargo.toml --release --bin AgyDesk --bin agydesk-guard --bin agydesk-mem
 
 # Python Backend Alternatifi:
 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8765
