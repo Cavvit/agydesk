@@ -58,6 +58,12 @@ $DllPath = Join-Path $RepoRoot "WebView2Loader.dll"
 if (Test-Path $DllPath) { Copy-Item $DllPath (Join-Path $StageDir "WebView2Loader.dll") }
 Copy-Item (Join-Path $RepoRoot "README.md") (Join-Path $StageDir "README.md")
 Copy-Item (Join-Path $RepoRoot "frontend") (Join-Path $StageDir "frontend") -Recurse
+$SmtcSrc = Join-Path $RepoRoot "backend\smtc_worker.ps1"
+if (Test-Path $SmtcSrc) {
+    $StageBackend = Join-Path $StageDir "backend"
+    New-Item -ItemType Directory -Path $StageBackend -Force | Out-Null
+    Copy-Item $SmtcSrc (Join-Path $StageBackend "smtc_worker.ps1")
+}
 
 Compress-Archive -Path "$StageDir\*" -DestinationPath $ZipPath -CompressionLevel Optimal
 Remove-Item $StageDir -Recurse -Force
