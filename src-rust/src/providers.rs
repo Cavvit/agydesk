@@ -1,6 +1,7 @@
 use crate::config::{
-    effective_effort, is_restricted_session, is_study_session, model_for, provider_spec, AGY_BIN,
-    CLI_WORKSPACE, DRIVE_DIR, OLLAMA_URL, PERSONAL_DIRS, VAULT_DIR, WORKSPACE,
+    effective_effort, is_restricted_session, is_study_session, model_for, provider_spec,
+    resolve_live_model, AGY_BIN, CLI_WORKSPACE, DRIVE_DIR, OLLAMA_URL, PERSONAL_DIRS, VAULT_DIR,
+    WORKSPACE,
 };
 use crate::router::CLOUD_CHAIN;
 use crate::store;
@@ -20,6 +21,20 @@ use std::time::{Duration, Instant};
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
+fn is_same_or_inside(child: &Path, parent: &Path) -> bool {
+    let c = child
+        .to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase();
+    let p = parent
+        .to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase();
+    !p.is_empty() && (c == p || c.starts_with(&format!("{}\\", p)))
+}
+
 type StepCallback = Arc<dyn Fn(String) + Send + Sync>;
 
 struct WarmAgyProc {
@@ -30,6 +45,7 @@ struct WarmAgyProc {
     model: String,
     effort: String,
     mode: String,
+    guard_backed: bool,
     restricted: bool,
     conv_id: Option<String>,
     last_used: Instant,
@@ -55,8 +71,79 @@ impl WarmAgyProc {
 static PROCS: Lazy<Mutex<HashMap<String, u32>>> = Lazy::new(|| Mutex::new(HashMap::new()));
 static WARM_PROCS: Lazy<Mutex<HashMap<String, WarmAgyProc>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
+static WARM_ACP_PROCS: Lazy<Mutex<HashMap<String, WarmAcpProc>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
+static LAST_ASK_QUESTIONS: Lazy<Mutex<HashMap<String, Value>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
+
+fn clear_last_ask_questions(session: &str) {
+    if let Ok(mut m) = LAST_ASK_QUESTIONS.lock() {
+        m.remove(session);
+    }
+}
+
+fn store_last_ask_questions(session: &str, args: Option<&Value>) {
+    let Some(qs) = args.and_then(|a| a.get("questions")).and_then(|q| q.as_array()) else {
+        return;
+    };
+    if qs.is_empty() {
+        return;
+    }
+    if let Ok(mut m) = LAST_ASK_QUESTIONS.lock() {
+        m.insert(session.to_string(), Value::Array(qs.clone()));
+    }
+}
+
+pub fn take_last_ask_questions(session: &str) -> Option<Value> {
+    LAST_ASK_QUESTIONS
+        .lock()
+        .ok()
+        .and_then(|mut m| m.remove(session))
+}
 static RESET_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)Resets in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?").unwrap());
+
+const MAX_WARM_PROCS: usize = 3;
+
+struct WarmAcpProc {
+    child: Child,
+    pid: u32,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+    session_id: String,
+    current_model: String,
+    restricted: bool,
+    cumulative_tokens: i64,
+    next_rpc_id: u64,
+    last_used: Instant,
+    stderr_lines: Arc<Mutex<Vec<String>>>,
+    auth_cb: Arc<Mutex<Option<StepCallback>>>,
+}
+
+impl WarmAcpProc {
+    fn is_alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    fn kill_now(mut self) {
+        let _ = writeln!(
+            self.stdin,
+            "{}",
+            json!({
+                "jsonrpc": "2.0",
+                "method": "session/cancel",
+                "params": { "sessionId": self.session_id }
+            })
+        );
+        let _ = self.stdin.flush();
+        let _ = Command::new("taskkill")
+            .args(["/F", "/T", "/PID", &self.pid.to_string()])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
 
 fn parse_reset_s(err: &str) -> i64 {
     let Some(cap) = RESET_RE.captures(err) else {
@@ -91,10 +178,15 @@ pub async fn ollama_alive() -> bool {
 
 pub fn kill_session_proc(session: &str) -> bool {
     let warm = WARM_PROCS.lock().ok().and_then(|mut m| m.remove(session));
+    let warm_acp = WARM_ACP_PROCS.lock().ok().and_then(|mut m| m.remove(session));
     let pid = PROCS.lock().ok().and_then(|mut m| m.remove(session));
     let mut killed = false;
     if let Some(wp) = warm {
         wp.kill_now();
+        killed = true;
+    }
+    if let Some(ap) = warm_acp {
+        ap.kill_now();
         killed = true;
     }
     if let Some(p) = pid {
@@ -126,7 +218,25 @@ pub fn reap_idle_procs(max_idle: Duration) -> usize {
             }
         }
     }
-    let count = stale.len();
+    let mut stale_acp: Vec<(String, WarmAcpProc)> = Vec::new();
+    if let Ok(mut map) = WARM_ACP_PROCS.lock() {
+        let keys: Vec<String> = map
+            .iter_mut()
+            .filter_map(|(k, wp)| {
+                if wp.last_used.elapsed() >= max_idle || !wp.is_alive() {
+                    Some(k.clone())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for k in keys {
+            if let Some(wp) = map.remove(&k) {
+                stale_acp.push((k, wp));
+            }
+        }
+    }
+    let count = stale.len() + stale_acp.len();
     for (sess, wp) in stale {
         if let Ok(mut pm) = PROCS.lock() {
             if pm.get(&sess).copied() == Some(wp.pid) {
@@ -134,6 +244,14 @@ pub fn reap_idle_procs(max_idle: Duration) -> usize {
             }
         }
         wp.kill_now();
+    }
+    for (sess, ap) in stale_acp {
+        if let Ok(mut pm) = PROCS.lock() {
+            if pm.get(&sess).copied() == Some(ap.pid) {
+                pm.remove(&sess);
+            }
+        }
+        ap.kill_now();
     }
     count
 }
@@ -146,6 +264,14 @@ pub fn kill_all_procs() {
         .unwrap_or_default();
     for wp in all_warm {
         wp.kill_now();
+    }
+    let all_acp: Vec<WarmAcpProc> = WARM_ACP_PROCS
+        .lock()
+        .ok()
+        .map(|mut m| m.drain().map(|(_, v)| v).collect())
+        .unwrap_or_default();
+    for ap in all_acp {
+        ap.kill_now();
     }
     let all_pids: Vec<u32> = PROCS
         .lock()
@@ -161,7 +287,61 @@ pub fn kill_all_procs() {
 }
 
 pub fn warm_pool_count() -> usize {
-    WARM_PROCS.lock().map(|m| m.len()).unwrap_or(0)
+    let w = WARM_PROCS.lock().map(|m| m.len()).unwrap_or(0);
+    let a = WARM_ACP_PROCS.lock().map(|m| m.len()).unwrap_or(0);
+    w + a
+}
+
+fn evict_lru_warm_procs(keep_session: &str) {
+    loop {
+        let mut oldest: Option<(bool, String, Instant)> = None;
+        let mut total = 0usize;
+        if let Ok(map) = WARM_PROCS.lock() {
+            total += map.len();
+            for (k, wp) in map.iter() {
+                if k == keep_session {
+                    continue;
+                }
+                if oldest.as_ref().map(|o| wp.last_used < o.2).unwrap_or(true) {
+                    oldest = Some((false, k.clone(), wp.last_used));
+                }
+            }
+        }
+        if let Ok(map) = WARM_ACP_PROCS.lock() {
+            total += map.len();
+            for (k, ap) in map.iter() {
+                if k == keep_session {
+                    continue;
+                }
+                if oldest.as_ref().map(|o| ap.last_used < o.2).unwrap_or(true) {
+                    oldest = Some((true, k.clone(), ap.last_used));
+                }
+            }
+        }
+        if total <= MAX_WARM_PROCS {
+            break;
+        }
+        let Some((is_acp, key, _)) = oldest else {
+            break;
+        };
+        if is_acp {
+            if let Some(ap) = WARM_ACP_PROCS.lock().ok().and_then(|mut m| m.remove(&key)) {
+                if let Ok(mut pm) = PROCS.lock() {
+                    if pm.get(&key).copied() == Some(ap.pid) {
+                        pm.remove(&key);
+                    }
+                }
+                ap.kill_now();
+            }
+        } else if let Some(wp) = WARM_PROCS.lock().ok().and_then(|mut m| m.remove(&key)) {
+            if let Ok(mut pm) = PROCS.lock() {
+                if pm.get(&key).copied() == Some(wp.pid) {
+                    pm.remove(&key);
+                }
+            }
+            wp.kill_now();
+        }
+    }
 }
 
 async fn mock_reply(provider: &str, prompt: &str, why: &str) -> (String, i64, bool, Option<String>) {
@@ -367,6 +547,7 @@ fn spawn_warm_proc(
         "-p=",
     ]);
 
+    let mut guard_backed = false;
     if restricted {
         // Hard security boundary is enforced by PreToolUse hook (agydesk-guard.exe, matcher="*").
         // Fail-closed: only pass --dangerously-skip-permissions when the guard binary exists
@@ -398,19 +579,31 @@ fn spawn_warm_proc(
         }
         cmd.current_dir(&*VAULT_DIR);
     } else {
-        match mode {
-            "r" => {
+        let cli_scope = crate::vault_guard::mode_to_cli_scope(mode);
+        let guard_installed = crate::vault_guard::ensure_cli_guard_installed().is_ok();
+        if guard_installed {
+            // Always route CLI permissions through live agydesk-guard.exe so switching
+            // Onaylı (g) / Akıllı (y) / Tam otomatik (r) keeps the warm agy process alive.
+            guard_backed = true;
+            cmd.arg("--dangerously-skip-permissions");
+            cmd.env("AGYDESK_SCOPE", cli_scope);
+            cmd.env("AGYDESK_SESSION", session);
+            cmd.env("AGYDESK_API_URL", "http://127.0.0.1:8780");
+            cmd.env(
+                "AGYDESK_GUARD_TOKEN",
+                &crate::config::AUTH_TOKENS.guard_req_token,
+            );
+        } else {
+            if mode == "r" {
                 cmd.arg("--dangerously-skip-permissions");
-            }
-            "y" => {
+            } else if mode == "y" {
                 cmd.args(["--mode", "auto"]);
-            }
-            _ => {
+            } else {
                 cmd.args(["--mode", "accept-edits"]);
             }
+            cmd.env("AGYDESK_SCOPE", cli_scope);
         }
-        cmd.env("AGYDESK_SCOPE", "full");
-        if *VAULT_DIR != *CLI_WORKSPACE && VAULT_DIR.exists() {
+        if !is_same_or_inside(&VAULT_DIR, &CLI_WORKSPACE) && VAULT_DIR.exists() {
             cmd.arg("--add-dir").arg(&*VAULT_DIR);
         }
         if let Some(ref drive) = *DRIVE_DIR {
@@ -485,6 +678,7 @@ fn spawn_warm_proc(
         model: model.to_string(),
         effort: effort.to_string(),
         mode: mode.to_string(),
+        guard_backed,
         restricted,
         conv_id: conv_id.map(|s| s.to_string()),
         last_used: Instant::now(),
@@ -494,6 +688,7 @@ fn spawn_warm_proc(
 }
 
 fn run_turn_on_warm<F, FD>(
+    session: &str,
     wp: &mut WarmAgyProc,
     prompt: &str,
     on_step: &F,
@@ -632,12 +827,16 @@ where
                             .and_then(|a| a.first())
                         {
                             let tname = t0.get("name").and_then(|v| v.as_str()).unwrap_or("tool");
+                            if tname == "ask_question" {
+                                store_last_ask_questions(session, t0.get("args"));
+                            }
                             tlabel = pick_label(tname, t0.get("args"));
                         } else if let Some(tname) = su.get("tool_name").and_then(|v| v.as_str()) {
-                            tlabel = pick_label(
-                                tname,
-                                su.get("tool_info").and_then(|i| i.get("parameters")),
-                            );
+                            let params = su.get("tool_info").and_then(|i| i.get("parameters"));
+                            if tname == "ask_question" {
+                                store_last_ask_questions(session, params);
+                            }
+                            tlabel = pick_label(tname, params);
                         }
                         if !tlabel.is_empty() {
                             if !tool_logs.contains(&tlabel) {
@@ -725,7 +924,13 @@ where
             .iter()
             .map(|x| format!("• {}", x))
             .collect();
-        text = format!("✓ Tamamlanan işlemler:\n{}", items.join("\n"));
+        let has_err = tool_logs.iter().any(|x| x.starts_with("⚠"));
+        let header = if has_err {
+            "⚠ İşlem tamamlanamadı / izin reddedildi:"
+        } else {
+            "✓ Tamamlanan işlemler:"
+        };
+        text = format!("{}\n{}", header, items.join("\n"));
     }
     if text.is_empty() {
         let code = wp.child.try_wait().ok().flatten().and_then(|s| s.code()).unwrap_or(-1);
@@ -750,6 +955,525 @@ where
     (Ok((text, tokens, true, new_conv)), keep_alive, false)
 }
 
+fn acp_send_rpc(wp: &mut WarmAcpProc, method: &str, params: Value) -> Result<u64, String> {
+    let id = wp.next_rpc_id;
+    wp.next_rpc_id += 1;
+    let payload = json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": method,
+        "params": params,
+    });
+    writeln!(wp.stdin, "{}", payload)
+        .and_then(|_| wp.stdin.flush())
+        .map_err(|e| format!("agy acp stdin hatası: {}", e))?;
+    Ok(id)
+}
+
+fn acp_wait_response(wp: &mut WarmAcpProc, target_id: u64) -> Result<Value, String> {
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match wp.stdout.read_line(&mut line) {
+            Ok(0) => return Err("agy acp beklenmeden kapandı".to_string()),
+            Err(e) => return Err(format!("agy acp okuma hatası: {}", e)),
+            Ok(_) => {}
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() || !trimmed.starts_with('{') {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        if v.get("id").and_then(|x| x.as_u64()) == Some(target_id) {
+            if let Some(err) = v.get("error") {
+                let msg = err
+                    .get("message")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("agy acp hata döndürdü");
+                return Err(msg.to_string());
+            }
+            return Ok(v.get("result").cloned().unwrap_or_else(|| json!({})));
+        }
+    }
+}
+
+fn spawn_acp_proc(
+    session: &str,
+    model: &str,
+    mode: &str,
+    restricted: bool,
+    conv_id: Option<&str>,
+) -> Result<WarmAcpProc, String> {
+    let mut cmd = agy_command();
+    cmd.args(["acp", "--stdio", "--dangerously-skip-permissions"]);
+    let work_dir: &Path = if restricted {
+        // Hard security boundary is enforced by PreToolUse hook (agydesk-guard.exe, matcher="*").
+        if crate::vault_guard::ensure_vault_guard_installed().is_err() {
+            return Err("vault guard kurulu değil".to_string());
+        }
+        let study = is_study_session(session);
+        cmd.env("AGYDESK_SCOPE", if study { "study" } else { "restricted" });
+        cmd.env("AGYDESK_SESSION", session);
+        cmd.env("AGYDESK_API_URL", "http://127.0.0.1:8780");
+        cmd.env(
+            "AGYDESK_GUARD_TOKEN",
+            &crate::config::AUTH_TOKENS.guard_req_token,
+        );
+        if let Some(ref drive) = *DRIVE_DIR {
+            if drive.exists() {
+                cmd.arg("--add-dir").arg(drive);
+            }
+        }
+        if study {
+            for (_, _, pdir) in PERSONAL_DIRS.iter() {
+                if pdir.exists() {
+                    cmd.arg("--add-dir").arg(pdir);
+                }
+            }
+        }
+        &*VAULT_DIR
+    } else {
+        if crate::vault_guard::ensure_cli_guard_installed().is_err() {
+            return Err("guard kurulu değil".to_string());
+        }
+        let cli_scope = crate::vault_guard::mode_to_cli_scope(mode);
+        cmd.env("AGYDESK_SCOPE", cli_scope);
+        cmd.env("AGYDESK_SESSION", session);
+        cmd.env("AGYDESK_API_URL", "http://127.0.0.1:8780");
+        cmd.env(
+            "AGYDESK_GUARD_TOKEN",
+            &crate::config::AUTH_TOKENS.guard_req_token,
+        );
+        if !is_same_or_inside(&VAULT_DIR, &CLI_WORKSPACE) && VAULT_DIR.exists() {
+            cmd.arg("--add-dir").arg(&*VAULT_DIR);
+        }
+        if let Some(ref drive) = *DRIVE_DIR {
+            if drive.exists() {
+                cmd.arg("--add-dir").arg(drive);
+            }
+        }
+        &*CLI_WORKSPACE
+    };
+    cmd.current_dir(work_dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW);
+
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let pid = child.id();
+    let stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "agy acp stdin alınamadı".to_string())?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "agy acp stdout alınamadı".to_string())?;
+    let stderr_pipe = child.stderr.take();
+
+    if let Ok(mut m) = PROCS.lock() {
+        m.insert(session.to_string(), pid);
+    }
+
+    let stderr_lines: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let auth_cb: Arc<Mutex<Option<StepCallback>>> = Arc::new(Mutex::new(None));
+    if let Some(se) = stderr_pipe {
+        let se_lines = Arc::clone(&stderr_lines);
+        let se_cb = Arc::clone(&auth_cb);
+        std::thread::spawn(move || {
+            let reader = BufReader::new(se);
+            for line in reader.lines().flatten() {
+                let t = line.trim().to_string();
+                if t.is_empty() {
+                    continue;
+                }
+                if let Some(hint) = detect_auth_hint(&t) {
+                    if let Ok(guard) = se_cb.lock() {
+                        if let Some(ref cb) = *guard {
+                            cb(hint);
+                        }
+                    }
+                }
+                if let Ok(mut buf) = se_lines.lock() {
+                    if buf.len() >= 60 {
+                        buf.remove(0);
+                    }
+                    buf.push(t);
+                }
+            }
+        });
+    }
+
+    let mut wp = WarmAcpProc {
+        child,
+        pid,
+        stdin,
+        stdout: BufReader::new(stdout),
+        session_id: String::new(),
+        current_model: String::new(),
+        restricted,
+        cumulative_tokens: 0,
+        next_rpc_id: 1,
+        last_used: Instant::now(),
+        stderr_lines,
+        auth_cb,
+    };
+
+    let init_id = acp_send_rpc(
+        &mut wp,
+        "initialize",
+        json!({ "protocolVersion": 1, "clientCapabilities": {} }),
+    )?;
+    if let Err(e) = acp_wait_response(&mut wp, init_id) {
+        wp.kill_now();
+        return Err(e);
+    }
+
+    let cwd_str = work_dir.to_string_lossy().to_string();
+    let mut sess_res: Option<Value> = None;
+    if let Some(cid) = conv_id.filter(|s| !s.trim().is_empty()) {
+        if let Ok(rid) = acp_send_rpc(
+            &mut wp,
+            "session/resume",
+            json!({ "sessionId": cid, "cwd": cwd_str, "mcpServers": [] }),
+        ) {
+            if let Ok(res) = acp_wait_response(&mut wp, rid) {
+                wp.session_id = res
+                    .get("sessionId")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or(cid)
+                    .to_string();
+                sess_res = Some(res);
+            }
+        }
+    }
+    if sess_res.is_none() {
+        let nid = acp_send_rpc(
+            &mut wp,
+            "session/new",
+            json!({ "cwd": cwd_str, "mcpServers": [] }),
+        )?;
+        match acp_wait_response(&mut wp, nid) {
+            Ok(res) => {
+                wp.session_id = res
+                    .get("sessionId")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                sess_res = Some(res);
+            }
+            Err(e) => {
+                wp.kill_now();
+                return Err(e);
+            }
+        }
+    }
+
+    if let Some(ref res) = sess_res {
+        if let Some(arr) = res
+            .get("models")
+            .and_then(|m| m.get("availableModels"))
+            .and_then(|a| a.as_array())
+        {
+            crate::config::update_model_catalog_from_acp(arr);
+        }
+        if let Some(cur) = res
+            .get("models")
+            .and_then(|m| m.get("currentModelId"))
+            .and_then(|s| s.as_str())
+        {
+            wp.current_model = cur.to_string();
+        }
+    }
+
+    if wp.session_id.is_empty() {
+        wp.kill_now();
+        return Err("agy acp sessionId alınamadı".to_string());
+    }
+
+    if wp.current_model != model {
+        let sid = wp.session_id.clone();
+        let mid = acp_send_rpc(
+            &mut wp,
+            "session/set_model",
+            json!({ "sessionId": sid, "modelId": model }),
+        )?;
+        if acp_wait_response(&mut wp, mid).is_ok() {
+            wp.current_model = model.to_string();
+        }
+    }
+
+    Ok(wp)
+}
+
+fn run_turn_on_acp<F, FD>(
+    session: &str,
+    wp: &mut WarmAcpProc,
+    model: &str,
+    prompt: &str,
+    on_step: &F,
+    on_delta: &FD,
+) -> (Result<(String, i64, bool, Option<String>), String>, bool, bool)
+where
+    F: Fn(String) + Send + Sync + Clone + 'static,
+    FD: Fn(String) + Send + Sync,
+{
+    if let Ok(mut buf) = wp.stderr_lines.lock() {
+        buf.clear();
+    }
+    let step_arc: StepCallback = Arc::new(on_step.clone());
+    if let Ok(mut guard) = wp.auth_cb.lock() {
+        *guard = Some(Arc::clone(&step_arc));
+    }
+
+    if wp.current_model != model {
+        let sid = wp.session_id.clone();
+        match acp_send_rpc(
+            wp,
+            "session/set_model",
+            json!({ "sessionId": sid, "modelId": model }),
+        )
+        .and_then(|id| acp_wait_response(wp, id))
+        {
+            Ok(_) => {
+                wp.current_model = model.to_string();
+            }
+            Err(e) => {
+                if let Ok(mut guard) = wp.auth_cb.lock() {
+                    *guard = None;
+                }
+                return (Err(format!("model geçiş hatası: {}", e)), false, true);
+            }
+        }
+    }
+
+    let sid = wp.session_id.clone();
+    let req_id = match acp_send_rpc(
+        wp,
+        "session/prompt",
+        json!({
+            "sessionId": sid,
+            "prompt": [{ "type": "text", "text": prompt }],
+        }),
+    ) {
+        Ok(id) => id,
+        Err(e) => {
+            if let Ok(mut guard) = wp.auth_cb.lock() {
+                *guard = None;
+            }
+            return (Err(e), false, true);
+        }
+    };
+
+    let mut chunks: Vec<String> = Vec::new();
+    let mut last_step_label = String::new();
+    let mut turn_tokens: i64 = 0;
+    let mut rpc_err: Option<String> = None;
+    let mut got_response = false;
+
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match wp.stdout.read_line(&mut line) {
+            Ok(0) => break,
+            Err(_) => break,
+            Ok(_) => {}
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() || !trimmed.starts_with('{') {
+            continue;
+        }
+        let Ok(ev) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+
+        if ev.get("id").and_then(|x| x.as_u64()) == Some(req_id) {
+            got_response = true;
+            if let Some(err) = ev.get("error") {
+                let msg = err
+                    .get("message")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("agy acp prompt hatası");
+                rpc_err = Some(msg.to_string());
+            } else if let Some(res) = ev.get("result") {
+                if let Some(u) = res.get("usage") {
+                    let inp = u.get("inputTokens").and_then(|x| x.as_i64()).unwrap_or(0);
+                    let out = u.get("outputTokens").and_then(|x| x.as_i64()).unwrap_or(0);
+                    let tot = u.get("totalTokens").and_then(|x| x.as_i64()).unwrap_or(0);
+                    let t = if inp + out > 0 { inp + out } else { tot };
+                    if t > 0 {
+                        turn_tokens = t;
+                    }
+                }
+            }
+            break;
+        }
+
+        if ev.get("method").and_then(|m| m.as_str()) == Some("session/update") {
+            if let Some(upd) = ev.get("params").and_then(|p| p.get("update")) {
+                let kind = upd
+                    .get("sessionUpdate")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("");
+                match kind {
+                    "agent_message_chunk" => {
+                        if let Some(txt) = upd
+                            .get("content")
+                            .and_then(|c| c.get("text"))
+                            .and_then(|s| s.as_str())
+                        {
+                            if !txt.is_empty() {
+                                chunks.push(txt.to_string());
+                                on_delta(txt.to_string());
+                            }
+                        }
+                    }
+                    "tool_call" | "tool_call_update" => {
+                        let tname = upd.get("name").and_then(|s| s.as_str()).unwrap_or("");
+                        if tname == "ask_question" {
+                            store_last_ask_questions(
+                                session,
+                                upd.get("args").or_else(|| upd.get("rawInput")),
+                            );
+                        }
+                        let title = upd
+                            .get("title")
+                            .or_else(|| upd.get("name"))
+                            .and_then(|s| s.as_str())
+                            .unwrap_or("")
+                            .trim();
+                        if !title.is_empty() {
+                            let label = format!("🔧 {}", title);
+                            if label != last_step_label {
+                                last_step_label = label.clone();
+                                on_step(label);
+                            }
+                        }
+                    }
+                    "usage_update" => {
+                        if turn_tokens == 0 {
+                            if let Some(used) = upd.get("used").and_then(|x| x.as_i64()) {
+                                if used > 0 {
+                                    turn_tokens = used;
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    if let Ok(mut guard) = wp.auth_cb.lock() {
+        *guard = None;
+    }
+    wp.last_used = Instant::now();
+
+    if let Some(err) = rpc_err {
+        return (Err(err), got_response && wp.is_alive(), false);
+    }
+    if !got_response {
+        let err_str = wp
+            .stderr_lines
+            .lock()
+            .map(|b| b.join("\n"))
+            .unwrap_or_default();
+        let msg = err_str.trim();
+        return (
+            Err(if msg.is_empty() {
+                "agy acp oturumu beklenmeden kesildi".to_string()
+            } else {
+                msg.to_string()
+            }),
+            false,
+            chunks.is_empty(),
+        );
+    }
+
+    if turn_tokens > 0 {
+        wp.cumulative_tokens = wp.cumulative_tokens.saturating_add(turn_tokens);
+    }
+    let text = chunks.join("");
+    let cid = wp.session_id.clone();
+    let keep_alive = wp.is_alive();
+    (
+        Ok((text, wp.cumulative_tokens, true, Some(cid))),
+        keep_alive,
+        false,
+    )
+}
+
+fn run_agy_acp_sync<F, FD>(
+    session: &str,
+    model: &str,
+    mode: &str,
+    restricted: bool,
+    prompt: &str,
+    conv_id: Option<&str>,
+    on_step: &F,
+    on_delta: &FD,
+) -> Result<(String, i64, bool, Option<String>), String>
+where
+    F: Fn(String) + Send + Sync + Clone + 'static,
+    FD: Fn(String) + Send + Sync,
+{
+    let mut reused = false;
+    let mut wp = if let Some(mut existing) = WARM_ACP_PROCS
+        .lock()
+        .ok()
+        .and_then(|mut m| m.remove(session))
+    {
+        let conv_match = conv_id
+            .filter(|s| !s.is_empty())
+            .map(|cid| existing.session_id == cid)
+            .unwrap_or(false);
+        if conv_match && existing.restricted == restricted && existing.is_alive() {
+            reused = true;
+            existing
+        } else {
+            existing.kill_now();
+            spawn_acp_proc(session, model, mode, restricted, conv_id)?
+        }
+    } else {
+        spawn_acp_proc(session, model, mode, restricted, conv_id)?
+    };
+
+    clear_last_ask_questions(session);
+    let (mut res, mut keep_alive, retryable) =
+        run_turn_on_acp(session, &mut wp, model, prompt, on_step, on_delta);
+
+    if reused && retryable && res.is_err() {
+        clear_last_ask_questions(session);
+        wp.kill_now();
+        wp = spawn_acp_proc(session, model, mode, restricted, conv_id)?;
+        let (r2, ka2, _) = run_turn_on_acp(session, &mut wp, model, prompt, on_step, on_delta);
+        res = r2;
+        keep_alive = ka2;
+    }
+
+    if keep_alive {
+        if let Ok(mut m) = WARM_ACP_PROCS.lock() {
+            m.insert(session.to_string(), wp);
+        } else {
+            wp.kill_now();
+        }
+        evict_lru_warm_procs(session);
+    } else {
+        if let Ok(mut pm) = PROCS.lock() {
+            if pm.get(session).copied() == Some(wp.pid) {
+                pm.remove(session);
+            }
+        }
+        wp.kill_now();
+    }
+
+    res
+}
+
 fn run_agy_sync<F, FD>(
     session: &str,
     model: &str,
@@ -765,17 +1489,29 @@ where
     FD: Fn(String) + Send + Sync,
 {
     let restricted = is_restricted_session(session);
+    let acp_guard_ok = if restricted {
+        crate::vault_guard::ensure_vault_guard_installed().is_ok()
+    } else {
+        crate::vault_guard::ensure_cli_guard_installed().is_ok()
+    };
+    if acp_guard_ok {
+        return run_agy_acp_sync(
+            session, model, mode, restricted, prompt, conv_id, on_step, on_delta,
+        );
+    }
     let mut reused = false;
 
     let mut wp = if let Some(mut existing) = WARM_PROCS.lock().ok().and_then(|mut m| m.remove(session)) {
+        let mode_ok = existing.guard_backed || existing.mode == mode;
         let config_match = existing.model == model
             && existing.effort == effort
-            && existing.mode == mode
+            && mode_ok
             && existing.restricted == restricted
             && conv_id.is_some()
             && existing.conv_id.as_deref() == conv_id;
         if config_match && existing.is_alive() {
             reused = true;
+            existing.mode = mode.to_string();
             existing
         } else {
             existing.kill_now();
@@ -785,13 +1521,16 @@ where
         spawn_warm_proc(session, model, effort, mode, restricted, conv_id)?
     };
 
-    let (mut res, mut keep_alive, retryable) = run_turn_on_warm(&mut wp, prompt, on_step, on_delta);
+    clear_last_ask_questions(session);
+    let (mut res, mut keep_alive, retryable) =
+        run_turn_on_warm(session, &mut wp, prompt, on_step, on_delta);
 
     // If a reused warm process died before producing output, transparently respawn once.
     if reused && retryable && res.is_err() {
+        clear_last_ask_questions(session);
         wp.kill_now();
         wp = spawn_warm_proc(session, model, effort, mode, restricted, conv_id)?;
-        let (r2, ka2, _) = run_turn_on_warm(&mut wp, prompt, on_step, on_delta);
+        let (r2, ka2, _) = run_turn_on_warm(session, &mut wp, prompt, on_step, on_delta);
         res = r2;
         keep_alive = ka2;
     }
@@ -802,6 +1541,7 @@ where
         } else {
             wp.kill_now();
         }
+        evict_lru_warm_procs(session);
     } else {
         if let Ok(mut pm) = PROCS.lock() {
             if pm.get(session).copied() == Some(wp.pid) {
@@ -852,7 +1592,7 @@ where
 
     let mut chain = vec![provider.clone()];
     for &p in CLOUD_CHAIN {
-        if p != provider {
+        if p != provider && !crate::router::is_scarce_provider(p) {
             chain.push(p.to_string());
         }
     }
@@ -862,7 +1602,7 @@ where
 
     for (idx, prov) in chain.iter().enumerate() {
         let eff = effective_effort(prov, &effort);
-        let model = model_for(prov, eff);
+        let model = resolve_live_model(prov, eff);
         let sess_c = session.clone();
         let prompt_c = prompt.clone();
         let mode_c = mode.clone();

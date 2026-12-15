@@ -88,6 +88,39 @@ fn touches_forbidden_dir(target_norm: &str, policy: &GuardPolicy) -> bool {
     touches_agents_dir(target_norm) || is_under(target_norm, &policy.project_dir)
 }
 
+fn is_cmd_delim(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '\\' | '"' | '\'' | ';' | '|' | '&' | '(' | ')' | ',' | '=' | ':' | '<' | '>'
+        )
+}
+
+fn contains_delimited_path(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    for (idx, _) in haystack.match_indices(needle) {
+        let before_ok = idx == 0
+            || haystack[..idx]
+                .chars()
+                .next_back()
+                .map(is_cmd_delim)
+                .unwrap_or(true);
+        let after_idx = idx + needle.len();
+        let after_ok = after_idx == haystack.len()
+            || haystack[after_idx..]
+                .chars()
+                .next()
+                .map(is_cmd_delim)
+                .unwrap_or(true);
+        if before_ok && after_ok {
+            return true;
+        }
+    }
+    false
+}
+
 fn touches_forbidden_cmd(cmdline: &str, cwd: &Path, policy: &GuardPolicy) -> bool {
     let cwd_norm = normalize_win(cwd, cwd);
     if touches_forbidden_dir(&cwd_norm, policy) {
@@ -96,19 +129,15 @@ fn touches_forbidden_cmd(cmdline: &str, cwd: &Path, policy: &GuardPolicy) -> boo
     let low = cmdline.replace('/', "\\").to_ascii_lowercase();
     let proj_norm = normalize_win(&policy.project_dir, &policy.project_dir);
     let proj_trim = proj_norm.trim_end_matches('\\');
-    if !proj_trim.is_empty() && low.contains(proj_trim) {
+    if contains_delimited_path(&low, proj_trim) {
         return true;
     }
-    if let Some(proj_name) = policy
+    let proj_name = policy
         .project_dir
         .file_name()
         .and_then(|s| s.to_str())
         .map(|s| s.to_ascii_lowercase())
-    {
-        if !proj_name.is_empty() && low.contains(&proj_name) {
-            return true;
-        }
-    }
+        .filter(|s| !s.is_empty());
     if low.contains("agydesk-guard")
         || low.contains("agydesk.db")
         || low.contains("atolye.db")
@@ -117,14 +146,8 @@ fn touches_forbidden_cmd(cmdline: &str, cwd: &Path, policy: &GuardPolicy) -> boo
         return true;
     }
     const SENSITIVE: &[&str] = &[".agents", ".agent", ".gemini", ".git", ".ssh"];
-    for tok in low.split(|c: char| {
-        c.is_whitespace()
-            || matches!(
-                c,
-                '\\' | '"' | '\'' | ';' | '|' | '&' | '(' | ')' | ',' | '=' | ':' | '<' | '>'
-            )
-    }) {
-        if SENSITIVE.contains(&tok) {
+    for tok in low.split(is_cmd_delim) {
+        if SENSITIVE.contains(&tok) || proj_name.as_deref() == Some(tok) {
             return true;
         }
     }
@@ -216,7 +239,132 @@ pub fn evaluate_hook(payload: &Value, scope: &str, policy: &GuardPolicy) -> Valu
     }
 }
 
+fn evaluate_full_approval_scope(payload: &Value, scope: &str) -> GuardDecision {
+    let confirm_writes = scope == "full_confirm";
+    let Some(tool_call) = payload.get("toolCall") else {
+        return GuardDecision::Allow;
+    };
+    let raw_name = tool_call
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let name = raw_name
+        .strip_prefix("cortex_step_type_")
+        .unwrap_or(&raw_name);
+    let args = tool_call.get("args").cloned().unwrap_or_else(|| json!({}));
+
+    if name == "run_command" {
+        let cmdline = args
+            .get("CommandLine")
+            .or_else(|| args.get("command_line"))
+            .or_else(|| args.get("command"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        if cmdline.is_empty() {
+            return GuardDecision::Allow;
+        }
+        return GuardDecision::AskApproval {
+            tool: "run_command".to_string(),
+            action: "Terminal Komutu Çalıştırma".to_string(),
+            root_key: "shell".to_string(),
+            root_label: "Terminal (Shell)".to_string(),
+            path: cmdline.to_string(),
+            dst_path: None,
+        };
+    }
+
+    if confirm_writes
+        && matches!(
+            name,
+            "write_file"
+                | "edit_file"
+                | "write_to_file"
+                | "replace_file_content"
+                | "multi_replace_file_content"
+        )
+    {
+        let target = args
+            .get("Path")
+            .or_else(|| args.get("path"))
+            .or_else(|| args.get("TargetFile"))
+            .or_else(|| args.get("target_file"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("(dosya)")
+            .trim();
+        return GuardDecision::AskApproval {
+            tool: name.to_string(),
+            action: "Dosya Yazma / Düzenleme".to_string(),
+            root_key: "write".to_string(),
+            root_label: "Dosya Yazma".to_string(),
+            path: target.to_string(),
+            dst_path: None,
+        };
+    }
+
+    if name == "call_mcp_tool"
+        || name.starts_with("mcp__chrome-devtools__")
+        || name.starts_with("mcp__playwright__")
+    {
+        let (server, tool_name, inner_args) = if name == "call_mcp_tool" {
+            let srv = args
+                .get("ServerName")
+                .or_else(|| args.get("server_name"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            let tn = args
+                .get("ToolName")
+                .or_else(|| args.get("tool_name"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let ia = args
+                .get("Arguments")
+                .or_else(|| args.get("arguments"))
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            (srv, tn, ia)
+        } else if let Some(tn) = name.strip_prefix("mcp__chrome-devtools__") {
+            ("chrome-devtools".to_string(), tn.to_string(), args.clone())
+        } else {
+            let tn = name.strip_prefix("mcp__playwright__").unwrap_or(name);
+            ("playwright".to_string(), tn.to_string(), args.clone())
+        };
+        if server == "chrome-devtools" || server == "playwright" {
+            let detail = inner_args
+                .get("url")
+                .or_else(|| inner_args.get("Url"))
+                .or_else(|| inner_args.get("filePath"))
+                .or_else(|| inner_args.get("text"))
+                .and_then(|v| v.as_str())
+                .map(|s| {
+                    let t: String = s.chars().take(120).collect();
+                    format!("{} → {}", tool_name, t)
+                })
+                .unwrap_or_else(|| format!("{} ({})", tool_name, server));
+            return GuardDecision::AskApproval {
+                tool: format!("{}:{}", server, tool_name),
+                action: "Chrome Tarayıcı Erişimi".to_string(),
+                root_key: "browser".to_string(),
+                root_label: "Chrome Tarayıcı".to_string(),
+                path: detail,
+                dst_path: None,
+            };
+        }
+    }
+
+    GuardDecision::Allow
+}
+
 pub fn evaluate_hook_decision(payload: &Value, scope: &str, policy: &GuardPolicy) -> GuardDecision {
+    if scope == "full_smart" || scope == "full_confirm" {
+        return evaluate_full_approval_scope(payload, scope);
+    }
     // Only enforce restrictions for AgyNote (`restricted`) and AgyStudy (`study`) sessions.
     if scope != "restricted" && scope != "study" {
         return GuardDecision::Allow;
@@ -423,6 +571,25 @@ pub fn evaluate_hook_decision(payload: &Value, scope: &str, policy: &GuardPolicy
                 };
             }
             return GuardDecision::Allow;
+        }
+        if let Some(tokens) = split_simple_tokens(cmdline.trim()) {
+            if let Some(first) = tokens.first() {
+                let first_low = first.replace('/', "\\").to_ascii_lowercase();
+                if first_low.ends_with("agydesk-guard.exe") || first_low.ends_with("agydesk-guard") {
+                    let guard_exe = policy.project_dir.join("agydesk-guard.exe");
+                    let expected_low = guard_exe
+                        .to_string_lossy()
+                        .replace('/', "\\")
+                        .to_ascii_lowercase();
+                    if first_low != expected_low {
+                        return GuardDecision::Deny(format!(
+                            "agydesk-guard.exe yolu değişti (eski yol artık geçersiz). Aynı komutu şu güncel yolla hemen tekrar çalıştır: `{}` (ör: `{} --list \"...\"` veya `--read-doc`).",
+                            guard_exe.display(),
+                            guard_exe.display()
+                        ));
+                    }
+                }
+            }
         }
         if allow_personal {
             let trimmed = cmdline.trim();
@@ -2455,6 +2622,26 @@ pub fn run_read_doc(file_arg: &str) -> i32 {
     }
 }
 
+fn extract_call_key(payload: &Value) -> Option<String> {
+    let tc_id = payload
+        .get("toolCall")
+        .and_then(|tc| tc.get("id"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let conv_id = payload
+        .get("conversationId")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let step_idx = payload
+        .get("stepIdx")
+        .and_then(|v| v.as_i64())
+        .map(|n| n.to_string())
+        .unwrap_or_default();
+    Some(format!("{}|{}|{}", conv_id, step_idx, tc_id))
+}
+
 fn request_ui_approval(
     session: &str,
     tool: &str,
@@ -2463,6 +2650,7 @@ fn request_ui_approval(
     root_label: &str,
     path: &str,
     dst_path: Option<&str>,
+    call_key: Option<&str>,
 ) -> Value {
     let api_url = std::env::var("AGYDESK_API_URL")
         .ok()
@@ -2483,6 +2671,7 @@ fn request_ui_approval(
         "root_label": root_label,
         "path": path,
         "dst_path": dst_path,
+        "call_key": call_key,
     })
     .to_string();
 
@@ -2584,6 +2773,18 @@ pub fn ensure_vault_guard_hook_in(vault_dir: &Path, guard_bin: &Path, via_flag: 
                     }
                 ]
             }
+        ],
+        "PostToolUse": [
+            {
+                "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": cmd_str,
+                        "timeout": 5
+                    }
+                ]
+            }
         ]
     });
 
@@ -2624,14 +2825,354 @@ pub fn ensure_vault_guard_installed() -> Result<(), String> {
     ensure_vault_guard_hook_in(&VAULT_DIR, &guard_bin, via_flag)
 }
 
-/// Entrypoint for `agydesk-guard.exe` invoked by `PreToolUse` hook.
+pub fn ensure_cli_guard_installed() -> Result<(), String> {
+    let (guard_bin, via_flag) = resolve_guard_command().ok_or_else(|| {
+        "agydesk-guard.exe bulunamadı; AgyAI izin kalkanı devreye alınamadı".to_string()
+    })?;
+    ensure_vault_guard_hook_in(&crate::config::CLI_WORKSPACE, &guard_bin, via_flag)
+}
+
+pub fn mode_to_cli_scope(mode: &str) -> &'static str {
+    match mode {
+        "r" => "full",
+        "y" => "full_smart",
+        _ => "full_confirm",
+    }
+}
+
+fn fetch_live_cli_scope(session: &str, fallback_scope: &str) -> String {
+    let fallback = match fallback_scope {
+        "full" | "full_smart" | "full_confirm" => fallback_scope.to_string(),
+        _ => "full_confirm".to_string(),
+    };
+    if session.trim().is_empty() {
+        return fallback;
+    }
+    let api_url = std::env::var("AGYDESK_API_URL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "http://127.0.0.1:8780".to_string());
+    let host_port = api_url
+        .trim_start_matches("http://")
+        .trim_start_matches("https://")
+        .split('/')
+        .next()
+        .unwrap_or("127.0.0.1:8780");
+
+    let body = json!({ "session": session }).to_string();
+    let Ok(mut stream) = TcpStream::connect(host_port) else {
+        return fallback;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+
+    let guard_key = std::env::var("AGYDESK_GUARD_TOKEN").unwrap_or_default();
+    let req = format!(
+        "POST /api/guard/scope HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nX-AgyDesk-Guard-Key: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        host_port,
+        guard_key.trim(),
+        body.len(),
+        body
+    );
+    if stream.write_all(req.as_bytes()).is_err() {
+        return fallback;
+    }
+    let mut resp = String::new();
+    if stream.read_to_string(&mut resp).is_err() {
+        return fallback;
+    }
+    let Some((_, body_str)) = resp.split_once("\r\n\r\n") else {
+        return fallback;
+    };
+    let trimmed = body_str.trim();
+    let json_slice = if let (Some(start), Some(end)) = (trimmed.find('{'), trimmed.rfind('}')) {
+        &trimmed[start..=end]
+    } else {
+        trimmed
+    };
+    let Ok(v) = serde_json::from_str::<Value>(json_slice) else {
+        return fallback;
+    };
+    match v.get("scope").and_then(|s| s.as_str()) {
+        Some("full") => "full".to_string(),
+        Some("full_smart") => "full_smart".to_string(),
+        Some("full_confirm") => "full_confirm".to_string(),
+        _ => fallback,
+    }
+}
+
+struct NoteActivityInfo {
+    rel: String,
+    op: String,
+    line: usize,
+    end_line: usize,
+    agent_id: String,
+}
+
+fn resolve_vault_rel_for_activity(raw_path: &str, cwd: Option<&str>, vault_dir: &Path) -> Option<String> {
+    let trimmed = raw_path.trim().trim_matches('"');
+    if trimmed.is_empty() {
+        return None;
+    }
+    let p = PathBuf::from(trimmed);
+    let abs = if p.is_absolute() {
+        p
+    } else if let Some(c) = cwd.filter(|s| !s.trim().is_empty()) {
+        PathBuf::from(c).join(&p)
+    } else {
+        vault_dir.join(&p)
+    };
+    let abs_norm = abs
+        .to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_string();
+    let v_norm = vault_dir
+        .to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_string();
+    let abs_low = abs_norm.to_ascii_lowercase();
+    let v_low = v_norm.to_ascii_lowercase();
+    let prefix = format!("{}\\", v_low);
+    if !abs_low.starts_with(&prefix) {
+        return None;
+    }
+    let rel = abs_norm[v_norm.len() + 1..].replace('\\', "/");
+    let low_rel = rel.to_ascii_lowercase();
+    if !(low_rel.ends_with(".md") || low_rel.ends_with(".txt")) {
+        return None;
+    }
+    Some(rel)
+}
+
+fn find_substring_line_range(haystack: &str, needle: &str) -> Option<(usize, usize)> {
+    if needle.is_empty() {
+        return None;
+    }
+    let idx = haystack.find(needle)?;
+    let start_line = haystack[..idx].bytes().filter(|&b| b == b'\n').count() + 1;
+    let span = needle.bytes().filter(|&b| b == b'\n').count();
+    Some((start_line, start_line + span))
+}
+
+fn first_diff_line(old: &str, new_txt: &str) -> (usize, usize) {
+    let old_lines: Vec<&str> = old.lines().collect();
+    let new_lines: Vec<&str> = new_txt.lines().collect();
+    let common = old_lines.len().min(new_lines.len());
+    let mut start = 0usize;
+    while start < common && old_lines[start] == new_lines[start] {
+        start += 1;
+    }
+    let line = (start + 1).min(new_lines.len().max(1));
+    let end_line = new_lines.len().max(line);
+    (line, end_line.min(line + 12))
+}
+
+fn extract_note_activity(payload: &Value, vault_dir: &Path) -> Option<NoteActivityInfo> {
+    let tool_call = payload.get("toolCall")?;
+    let raw_name = tool_call
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let name = raw_name
+        .strip_prefix("cortex_step_type_")
+        .unwrap_or(&raw_name);
+    if !matches!(
+        name,
+        "write_file"
+            | "edit_file"
+            | "write_to_file"
+            | "replace_file_content"
+            | "multi_replace_file_content"
+    ) {
+        return None;
+    }
+    let args = tool_call.get("args").cloned().unwrap_or_else(|| json!({}));
+    let target = args
+        .get("Path")
+        .or_else(|| args.get("path"))
+        .or_else(|| args.get("TargetFile"))
+        .or_else(|| args.get("target_file"))
+        .and_then(|v| v.as_str())?;
+    let cwd = payload.get("cwd").and_then(|v| v.as_str());
+    let rel = resolve_vault_rel_for_activity(target, cwd, vault_dir)?;
+    let full_path = vault_dir.join(rel.replace('/', "\\"));
+    let disk_content = std::fs::read_to_string(&full_path).ok();
+
+    let is_append = args.get("Append").and_then(|v| v.as_bool()).unwrap_or(false);
+    let op = if is_append {
+        "append"
+    } else if matches!(name, "write_file" | "write_to_file") {
+        "write"
+    } else {
+        "edit"
+    }
+    .to_string();
+
+    let (line, end_line) = if let Some(sl) = args
+        .get("StartLine")
+        .or_else(|| args.get("start_line"))
+        .and_then(|v| v.as_u64())
+    {
+        let el = args
+            .get("EndLine")
+            .or_else(|| args.get("end_line"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(sl)
+            .max(sl);
+        (sl as usize, el as usize)
+    } else if op == "edit" {
+        let needle = args
+            .get("Target")
+            .or_else(|| args.get("target"))
+            .or_else(|| args.get("TargetContent"))
+            .or_else(|| {
+                args.get("Edits")
+                    .and_then(|e| e.as_array())
+                    .and_then(|a| a.first())
+                    .and_then(|x| x.get("Target"))
+            })
+            .or_else(|| {
+                args.get("ReplacementChunks")
+                    .and_then(|e| e.as_array())
+                    .and_then(|a| a.first())
+                    .and_then(|x| x.get("TargetContent"))
+            })
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let repl = args
+            .get("Replacement")
+            .or_else(|| args.get("replacement"))
+            .or_else(|| args.get("ReplacementContent"))
+            .or_else(|| {
+                args.get("Edits")
+                    .and_then(|e| e.as_array())
+                    .and_then(|a| a.first())
+                    .and_then(|x| x.get("Replacement"))
+            })
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if let Some(ref txt) = disk_content {
+            find_substring_line_range(txt, needle)
+                .or_else(|| find_substring_line_range(txt, repl))
+                .unwrap_or((1, 1))
+        } else {
+            (1, 1)
+        }
+    } else if op == "append" {
+        let existing_lines = disk_content
+            .as_deref()
+            .map(|t| t.lines().count())
+            .unwrap_or(0);
+        let added = args
+            .get("Content")
+            .or_else(|| args.get("content"))
+            .and_then(|v| v.as_str())
+            .map(|c| c.lines().count().max(1))
+            .unwrap_or(1);
+        let start = existing_lines.max(1);
+        (start, start + added.saturating_sub(1))
+    } else {
+        let new_txt = args
+            .get("Content")
+            .or_else(|| args.get("content"))
+            .or_else(|| args.get("CodeContent"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if let Some(ref old) = disk_content {
+            first_diff_line(old, new_txt)
+        } else {
+            (1, new_txt.lines().count().clamp(1, 12))
+        }
+    };
+
+    let agent_id = payload
+        .get("conversationId")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+
+    Some(NoteActivityInfo {
+        rel,
+        op,
+        line: line.max(1),
+        end_line: end_line.max(line.max(1)),
+        agent_id,
+    })
+}
+
+fn post_note_activity(session: &str, phase: &str, info: &NoteActivityInfo) {
+    let api_url = std::env::var("AGYDESK_API_URL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "http://127.0.0.1:8780".to_string());
+    let host_port = api_url
+        .trim_start_matches("http://")
+        .trim_start_matches("https://")
+        .split('/')
+        .next()
+        .unwrap_or("127.0.0.1:8780");
+    let body = json!({
+        "session": session,
+        "agent_id": info.agent_id,
+        "phase": phase,
+        "rel": info.rel,
+        "op": info.op,
+        "line": info.line,
+        "end_line": info.end_line,
+    })
+    .to_string();
+    let Ok(mut stream) = TcpStream::connect(host_port) else {
+        return;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
+    let guard_key = std::env::var("AGYDESK_GUARD_TOKEN").unwrap_or_default();
+    let req = format!(
+        "POST /api/guard/note_activity HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nX-AgyDesk-Guard-Key: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        host_port,
+        guard_key.trim(),
+        body.len(),
+        body
+    );
+    let _ = stream.write_all(req.as_bytes());
+    let mut sink = [0u8; 256];
+    let _ = stream.read(&mut sink);
+}
+
+/// Entrypoint for `agydesk-guard.exe` invoked by `PreToolUse` / `PostToolUse` hook.
 pub fn run_cli_guard() -> i32 {
     let mut input = String::new();
     let _ = io::stdin().read_to_string(&mut input);
     let payload: Value = serde_json::from_str(&input).unwrap_or_else(|_| json!({}));
-    let scope = std::env::var("AGYDESK_SCOPE").unwrap_or_default();
+    let env_scope = std::env::var("AGYDESK_SCOPE").unwrap_or_default();
     let session = std::env::var("AGYDESK_SESSION").unwrap_or_default();
+    let hook_event = payload
+        .get("hookEventName")
+        .and_then(|v| v.as_str())
+        .unwrap_or("PreToolUse");
     let policy = GuardPolicy::from_config();
+    if hook_event.eq_ignore_ascii_case("PostToolUse") {
+        if let Some(act) = extract_note_activity(&payload, &policy.vault_dir) {
+            post_note_activity(&session, "done", &act);
+        }
+        println!("{{}}");
+        return 0;
+    }
+    let scope = if matches!(
+        env_scope.as_str(),
+        "full" | "full_smart" | "full_confirm" | "full_live"
+    ) && !session.trim().is_empty()
+    {
+        fetch_live_cli_scope(&session, &env_scope)
+    } else {
+        env_scope
+    };
+    let call_key = extract_call_key(&payload);
     let decision = match evaluate_hook_decision(&payload, &scope, &policy) {
         GuardDecision::Allow => allow(),
         GuardDecision::Deny(r) => deny(&r),
@@ -2650,8 +3191,14 @@ pub fn run_cli_guard() -> i32 {
             &root_label,
             &path,
             dst_path.as_deref(),
+            call_key.as_deref(),
         ),
     };
+    if decision.get("decision").and_then(|v| v.as_str()) == Some("allow") {
+        if let Some(act) = extract_note_activity(&payload, &policy.vault_dir) {
+            post_note_activity(&session, "start", &act);
+        }
+    }
     println!("{}", decision);
     0
 }
@@ -2691,6 +3238,39 @@ mod tests {
             &p,
         );
         assert_eq!(res["decision"], "allow");
+    }
+
+    #[test]
+    fn mode_to_cli_scope_maps_all_modes() {
+        assert_eq!(mode_to_cli_scope("r"), "full");
+        assert_eq!(mode_to_cli_scope("y"), "full_smart");
+        assert_eq!(mode_to_cli_scope("g"), "full_confirm");
+        assert_eq!(mode_to_cli_scope("unknown"), "full_confirm");
+    }
+
+    #[test]
+    fn full_smart_and_confirm_scopes_gate_approvals() {
+        let p = test_policy();
+        let cmd = hook_call(
+            "run_command",
+            json!({ "CommandLine": "Copy-Item a.ipynb G:\\Drive'ım\\a.ipynb -Force" }),
+        );
+        let wr = hook_call("write_file", json!({ "Path": r"C:\Users\demo\test.py" }));
+        let rd = hook_call("read_file", json!({ "Path": r"C:\Users\demo\test.py" }));
+
+        let smart_cmd = evaluate_hook(&cmd, "full_smart", &p);
+        assert_eq!(smart_cmd["decision"], "ask");
+        assert_eq!(smart_cmd["root_key"], "shell");
+        assert_eq!(evaluate_hook(&wr, "full_smart", &p)["decision"], "allow");
+        assert_eq!(evaluate_hook(&rd, "full_smart", &p)["decision"], "allow");
+
+        let conf_cmd = evaluate_hook(&cmd, "full_confirm", &p);
+        assert_eq!(conf_cmd["decision"], "ask");
+        assert_eq!(conf_cmd["root_key"], "shell");
+        let conf_wr = evaluate_hook(&wr, "full_confirm", &p);
+        assert_eq!(conf_wr["decision"], "ask");
+        assert_eq!(conf_wr["root_key"], "write");
+        assert_eq!(evaluate_hook(&rd, "full_confirm", &p)["decision"], "allow");
     }
 
     #[test]
@@ -2957,6 +3537,69 @@ mod tests {
             evaluate_hook(&hook_call("run_command", json!({ "CommandLine": "sqlite3 atolye.db .tables" })), "study", &p)["decision"],
             "deny"
         );
+        // Regression: project_dir named "agydesk" must NOT block "AgyDesk_Belgeler" / "AgyDesk_Notlar" paths
+        let mut p_agydesk = test_policy();
+        p_agydesk.project_dir = PathBuf::from(r"C:\Users\demo\agydesk");
+        assert_eq!(
+            evaluate_hook(
+                &hook_call("run_command", json!({ "CommandLine": r#"Get-ChildItem "C:\Users\demo\Desktop\AgyDesk_Belgeler\Kontrol Sistemlerine Giriş""# })),
+                "study",
+                &p_agydesk
+            )["decision"],
+            "ask"
+        );
+        assert_eq!(
+            evaluate_hook(
+                &hook_call("run_command", json!({ "CommandLine": r#"dir "C:\Users\demo\agydesk_belgeler""# })),
+                "study",
+                &p_agydesk
+            )["decision"],
+            "ask"
+        );
+        assert_eq!(
+            evaluate_hook(
+                &hook_call("run_command", json!({ "CommandLine": r#"dir "C:\Users\demo\agydesk\src-rust""# })),
+                "study",
+                &p_agydesk
+            )["decision"],
+            "deny"
+        );
+        assert_eq!(
+            evaluate_hook(
+                &hook_call("run_command", json!({ "CommandLine": "cd agydesk" })),
+                "study",
+                &p_agydesk
+            )["decision"],
+            "deny"
+        );
+        assert_eq!(
+            evaluate_hook(
+                &hook_call("run_command", json!({ "CommandLine": "sqlite3 agydesk.db .tables" })),
+                "study",
+                &p_agydesk
+            )["decision"],
+            "deny"
+        );
+        // Stale ai-workstation\agydesk-guard.exe path from pre-rename chats -> actionable redirect message
+        let stale_guard = evaluate_hook(
+            &hook_call("run_command", json!({ "CommandLine": r#"C:\Users\demo\ai-workstation\agydesk-guard.exe --list "C:\Users\demo\Desktop\AgyDesk_Belgeler""# })),
+            "study",
+            &p_agydesk,
+        );
+        assert_eq!(stale_guard["decision"], "deny");
+        assert!(stale_guard["reason"]
+            .as_str()
+            .unwrap_or("")
+            .contains(r"C:\Users\demo\agydesk\agydesk-guard.exe"));
+        // Current agydesk\agydesk-guard.exe --list on vault -> auto-allow
+        assert_eq!(
+            evaluate_hook(
+                &hook_call("run_command", json!({ "CommandLine": r#"C:\Users\demo\agydesk\agydesk-guard.exe --list "C:\Users\demo\Desktop\AgyDesk_Belgeler""# })),
+                "study",
+                &p_agydesk,
+            )["decision"],
+            "allow"
+        );
     }
 
     #[test]
@@ -3162,5 +3805,19 @@ mod tests {
             "*"
         );
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn extract_call_key_identifies_unique_tool_call() {
+        let payload = json!({
+            "conversationId": "conv-123",
+            "stepIdx": 7,
+            "toolCall": { "id": "toolu_01", "name": "run_command", "args": {} }
+        });
+        assert_eq!(
+            extract_call_key(&payload).as_deref(),
+            Some("conv-123|7|toolu_01")
+        );
+        assert_eq!(extract_call_key(&json!({"toolCall": {"name": "run_command"}})), None);
     }
 }

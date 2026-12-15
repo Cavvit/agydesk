@@ -480,7 +480,9 @@ pub fn init() {
         CREATE TABLE IF NOT EXISTS ui_state(
           key TEXT PRIMARY KEY, val TEXT, updated_ts REAL);
         CREATE TABLE IF NOT EXISTS agy_usage_cache(
-          id INTEGER PRIMARY KEY CHECK(id=1), raw TEXT, ts REAL);",
+          id INTEGER PRIMARY KEY CHECK(id=1), raw TEXT, ts REAL);
+        CREATE TABLE IF NOT EXISTS trusted_html(
+          path TEXT PRIMARY KEY, granted_ts REAL);",
     );
 
     if let Ok(raw) = c.query_row("SELECT raw FROM agy_usage_cache WHERE id=1", [], |r| {
@@ -965,6 +967,51 @@ pub fn set_ui_state(items: &serde_json::Map<String, Value>) {
         }
     }
     let _ = tx.commit();
+}
+
+fn normalize_trusted_html_key(path: &std::path::Path) -> String {
+    let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut s = canon.to_string_lossy().to_string();
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        s = rest.to_string();
+    }
+    if cfg!(windows) {
+        s = s.replace('/', "\\").to_ascii_lowercase();
+    }
+    s
+}
+
+pub fn is_trusted_html(path: &std::path::Path) -> bool {
+    let key = normalize_trusted_html_key(path);
+    if key.is_empty() {
+        return false;
+    }
+    let Ok(c) = open_conn() else { return false };
+    c.query_row(
+        "SELECT 1 FROM trusted_html WHERE path=?1 LIMIT 1",
+        params![key],
+        |_| Ok(true),
+    )
+    .unwrap_or(false)
+}
+
+pub fn set_trusted_html(path: &std::path::Path, allow: bool) -> bool {
+    let key = normalize_trusted_html_key(path);
+    if key.is_empty() {
+        return false;
+    }
+    let Ok(c) = open_conn() else { return false };
+    if allow {
+        let _ = c.execute(
+            "INSERT INTO trusted_html(path, granted_ts) VALUES(?1, ?2)
+             ON CONFLICT(path) DO UPDATE SET granted_ts=excluded.granted_ts",
+            params![key, now_ts()],
+        );
+        true
+    } else {
+        let _ = c.execute("DELETE FROM trusted_html WHERE path=?1", params![key]);
+        false
+    }
 }
 
 #[cfg(test)]

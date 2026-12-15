@@ -51,8 +51,16 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 static PROCESS_JOB_HANDLE: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
+fn app_user_model_id_for_mode(is_reader: bool) -> &'static str {
+    if is_reader {
+        "AgyDesk.Reader"
+    } else {
+        "AgyDesk.Workstation"
+    }
+}
+
 #[cfg(target_os = "windows")]
-fn init_windows_process_lifecycle() {
+fn init_windows_process_lifecycle(is_reader: bool) {
     #[link(name = "shell32")]
     extern "system" {
         fn SetCurrentProcessExplicitAppUserModelID(app_id: *const u16) -> i32;
@@ -101,14 +109,18 @@ fn init_windows_process_lifecycle() {
         fn CloseHandle(h_object: isize) -> i32;
     }
     const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: u32 = 9;
+    const JOB_OBJECT_LIMIT_BREAKAWAY_OK: u32 = 0x0800;
     const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x2000;
-    let app_id: Vec<u16> = "AgyDesk.Workstation\0".encode_utf16().collect();
+    let app_id: Vec<u16> = format!("{}\0", app_user_model_id_for_mode(is_reader))
+        .encode_utf16()
+        .collect();
     unsafe {
         let _ = SetCurrentProcessExplicitAppUserModelID(app_id.as_ptr());
         let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
         if job != 0 {
             let mut info: JobObjectExtendedLimitInformation = std::mem::zeroed();
-            info.basic_limit_information.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            info.basic_limit_information.limit_flags =
+                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
             let ok = SetInformationJobObject(
                 job,
                 JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -125,10 +137,15 @@ fn init_windows_process_lifecycle() {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn init_windows_process_lifecycle() {}
+fn init_windows_process_lifecycle(_is_reader: bool) {}
+
+fn is_main_agydesk_window_title(title: &str) -> bool {
+    let t = title.trim();
+    !t.is_empty() && t != "AgyPet" && !t.contains("AgyDesk Reader") && t.contains("AgyDesk")
+}
 
 #[cfg(target_os = "windows")]
-fn focus_existing_agydesk_window() -> bool {
+fn has_existing_main_window() -> bool {
     #[link(name = "user32")]
     extern "system" {
         fn EnumWindows(
@@ -136,13 +153,9 @@ fn focus_existing_agydesk_window() -> bool {
             l_param: isize,
         ) -> i32;
         fn IsWindowVisible(hwnd: isize) -> i32;
-        fn IsIconic(hwnd: isize) -> i32;
-        fn ShowWindow(hwnd: isize, n_cmd_show: i32) -> i32;
-        fn SetForegroundWindow(hwnd: isize) -> i32;
         fn GetWindowThreadProcessId(hwnd: isize, lpdw_process_id: *mut u32) -> u32;
         fn GetWindowTextW(hwnd: isize, lp_string: *mut u16, n_max_count: i32) -> i32;
     }
-    const SW_RESTORE: i32 = 9;
     unsafe extern "system" fn enum_cb(hwnd: isize, l_param: isize) -> i32 {
         if IsWindowVisible(hwnd) == 0 {
             return 1;
@@ -154,28 +167,163 @@ fn focus_existing_agydesk_window() -> bool {
             let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
             if len > 0 {
                 let title = String::from_utf16_lossy(&buf[..len as usize]);
-                if title.contains("AgyDesk Reader") {
-                    return 1;
+                if is_main_agydesk_window_title(&title) {
+                    let out = l_param as *mut isize;
+                    *out = hwnd;
+                    return 0;
                 }
             }
-            let out = l_param as *mut isize;
-            *out = hwnd;
-            return 0;
         }
         1
     }
     unsafe {
         let mut found: isize = 0;
         EnumWindows(enum_cb, &mut found as *mut isize as isize);
-        if found != 0 {
-            if IsIconic(found) != 0 {
-                ShowWindow(found, SW_RESTORE);
+        found != 0
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn has_existing_pet_window() -> bool {
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumWindows(
+            lp_enum_func: unsafe extern "system" fn(isize, isize) -> i32,
+            l_param: isize,
+        ) -> i32;
+        fn GetWindowThreadProcessId(hwnd: isize, lpdw_process_id: *mut u32) -> u32;
+        fn GetWindowTextW(hwnd: isize, lp_string: *mut u16, n_max_count: i32) -> i32;
+    }
+    unsafe extern "system" fn enum_cb(hwnd: isize, l_param: isize) -> i32 {
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid != 0 && pid != std::process::id() && is_agydesk_pid(pid) {
+            let mut buf = [0u16; 64];
+            let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+            if len > 0 {
+                let title = String::from_utf16_lossy(&buf[..len as usize]);
+                if title == "AgyPet" {
+                    let out = l_param as *mut isize;
+                    *out = hwnd;
+                    return 0;
+                }
             }
-            SetForegroundWindow(found);
+        }
+        1
+    }
+    unsafe {
+        let mut found: isize = 0;
+        EnumWindows(enum_cb, &mut found as *mut isize as isize);
+        found != 0
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn has_other_agydesk_process() -> bool {
+    #[repr(C)]
+    struct ProcessEntry32W {
+        dw_size: u32,
+        cnt_usage: u32,
+        th32_process_id: u32,
+        th32_default_heap_id: usize,
+        th32_module_id: u32,
+        cnt_threads: u32,
+        th32_parent_process_id: u32,
+        pc_pri_class_base: i32,
+        dw_flags: u32,
+        sz_exe_file: [u16; 260],
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateToolhelp32Snapshot(dw_flags: u32, th32_process_id: u32) -> isize;
+        fn Process32FirstW(h_snapshot: isize, lppe: *mut ProcessEntry32W) -> i32;
+        fn Process32NextW(h_snapshot: isize, lppe: *mut ProcessEntry32W) -> i32;
+        fn CloseHandle(h_object: isize) -> i32;
+    }
+    const TH32CS_SNAPPROCESS: u32 = 0x00000002;
+    const INVALID_HANDLE_VALUE: isize = -1;
+    let self_pid = std::process::id();
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == 0 || snap == INVALID_HANDLE_VALUE {
             return true;
         }
-        false
+        let mut entry: ProcessEntry32W = std::mem::zeroed();
+        entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
+        let mut found = false;
+        if Process32FirstW(snap, &mut entry) != 0 {
+            loop {
+                if entry.th32_process_id != 0 && entry.th32_process_id != self_pid {
+                    let end = entry
+                        .sz_exe_file
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or(entry.sz_exe_file.len());
+                    let name = String::from_utf16_lossy(&entry.sz_exe_file[..end]);
+                    if name.eq_ignore_ascii_case("agydesk.exe") {
+                        found = true;
+                        break;
+                    }
+                }
+                if Process32NextW(snap, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+        CloseHandle(snap);
+        found
     }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn has_existing_main_window() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "windows"))]
+fn has_existing_pet_window() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "windows"))]
+fn has_other_agydesk_process() -> bool {
+    false
+}
+
+fn spawn_detached_daemon() -> bool {
+    let exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(_) => return false,
+    };
+    #[cfg(target_os = "windows")]
+    let spawned = {
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x01000000;
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.arg("--daemon-only")
+            .creation_flags(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB);
+        if cmd.spawn().is_ok() {
+            true
+        } else {
+            let mut fb = std::process::Command::new(&exe);
+            fb.arg("--daemon-only").creation_flags(CREATE_NO_WINDOW);
+            fb.spawn().is_ok()
+        }
+    };
+    #[cfg(not(target_os = "windows"))]
+    let spawned = std::process::Command::new(&exe)
+        .arg("--daemon-only")
+        .spawn()
+        .is_ok();
+    if !spawned {
+        return false;
+    }
+    for _ in 0..80 {
+        if is_port_listening() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    false
 }
 
 #[cfg(target_os = "windows")]
@@ -269,9 +417,58 @@ fn enqueue_file_to_existing_reader(path: &std::path::Path) -> bool {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
-fn focus_existing_agydesk_window() -> bool {
-    false
+fn reset_daemon_audio_outputs() -> bool {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    let (session_token, _) = config::read_ui_session_tokens();
+    if session_token.is_empty() {
+        return false;
+    }
+    let body = r#"{"action":"reset_app_outputs"}"#;
+    let mut stream = match TcpStream::connect_timeout(
+        &"127.0.0.1:8780".parse().unwrap(),
+        Duration::from_millis(600),
+    ) {
+        Ok(s) => s,
+        Err(_) => return false,
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(3000)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(900)));
+    let req = format!(
+        "POST /api/media/cmd HTTP/1.1\r\nHost: 127.0.0.1:8780\r\nContent-Type: application/json\r\nx-agydesk-token: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        session_token,
+        body.len(),
+        body
+    );
+    if stream.write_all(req.as_bytes()).is_err() {
+        return false;
+    }
+    let mut resp = [0u8; 64];
+    match stream.read(&mut resp) {
+        Ok(n) if n > 0 => {
+            let head = String::from_utf8_lossy(&resp[..n]);
+            head.starts_with("HTTP/1.1 200") || head.starts_with("HTTP/1.0 200")
+        }
+        _ => false,
+    }
+}
+
+fn shutdown_media_on_exit(is_main_window: bool, owns_server: bool, media_cleaned: &mut bool) {
+    if *media_cleaned {
+        return;
+    }
+    *media_cleaned = true;
+    if is_main_window && !has_existing_main_window() {
+        if owns_server {
+            media::shutdown(true);
+        } else if !reset_daemon_audio_outputs() {
+            media::shutdown(true);
+        } else {
+            media::shutdown(false);
+        }
+    } else {
+        media::shutdown(false);
+    }
 }
 
 /// Opt out of Windows 10/11 EcoQoS execution-speed throttling so WebView2 UI stays responsive on battery / silent mode.
@@ -315,6 +512,117 @@ struct TtsWorker {
     _stdin: std::process::ChildStdin,
 }
 
+#[derive(Clone, Debug, serde::Serialize, Deserialize, Default)]
+struct PetState {
+    #[serde(default)]
+    pomo_running: bool,
+    #[serde(default)]
+    pomo_sec: i64,
+    #[serde(default)]
+    pomo_total: i64,
+    #[serde(default)]
+    pomo_mode: String,
+    #[serde(default)]
+    dikte_active: bool,
+    #[serde(default)]
+    ai_running: bool,
+    #[serde(default)]
+    ai_count: usize,
+    #[serde(default)]
+    ai_step: String,
+    #[serde(default)]
+    guard_pending: usize,
+    #[serde(default)]
+    theme: String,
+    #[serde(default)]
+    user_name: String,
+    #[serde(default)]
+    pet_sound: Option<bool>,
+    #[serde(default)]
+    pet_voice: String,
+    #[serde(default)]
+    pet_quip_freq: String,
+    #[serde(default)]
+    pet_taste: Value,
+    #[serde(default)]
+    pet_custom_quotes: Vec<String>,
+    #[serde(default)]
+    active_mode: String,
+    #[serde(default)]
+    active_note: String,
+    #[serde(default)]
+    media_playing: bool,
+    #[serde(default)]
+    media_title: String,
+    #[serde(default)]
+    media_artist: String,
+}
+
+fn hydrate_pet_state(ps: &mut PetState) {
+    let ui = store::get_ui_state();
+    if ps.theme.is_empty() {
+        ps.theme = ui
+            .get("agydesk_theme")
+            .and_then(|v| v.as_str())
+            .unwrap_or("obsidian")
+            .to_string();
+    }
+    if ps.user_name.is_empty() {
+        ps.user_name = ui
+            .get("pet_user_name")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                std::env::var("USERNAME")
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or_default();
+    }
+    if ps.pet_sound.is_none() {
+        ps.pet_sound = Some(
+            ui.get("pet_sound")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true),
+        );
+    }
+    if ps.pet_voice.is_empty() {
+        ps.pet_voice = ui
+            .get("pet_voice")
+            .and_then(|v| v.as_str())
+            .filter(|s| matches!(*s, "jarvis" | "vader" | "deadpool" | "gandalf" | "yoda" | "hermione" | "minion"))
+            .unwrap_or("jarvis")
+            .to_string();
+    }
+    if ps.pet_quip_freq.is_empty() {
+        ps.pet_quip_freq = ui
+            .get("pet_quip_freq")
+            .and_then(|v| v.as_str())
+            .filter(|s| matches!(*s, "frequent" | "normal" | "off"))
+            .unwrap_or("normal")
+            .to_string();
+    }
+    if ps.pet_taste.is_null() {
+        if let Some(t) = ui.get("pet_taste") {
+            if t.is_object() {
+                ps.pet_taste = t.clone();
+            }
+        }
+    }
+    if ps.pet_custom_quotes.is_empty() {
+        if let Some(arr) = ui.get("pet_custom_quotes").and_then(|v| v.as_array()) {
+            ps.pet_custom_quotes = arr
+                .iter()
+                .filter_map(|x| x.as_str().map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .take(80)
+                .collect();
+        }
+    }
+}
+
 #[derive(Clone)]
 struct AppState {
     tx: broadcast::Sender<Value>,
@@ -322,17 +630,38 @@ struct AppState {
     steps: Arc<Mutex<HashMap<String, String>>>,
     src_hashes: Arc<Mutex<HashMap<String, u64>>>,
     mem_hashes: Arc<Mutex<HashMap<String, u64>>>,
+    session_tokens: Arc<Mutex<HashMap<String, (String, i64)>>>,
     auth_needed: Arc<AtomicBool>,
     auth_running: Arc<AtomicBool>,
     guard_pending: Arc<Mutex<HashMap<String, (String, oneshot::Sender<bool>)>>>,
     guard_meta: Arc<Mutex<HashMap<String, Value>>>,
     guard_grants: Arc<Mutex<HashMap<String, HashSet<String>>>>,
+    guard_modes: Arc<Mutex<HashMap<String, String>>>,
+    guard_recent_decisions: Arc<Mutex<HashMap<String, (bool, Instant)>>>,
     guard_seq: Arc<AtomicU64>,
     focused_clients: Arc<Mutex<HashMap<String, Instant>>>,
     tts_worker: Arc<tokio::sync::Mutex<Option<TtsWorker>>>,
     tts_cache: Arc<Mutex<Vec<(String, Vec<u8>)>>>,
     vault_cache: Arc<Mutex<Option<(Instant, Value)>>>,
     vault_scan_lock: Arc<tokio::sync::Mutex<()>>,
+    pet_state: Arc<Mutex<PetState>>,
+}
+
+fn emit_pet_state_snapshot(st: &AppState) {
+    let mut snapshot = st.pet_state.lock().map(|g| g.clone()).unwrap_or_default();
+    let live_ai_count = st.tasks.lock().map(|t| t.len()).unwrap_or(0);
+    let live_guard = st.guard_pending.lock().map(|g| g.len()).unwrap_or(0);
+    snapshot.ai_running = snapshot.ai_running || live_ai_count > 0;
+    snapshot.ai_count = if live_ai_count > 0 {
+        live_ai_count
+    } else if snapshot.ai_running {
+        1
+    } else {
+        0
+    };
+    snapshot.guard_pending = live_guard;
+    hydrate_pet_state(&mut snapshot);
+    st.emit("pet_state", json!(snapshot));
 }
 
 const VAULT_CACHE_TTL: Duration = Duration::from_secs(10);
@@ -344,9 +673,38 @@ fn hash_str(s: &str) -> u64 {
 }
 
 impl AppState {
+    fn set_guard_mode(&self, sess: &str, mode: &str) {
+        if config::is_restricted_session(sess) {
+            return;
+        }
+        let scope = vault_guard::mode_to_cli_scope(mode).to_string();
+        if let Ok(mut map) = self.guard_modes.lock() {
+            map.insert(sess.to_string(), scope);
+        }
+    }
+
     fn invalidate_vault_cache(&self) {
         if let Ok(mut c) = self.vault_cache.lock() {
             *c = None;
+        }
+    }
+
+    fn compute_turn_tokens(&self, sess: &str, conv_id: Option<&str>, total_tokens: i64) -> i64 {
+        if total_tokens <= 0 {
+            return 0;
+        }
+        let cid_key = conv_id.unwrap_or("").to_string();
+        if let Ok(mut map) = self.session_tokens.lock() {
+            let delta = match map.get(sess) {
+                Some((prev_cid, prev_tot)) if *prev_cid == cid_key && total_tokens >= *prev_tot => {
+                    total_tokens - *prev_tot
+                }
+                _ => total_tokens,
+            };
+            map.insert(sess.to_string(), (cid_key, total_tokens));
+            delta
+        } else {
+            total_tokens
         }
     }
 
@@ -446,6 +804,10 @@ struct RunReq {
     active_note: Option<String>,
     #[serde(default)]
     force_provider: Option<String>,
+    #[serde(default)]
+    model_approved: bool,
+    #[serde(default)]
+    avoid_scarce: bool,
     #[serde(default = "default_true")]
     memory_enabled: bool,
 }
@@ -600,6 +962,8 @@ struct TtsReq {
     voice: Option<String>,
     #[serde(default)]
     rate: Option<String>,
+    #[serde(default)]
+    pitch: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -917,11 +1281,20 @@ async fn get_ui_state_ep() -> Json<Value> {
     Json(Value::Object(store::get_ui_state()))
 }
 
-async fn set_ui_state_ep(body: Bytes) -> Response {
+async fn set_ui_state_ep(State(st): State<AppState>, body: Bytes) -> Response {
     let Ok(Value::Object(map)) = serde_json::from_slice::<Value>(&body) else {
         return err_resp(StatusCode::BAD_REQUEST, "Geçersiz JSON nesnesi".to_string());
     };
     store::set_ui_state(&map);
+    if let Some(theme) = map.get("agydesk_theme").and_then(|v| v.as_str()) {
+        let t = theme.trim().to_string();
+        if !t.is_empty() {
+            if let Ok(mut ps) = st.pet_state.lock() {
+                ps.theme = t;
+            }
+            emit_pet_state_snapshot(&st);
+        }
+    }
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -1188,7 +1561,7 @@ async def handle(reader, writer):
         if not line:
             return
         req = json.loads(line.decode('utf-8'))
-        c = edge_tts.Communicate(req['text'], req['voice'], rate=req['rate'])
+        c = edge_tts.Communicate(req['text'], req['voice'], rate=req['rate'], pitch=req.get('pitch') or '+0Hz')
         async for ch in c.stream():
             if ch['type'] == 'audio':
                 writer.write(ch['data'])
@@ -1213,7 +1586,7 @@ async def main():
 asyncio.run(main())
 "#;
 
-fn normalize_tts_req(r: &TtsReq) -> Result<(String, String, String, String), Response> {
+fn normalize_tts_req(r: &TtsReq) -> Result<(String, String, String, String, String), Response> {
     let text = r.text.trim().to_string();
     if text.is_empty() {
         return Err(err_resp(StatusCode::BAD_REQUEST, "Okunacak metin boş".to_string()));
@@ -1244,8 +1617,21 @@ fn normalize_tts_req(r: &TtsReq) -> Result<(String, String, String, String), Res
         })
         .unwrap_or("-5%")
         .to_string();
-    let cache_key = format!("{}|{}|{}", voice, rate, text);
-    Ok((text, voice, rate, cache_key))
+    let pitch = r
+        .pitch
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| {
+            (s.starts_with('+') || s.starts_with('-'))
+                && s.ends_with("Hz")
+                && s.len() >= 4
+                && s.len() <= 6
+                && s[1..s.len() - 2].chars().all(|c| c.is_ascii_digit())
+        })
+        .unwrap_or("+0Hz")
+        .to_string();
+    let cache_key = format!("{}|{}|{}|{}", voice, rate, pitch, text);
+    Ok((text, voice, rate, pitch, cache_key))
 }
 
 fn tts_cache_get(st: &AppState, key: &str) -> Option<Vec<u8>> {
@@ -1353,7 +1739,7 @@ async fn connect_tts_worker(st: &AppState, payload: &str) -> Result<tokio::net::
 }
 
 async fn tts_stream_ep(State(st): State<AppState>, Query(r): Query<TtsReq>) -> Response {
-    let (text, voice, rate, cache_key) = match normalize_tts_req(&r) {
+    let (text, voice, rate, pitch, cache_key) = match normalize_tts_req(&r) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
@@ -1366,7 +1752,7 @@ async fn tts_stream_ep(State(st): State<AppState>, Query(r): Query<TtsReq>) -> R
             .unwrap_or_else(|_| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "Ses yanıtı oluşturulamadı".to_string()));
     }
 
-    let payload = json!({ "text": text, "voice": voice, "rate": rate }).to_string();
+    let payload = json!({ "text": text, "voice": voice, "rate": rate, "pitch": pitch }).to_string();
     let mut stream = match connect_tts_worker(&st, &payload).await {
         Ok(s) => s,
         Err(e) => return err_resp(StatusCode::SERVICE_UNAVAILABLE, e),
@@ -1425,7 +1811,7 @@ async fn tts_stream_ep(State(st): State<AppState>, Query(r): Query<TtsReq>) -> R
 }
 
 async fn tts_ep(State(st): State<AppState>, Json(r): Json<TtsReq>) -> Response {
-    let (text, voice, rate, cache_key) = match normalize_tts_req(&r) {
+    let (text, voice, rate, pitch, cache_key) = match normalize_tts_req(&r) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
@@ -1438,7 +1824,7 @@ async fn tts_ep(State(st): State<AppState>, Json(r): Json<TtsReq>) -> Response {
             .unwrap_or_else(|_| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "Ses yanıtı oluşturulamadı".to_string()));
     }
 
-    let payload = json!({ "text": text, "voice": voice, "rate": rate }).to_string();
+    let payload = json!({ "text": text, "voice": voice, "rate": rate, "pitch": pitch }).to_string();
     let mut stream = match connect_tts_worker(&st, &payload).await {
         Ok(s) => s,
         Err(e) => return err_resp(StatusCode::SERVICE_UNAVAILABLE, e),
@@ -1616,6 +2002,10 @@ struct LocalPathQuery {
     path: String,
 }
 
+const HTML_STRICT_CSP: &str =
+    "sandbox allow-scripts; default-src 'unsafe-inline' data: blob:; connect-src 'none'";
+const HTML_TRUSTED_LOOPBACK_CSP: &str = "sandbox allow-scripts allow-forms allow-downloads allow-modals; default-src 'unsafe-inline' 'unsafe-eval' data: blob: http://127.0.0.1:* http://localhost:*; connect-src http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:* data: blob:; img-src data: blob: http://127.0.0.1:* http://localhost:*; media-src data: blob: http://127.0.0.1:* http://localhost:*";
+
 fn apply_raw_sandbox_headers(mut resp: Response, path: &std::path::Path) -> Response {
     let ext = path
         .extension()
@@ -1641,11 +2031,15 @@ fn apply_raw_sandbox_headers(mut resp: Response, path: &std::path::Path) -> Resp
         || ct_low.starts_with("image/svg")
         || ct_low.contains("javascript");
     if is_html_or_xml {
+        let trusted_local =
+            matches!(ext.as_str(), "html" | "htm") && store::is_trusted_html(path);
         resp.headers_mut().insert(
             header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_static(
-                "sandbox allow-scripts; default-src 'unsafe-inline' data: blob:; connect-src 'none'",
-            ),
+            HeaderValue::from_static(if trusted_local {
+                HTML_TRUSTED_LOOPBACK_CSP
+            } else {
+                HTML_STRICT_CSP
+            }),
         );
     } else if is_svg_or_script {
         resp.headers_mut().insert(
@@ -1656,6 +2050,80 @@ fn apply_raw_sandbox_headers(mut resp: Response, path: &std::path::Path) -> Resp
         );
     }
     resp
+}
+
+#[derive(Deserialize, Default)]
+struct TrustedHtmlQuery {
+    rel: Option<String>,
+    path: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct TrustedHtmlPostReq {
+    rel: Option<String>,
+    path: Option<String>,
+    trusted: bool,
+}
+
+fn resolve_html_target_path(
+    rel: Option<&str>,
+    path: Option<&str>,
+) -> Result<std::path::PathBuf, String> {
+    let p = if let Some(r) = rel.map(str::trim).filter(|s| !s.is_empty()) {
+        vault::safe_path(r).map_err(|_| "Geçersiz kasa yolu".to_string())?
+    } else if let Some(abs) = path.map(str::trim).filter(|s| !s.is_empty()) {
+        validate_ext_md_path(abs)
+            .or_else(|_| vault::resolve_preview_path(abs).map_err(|_| "Geçersiz dosya yolu".to_string()))?
+    } else {
+        return Err("Dosya yolu belirtilmedi".to_string());
+    };
+    if !p.is_file() {
+        return Err("HTML dosyası bulunamadı".to_string());
+    }
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if ext != "html" && ext != "htm" {
+        return Err("Yalnızca .html / .htm dosyalarına izin verilebilir".to_string());
+    }
+    Ok(p)
+}
+
+async fn guard_trusted_html_get_ep(
+    headers: axum::http::HeaderMap,
+    Query(q): Query<TrustedHtmlQuery>,
+) -> Response {
+    if !has_valid_guard_ui(&headers) {
+        return err_resp(
+            StatusCode::FORBIDDEN,
+            "Yalnızca AgyDesk arayüzünden sorgulanabilir".to_string(),
+        );
+    }
+    match resolve_html_target_path(q.rel.as_deref(), q.path.as_deref()) {
+        Ok(p) => Json(json!({ "ok": true, "trusted": store::is_trusted_html(&p) })).into_response(),
+        Err(msg) => err_resp(StatusCode::BAD_REQUEST, msg),
+    }
+}
+
+async fn guard_trusted_html_post_ep(
+    headers: axum::http::HeaderMap,
+    Json(r): Json<TrustedHtmlPostReq>,
+) -> Response {
+    if !has_valid_guard_ui(&headers) {
+        return err_resp(
+            StatusCode::FORBIDDEN,
+            "HTML izni yalnızca AgyDesk arayüzünden değiştirilebilir".to_string(),
+        );
+    }
+    match resolve_html_target_path(r.rel.as_deref(), r.path.as_deref()) {
+        Ok(p) => {
+            let trusted = store::set_trusted_html(&p, r.trusted);
+            Json(json!({ "ok": true, "trusted": trusted })).into_response()
+        }
+        Err(msg) => err_resp(StatusCode::BAD_REQUEST, msg),
+    }
 }
 
 async fn local_raw_file_ep(
@@ -1831,10 +2299,17 @@ async fn events_ep(
 
 async fn run_job(st: AppState, r: RunReq, mut dec: router::Decision) {
     let sess = r.session.clone();
+    let resolved_effort = config::resolve_effort(
+        &r.effort,
+        &r.text,
+        r.skill.as_deref(),
+        !r.images.is_empty(),
+        r.sources.len(),
+    );
     let init_step = if dec.provider == "local" {
         format!("{} çalışıyor… ({})", dec.label, dec.reason)
     } else {
-        let eff = config::effective_effort(&dec.provider, &r.effort);
+        let eff = config::effective_effort(&dec.provider, resolved_effort);
         format!("{} ({}) çalışıyor… ({})", dec.label, eff, dec.reason)
     };
     st.emit(
@@ -2087,13 +2562,15 @@ async fn run_job(st: AppState, r: RunReq, mut dec: router::Decision) {
 
     let turn_started = std::time::SystemTime::now();
     let mut failover_prov: Option<(String, String)> = None;
+    let conv_id_for_tok = conv_id.clone();
+    st.set_guard_mode(&sess, &r.mode);
     let res = providers::complete(
         dec.provider.clone(),
         prompt,
         img_paths,
         sess.clone(),
         r.mode.clone(),
-        r.effort.clone(),
+        resolved_effort.to_string(),
         conv_id,
         on_step,
         on_delta,
@@ -2113,7 +2590,7 @@ async fn run_job(st: AppState, r: RunReq, mut dec: router::Decision) {
     let used_effort: Option<&str> = if dec.provider == "local" {
         None
     } else {
-        Some(config::effective_effort(&dec.provider, &r.effort))
+        Some(config::effective_effort(&dec.provider, resolved_effort))
     };
 
     match res {
@@ -2124,8 +2601,13 @@ async fn run_job(st: AppState, r: RunReq, mut dec: router::Decision) {
             if let Some(ref cid) = new_conv {
                 store::set_conv_id(&sess, Some(cid));
             }
+            let turn_tokens = if real {
+                st.compute_turn_tokens(&sess, new_conv.as_deref(), tokens)
+            } else {
+                0
+            };
             if real {
-                store::record_usage(&dec.provider, tokens, true);
+                store::record_usage(&dec.provider, turn_tokens, true);
                 if mem_enabled {
                     let s_m = sess.clone();
                     let u_m = user_text.clone();
@@ -2181,6 +2663,7 @@ async fn run_job(st: AppState, r: RunReq, mut dec: router::Decision) {
             })
             .await
             .unwrap_or_default();
+            let ask_questions = providers::take_last_ask_questions(&sess);
             st.emit(
                 "done",
                 json!({
@@ -2188,11 +2671,13 @@ async fn run_job(st: AppState, r: RunReq, mut dec: router::Decision) {
                     "reply": text,
                     "real": real,
                     "tokens": tokens,
+                    "turn_tokens": turn_tokens,
                     "conv_id": new_conv,
                     "route": dec,
                     "effort": used_effort,
                     "quota": cached_quota,
-                    "touched_files": touched_files
+                    "touched_files": touched_files,
+                    "ask_questions": ask_questions
                 }),
             );
             st.emit("log", json!({}));
@@ -2239,6 +2724,11 @@ async fn run_job(st: AppState, r: RunReq, mut dec: router::Decision) {
     if let Ok(mut steps) = st.steps.lock() {
         steps.remove(&sess);
     }
+    emit_pet_state_snapshot(&st);
+    st.emit(
+        "note_agent_activity",
+        json!({ "phase": "idle", "session": sess }),
+    );
 }
 
 async fn run_ep(State(st): State<AppState>, Json(r): Json<RunReq>) -> Response {
@@ -2268,6 +2758,76 @@ async fn run_ep(State(st): State<AppState>, Json(r): Json<RunReq>) -> Response {
         st.emit("log", json!({}));
         return Json(json!({ "status": "approval", "risk": risk })).into_response();
     }
+    let dec = if let Some(fp) = r.force_provider.as_deref().filter(|s| !s.trim().is_empty()) {
+        let restricted = config::is_restricted_session(&r.session);
+        if let Some((canon_id, label)) = config::resolve_provider_choice(fp, restricted) {
+            router::Decision {
+                provider: canon_id.clone(),
+                label: label.clone(),
+                reason: format!("Kullanıcı {} modelini seçti", label),
+                fallback: canon_id == "local",
+            }
+        } else {
+            router::route_for_session(
+                &r.session,
+                &r.text,
+                r.skill.as_deref(),
+                !r.images.is_empty(),
+                store::used_pct,
+            )
+        }
+    } else {
+        if providers::agy_available() {
+            tokio::spawn(async {
+                let _ = tokio::task::spawn_blocking(|| store::fetch_agy_usage(false)).await;
+            });
+        }
+        let auto_dec = router::route_for_session(
+            &r.session,
+            &r.text,
+            r.skill.as_deref(),
+            !r.images.is_empty(),
+            store::used_pct,
+        );
+        if router::is_scarce_provider(&auto_dec.provider) {
+            if r.avoid_scarce {
+                router::fallback_non_scarce(
+                    &r.text,
+                    r.skill.as_deref(),
+                    !r.images.is_empty(),
+                    store::used_pct,
+                    Some(&auto_dec.label),
+                )
+            } else if !r.model_approved {
+                let alt = router::fallback_non_scarce(
+                    &r.text,
+                    r.skill.as_deref(),
+                    !r.images.is_empty(),
+                    store::used_pct,
+                    Some(&auto_dec.label),
+                );
+                store::add_log(
+                    &r.session,
+                    &format!(
+                        "⏸ Model izni bekleniyor ({} → alternatif: {}): {}",
+                        auto_dec.label, alt.label, log_text
+                    ),
+                    "w",
+                );
+                st.emit("log", json!({}));
+                return Json(json!({
+                    "status": "model_approval",
+                    "route": auto_dec,
+                    "fallback_route": alt
+                }))
+                .into_response();
+            } else {
+                auto_dec
+            }
+        } else {
+            auto_dec
+        }
+    };
     if r.mode == "r" && risk == "risky" {
         store::add_log(
             &r.session,
@@ -2297,45 +2857,6 @@ async fn run_ep(State(st): State<AppState>, Json(r): Json<RunReq>) -> Response {
             );
         }
     }
-
-    let dec = if let Some(fp) = r.force_provider.as_deref().filter(|s| !s.trim().is_empty()) {
-        let restricted = config::is_restricted_session(&r.session);
-        let allowed = match fp {
-            "local" | "gemini-hydrogen" | "gemini-neon" => true,
-            "gemini-argon" | "claude-sonnet" | "claude-opus" => !restricted,
-            _ => false,
-        };
-        if allowed {
-            let spec = provider_spec(fp);
-            router::Decision {
-                provider: spec.id.to_string(),
-                label: spec.label.to_string(),
-                reason: format!("Kullanıcı {} modelini seçti", spec.label),
-                fallback: fp == "local",
-            }
-        } else {
-            router::route_for_session(
-                &r.session,
-                &r.text,
-                r.skill.as_deref(),
-                !r.images.is_empty(),
-                store::used_pct,
-            )
-        }
-    } else {
-        if providers::agy_available() {
-            tokio::spawn(async {
-                let _ = tokio::task::spawn_blocking(|| store::fetch_agy_usage(false)).await;
-            });
-        }
-        router::route_for_session(
-            &r.session,
-            &r.text,
-            r.skill.as_deref(),
-            !r.images.is_empty(),
-            store::used_pct,
-        )
-    };
     store::add_log(
         &r.session,
         &format!("İş başladı → {}: {}", dec.label, log_text),
@@ -2352,6 +2873,7 @@ async fn run_ep(State(st): State<AppState>, Json(r): Json<RunReq>) -> Response {
     if let Ok(mut tasks) = st.tasks.lock() {
         tasks.insert(sess, handle);
     }
+    emit_pet_state_snapshot(&st);
     st.emit("log", json!({}));
 
     Json(json!({
@@ -2375,6 +2897,7 @@ async fn stop_ep(State(st): State<AppState>, Json(r): Json<SessionReq>) -> Json<
     if let Ok(mut steps) = st.steps.lock() {
         steps.remove(&r.session);
     }
+    emit_pet_state_snapshot(&st);
     cancel_guard_approvals_for_session(&st, &r.session);
     store::add_log(&r.session, "■ Acil durdurma", "w");
     st.emit("log", json!({}));
@@ -2387,6 +2910,9 @@ async fn clear_ep(State(st): State<AppState>, Json(r): Json<SessionReq>) -> Json
     if let Ok(mut g) = st.guard_grants.lock() {
         g.remove(&r.session);
     }
+    if let Ok(mut m) = st.guard_modes.lock() {
+        m.remove(&r.session);
+    }
     store::set_conv_id(&r.session, None);
     store::set_compact_ctx(&r.session, None);
     store::clear_chat_msgs(&r.session);
@@ -2394,6 +2920,9 @@ async fn clear_ep(State(st): State<AppState>, Json(r): Json<SessionReq>) -> Json
         m.remove(&r.session);
     }
     if let Ok(mut m) = st.mem_hashes.lock() {
+        m.remove(&r.session);
+    }
+    if let Ok(mut m) = st.session_tokens.lock() {
         m.remove(&r.session);
     }
     store::add_log(&r.session, "🧹 Oturum bağlamı sıfırlandı", "m");
@@ -2445,6 +2974,8 @@ async fn compact_ep(State(st): State<AppState>, Json(r): Json<CompactReq>) -> Re
         store::used_pct,
     );
     let mut failover_prov: Option<(String, String)> = None;
+    let conv_id_for_tok = conv_id.clone();
+    st.set_guard_mode(&r.session, "y");
     let res = providers::complete(
         dec.provider.clone(),
         COMPACT_PROMPT.to_string(),
@@ -2486,7 +3017,11 @@ async fn compact_ep(State(st): State<AppState>, Json(r): Json<CompactReq>) -> Re
         );
     }
 
-    store::record_usage(&dec.provider, tokens, true);
+    let compact_turn_tokens = st.compute_turn_tokens(&r.session, conv_id_for_tok.as_deref(), tokens);
+    store::record_usage(&dec.provider, compact_turn_tokens, true);
+    if let Ok(mut m) = st.session_tokens.lock() {
+        m.remove(&r.session);
+    }
     store::set_conv_id(&r.session, None);
     store::set_compact_ctx(&r.session, Some(&summary));
     store::clear_chat_msgs(&r.session);
@@ -2521,6 +3056,26 @@ struct GuardApproveReq {
     path: String,
     #[serde(default)]
     dst_path: Option<String>,
+    #[serde(default)]
+    call_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GuardNoteActivityReq {
+    #[serde(default)]
+    session: String,
+    #[serde(default)]
+    agent_id: String,
+    #[serde(default)]
+    phase: String,
+    #[serde(default)]
+    rel: String,
+    #[serde(default)]
+    op: String,
+    #[serde(default)]
+    line: usize,
+    #[serde(default)]
+    end_line: usize,
 }
 
 #[derive(Deserialize)]
@@ -2573,6 +3128,114 @@ async fn client_focus_ep(State(st): State<AppState>, Json(r): Json<ClientFocusRe
         0
     };
     Json(json!({ "ok": true, "focused_count": active_count }))
+}
+
+async fn get_pet_state_ep(State(st): State<AppState>) -> Json<Value> {
+    let mut ps = st.pet_state.lock().map(|g| g.clone()).unwrap_or_default();
+    let live_ai_count = st.tasks.lock().map(|t| t.len()).unwrap_or(0);
+    let live_guard = st.guard_pending.lock().map(|g| g.len()).unwrap_or(0);
+    ps.ai_running = ps.ai_running || live_ai_count > 0;
+    ps.ai_count = if live_ai_count > 0 {
+        live_ai_count
+    } else if ps.ai_running {
+        1
+    } else {
+        0
+    };
+    ps.guard_pending = live_guard;
+    hydrate_pet_state(&mut ps);
+    Json(json!(ps))
+}
+
+async fn post_pet_state_ep(State(st): State<AppState>, Json(v): Json<Value>) -> Json<Value> {
+    let mut ui_patch = serde_json::Map::new();
+    {
+        let mut ps = st.pet_state.lock().unwrap();
+        if let Some(b) = v.get("pomo_running").and_then(|x| x.as_bool()) {
+            ps.pomo_running = b;
+        }
+        if let Some(n) = v.get("pomo_sec").and_then(|x| x.as_i64()) {
+            ps.pomo_sec = n;
+        }
+        if let Some(n) = v.get("pomo_total").and_then(|x| x.as_i64()) {
+            ps.pomo_total = n;
+        }
+        if let Some(s) = v.get("pomo_mode").and_then(|x| x.as_str()) {
+            ps.pomo_mode = s.to_string();
+        }
+        if let Some(b) = v.get("dikte_active").and_then(|x| x.as_bool()) {
+            ps.dikte_active = b;
+        }
+        if let Some(b) = v.get("ai_running").and_then(|x| x.as_bool()) {
+            ps.ai_running = b;
+        }
+        if let Some(n) = v.get("ai_count").and_then(|x| x.as_u64()) {
+            ps.ai_count = n as usize;
+        }
+        if let Some(s) = v.get("ai_step").and_then(|x| x.as_str()) {
+            ps.ai_step = s.to_string();
+        }
+        if let Some(s) = v.get("theme").and_then(|x| x.as_str()) {
+            ps.theme = s.to_string();
+        }
+        if let Some(s) = v.get("user_name").and_then(|x| x.as_str()) {
+            let trimmed = s.trim().chars().take(40).collect::<String>();
+            ps.user_name = trimmed.clone();
+            ui_patch.insert("pet_user_name".to_string(), json!(trimmed));
+        }
+        if let Some(b) = v.get("pet_sound").and_then(|x| x.as_bool()) {
+            ps.pet_sound = Some(b);
+            ui_patch.insert("pet_sound".to_string(), json!(b));
+        }
+        if let Some(s) = v.get("pet_voice").and_then(|x| x.as_str()) {
+            if matches!(s, "jarvis" | "vader" | "deadpool" | "gandalf" | "yoda" | "hermione" | "minion") {
+                ps.pet_voice = s.to_string();
+                ui_patch.insert("pet_voice".to_string(), json!(s));
+            }
+        }
+        if let Some(s) = v.get("pet_quip_freq").and_then(|x| x.as_str()) {
+            if matches!(s, "frequent" | "normal" | "off") {
+                ps.pet_quip_freq = s.to_string();
+                ui_patch.insert("pet_quip_freq".to_string(), json!(s));
+            }
+        }
+        if let Some(t) = v.get("pet_taste") {
+            if t.is_object() {
+                ps.pet_taste = t.clone();
+                ui_patch.insert("pet_taste".to_string(), t.clone());
+            }
+        }
+        if let Some(arr) = v.get("pet_custom_quotes").and_then(|x| x.as_array()) {
+            let list: Vec<String> = arr
+                .iter()
+                .filter_map(|x| x.as_str().map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .take(80)
+                .collect();
+            ps.pet_custom_quotes = list.clone();
+            ui_patch.insert("pet_custom_quotes".to_string(), json!(list));
+        }
+        if let Some(s) = v.get("active_mode").and_then(|x| x.as_str()) {
+            ps.active_mode = s.trim().chars().take(32).collect();
+        }
+        if let Some(s) = v.get("active_note").and_then(|x| x.as_str()) {
+            ps.active_note = s.trim().chars().take(80).collect();
+        }
+        if let Some(b) = v.get("media_playing").and_then(|x| x.as_bool()) {
+            ps.media_playing = b;
+        }
+        if let Some(s) = v.get("media_title").and_then(|x| x.as_str()) {
+            ps.media_title = s.trim().chars().take(120).collect();
+        }
+        if let Some(s) = v.get("media_artist").and_then(|x| x.as_str()) {
+            ps.media_artist = s.trim().chars().take(80).collect();
+        }
+    }
+    if !ui_patch.is_empty() {
+        store::set_ui_state(&ui_patch);
+    }
+    emit_pet_state_snapshot(&st);
+    Json(json!({ "ok": true }))
 }
 
 #[cfg(target_os = "windows")]
@@ -2725,6 +3388,42 @@ fn cancel_guard_approvals_for_session(st: &AppState, session: &str) {
             json!({ "id": id, "session": session, "allow": false }),
         );
     }
+    st.emit(
+        "note_agent_activity",
+        json!({ "phase": "idle", "session": session }),
+    );
+}
+
+#[derive(Deserialize, Default)]
+struct ModelsQuery {
+    #[serde(default)]
+    refresh: Option<String>,
+}
+
+async fn models_ep(Query(q): Query<ModelsQuery>) -> Json<Value> {
+    let want_refresh = q.refresh.as_deref() == Some("1");
+    if want_refresh && providers::agy_available() {
+        let _ = tokio::task::spawn_blocking(config::refresh_model_catalog_from_cli).await;
+    }
+    Json(config::list_model_families_json())
+}
+
+async fn guard_scope_ep(State(st): State<AppState>, Json(r): Json<SessionReq>) -> Json<Value> {
+    if config::is_restricted_session(&r.session) {
+        let s = if config::is_study_session(&r.session) {
+            "study"
+        } else {
+            "restricted"
+        };
+        return Json(json!({ "scope": s }));
+    }
+    let scope = st
+        .guard_modes
+        .lock()
+        .ok()
+        .and_then(|m| m.get(&r.session).cloned())
+        .unwrap_or_else(|| "full_confirm".to_string());
+    Json(json!({ "scope": scope }))
 }
 
 async fn guard_pending_ep(State(st): State<AppState>) -> Json<Value> {
@@ -2750,6 +3449,29 @@ async fn guard_approve_ep(State(st): State<AppState>, Json(r): Json<GuardApprove
                 .unwrap_or(false)
             {
                 return Json(json!({ "decision": "allow" }));
+            }
+        }
+    }
+
+    let dedup_key = r
+        .call_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|k| format!("{}::{}", r.session, k));
+    if let Some(ref dk) = dedup_key {
+        if let Ok(mut recent) = st.guard_recent_decisions.lock() {
+            let now = Instant::now();
+            recent.retain(|_, (_, ts)| now.saturating_duration_since(*ts) < Duration::from_secs(120));
+            if let Some((allowed, _)) = recent.get(dk).copied() {
+                return if allowed {
+                    Json(json!({ "decision": "allow" }))
+                } else {
+                    Json(json!({
+                        "decision": "deny",
+                        "reason": "Kullanıcı bu erişimi/işlemi reddetti."
+                    }))
+                };
             }
         }
     }
@@ -2811,11 +3533,21 @@ async fn guard_approve_ep(State(st): State<AppState>, Json(r): Json<GuardApprove
             if let Ok(mut meta) = st.guard_meta.lock() {
                 meta.remove(&req_id);
             }
+            if let Some(ref dk) = dedup_key {
+                if let Ok(mut recent) = st.guard_recent_decisions.lock() {
+                    recent.insert(dk.clone(), (true, Instant::now()));
+                }
+            }
             Json(json!({ "decision": "allow" }))
         }
         Ok(Ok(false)) => {
             if let Ok(mut meta) = st.guard_meta.lock() {
                 meta.remove(&req_id);
+            }
+            if let Some(ref dk) = dedup_key {
+                if let Ok(mut recent) = st.guard_recent_decisions.lock() {
+                    recent.insert(dk.clone(), (false, Instant::now()));
+                }
             }
             Json(json!({
                 "decision": "deny",
@@ -2867,6 +3599,72 @@ async fn guard_decide_ep(State(st): State<AppState>, Json(r): Json<GuardDecideRe
     st.emit(
         "guard_approval_done",
         json!({ "id": r.id, "session": sess, "allow": r.allow }),
+    );
+    Json(json!({ "ok": true }))
+}
+
+async fn guard_note_activity_ep(
+    State(st): State<AppState>,
+    Json(r): Json<GuardNoteActivityReq>,
+) -> Json<Value> {
+    let raw_rel = r.rel.trim().replace('\\', "/");
+    if raw_rel.is_empty() || raw_rel.contains("..") {
+        return Json(json!({ "ok": false }));
+    }
+    let full_direct = VAULT_DIR.join(raw_rel.replace('/', "\\"));
+    let full = if full_direct.exists() {
+        full_direct
+    } else {
+        vault::safe_path(&raw_rel).unwrap_or(full_direct)
+    };
+    let rel = vault::vault_rel_if_inside(&full).unwrap_or_else(|| {
+        if let Some(rest) = raw_rel.strip_prefix("Alanlar/") {
+            if let Some((_, after_space)) = rest.split_once('/') {
+                return after_space.to_string();
+            }
+        }
+        raw_rel.clone()
+    });
+    let phase = match r.phase.as_str() {
+        "start" | "done" | "idle" => r.phase.as_str(),
+        _ => "start",
+    };
+    let label = if config::is_study_session(&r.session) {
+        "AgyStudy".to_string()
+    } else if r.session == "side_ai" {
+        "AgyNote".to_string()
+    } else {
+        "AgyAI".to_string()
+    };
+    let mut content: Option<String> = None;
+    if phase == "done" {
+        if let Ok(meta) = std::fs::metadata(&full) {
+            if meta.is_file() && meta.len() <= 2 * 1024 * 1024 {
+                if let Ok(txt) = std::fs::read_to_string(&full) {
+                    content = Some(txt);
+                }
+            }
+        }
+        st.invalidate_vault_cache();
+    }
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    st.emit(
+        "note_agent_activity",
+        json!({
+            "session": r.session,
+            "agent_id": r.agent_id,
+            "agent_label": label,
+            "phase": phase,
+            "rel": rel,
+            "op": r.op,
+            "line": r.line.max(1),
+            "end_line": r.end_line.max(r.line.max(1)),
+            "content": content,
+            "ts": now_ms,
+        }),
     );
     Json(json!({ "ok": true }))
 }
@@ -3758,7 +4556,7 @@ async fn ext_md_get_ep(Query(q): Query<ExtMdQuery>) -> Response {
 
 async fn ext_raw_get_ep(Query(q): Query<ExtMdQuery>) -> Response {
     let raw = q.path;
-    let res = tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, &'static str), String> {
+    let res = tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, &'static str, bool), String> {
         let p = validate_ext_md_path(&raw)?;
         let meta = std::fs::metadata(&p).map_err(|e| e.to_string())?;
         if meta.len() > 128 * 1024 * 1024 {
@@ -3769,12 +4567,13 @@ async fn ext_raw_get_ep(Query(q): Query<ExtMdQuery>) -> Response {
             .and_then(|e| e.to_str())
             .map(|s| s.to_ascii_lowercase())
             .unwrap_or_default();
+        let trusted = (ext == "html" || ext == "htm") && store::is_trusted_html(&p);
         let bytes = std::fs::read(&p).map_err(|e| e.to_string())?;
-        Ok((bytes, ext_reader_mime(&ext)))
+        Ok((bytes, ext_reader_mime(&ext), trusted))
     })
     .await;
     match res {
-        Ok(Ok((bytes, mime))) => {
+        Ok(Ok((bytes, mime, trusted))) => {
             let mut resp = (
                 StatusCode::OK,
                 [
@@ -3794,11 +4593,14 @@ async fn ext_raw_get_ep(Query(q): Query<ExtMdQuery>) -> Response {
             // Isolate active document types (HTML/SVG/XML/JS) in an opaque sandbox origin
             // so untrusted external files cannot access same-origin cookies or /api/* endpoints.
             if mime.starts_with("text/html") || mime.starts_with("application/xml") {
+                let allow_loopback = mime.starts_with("text/html") && trusted;
                 resp.headers_mut().insert(
                     header::CONTENT_SECURITY_POLICY,
-                    HeaderValue::from_static(
-                        "sandbox allow-scripts; default-src 'unsafe-inline' data: blob:; connect-src 'none'",
-                    ),
+                    HeaderValue::from_static(if allow_loopback {
+                        HTML_TRUSTED_LOOPBACK_CSP
+                    } else {
+                        HTML_STRICT_CSP
+                    }),
                 );
             } else if mime == "image/svg+xml" || mime.starts_with("application/javascript") {
                 resp.headers_mut().insert(
@@ -4057,7 +4859,7 @@ async fn local_auth_mw(req: axum::extract::Request, next: Next) -> Response {
             })
             .unwrap_or(false);
         let already_authed = has_valid_session(headers);
-        let can_issue_cookie = (path == "/" || path == "/index.html")
+        let can_issue_cookie = (path == "/" || path == "/index.html" || path == "/pet.html")
             && (query_boot_ok || already_authed);
         let mut resp = next.run(req).await;
         resp.headers_mut()
@@ -4065,7 +4867,7 @@ async fn local_auth_mw(req: axum::extract::Request, next: Next) -> Response {
         resp.headers_mut().insert(
             header::CONTENT_SECURITY_POLICY,
             HeaderValue::from_static(
-                "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https: http:; media-src 'self' data: blob: https: http:; connect-src 'self' https://accounts.spotify.com https://api.spotify.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+                "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https: http:; media-src 'self' data: blob: https: http:; frame-src 'self' blob: data: http://127.0.0.1:* http://localhost:*; connect-src 'self' https://accounts.spotify.com https://api.spotify.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
             ),
         );
         if can_issue_cookie {
@@ -4086,7 +4888,10 @@ async fn local_auth_mw(req: axum::extract::Request, next: Next) -> Response {
         return next.run(req).await;
     }
 
-    if path == "/api/guard/approve" {
+    if path == "/api/guard/approve"
+        || path == "/api/guard/scope"
+        || path == "/api/guard/note_activity"
+    {
         if !(has_valid_guard_key(headers) || (has_valid_session(headers) && has_valid_guard_ui(headers))) {
             return err_resp(StatusCode::FORBIDDEN, "Yetkisiz guard onay isteği".to_string());
         }
@@ -4110,11 +4915,19 @@ async fn local_auth_mw(req: axum::extract::Request, next: Next) -> Response {
     next.run(req).await
 }
 
-fn load_window_icon() -> Option<tao::window::Icon> {
-    let icon_path = ROOT.join("frontend").join("agydesk_logo.png");
+fn load_window_icon_from(filename: &str) -> Option<tao::window::Icon> {
+    let icon_path = ROOT.join("frontend").join(filename);
     let img = image::open(icon_path).ok()?.into_rgba8();
     let (w, h) = img.dimensions();
     tao::window::Icon::from_rgba(img.into_raw(), w, h).ok()
+}
+
+fn load_window_icon() -> Option<tao::window::Icon> {
+    load_window_icon_from("agydesk_logo.png")
+}
+
+fn load_reader_window_icon() -> Option<tao::window::Icon> {
+    load_window_icon_from("agydesk_reader_logo.png").or_else(load_window_icon)
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -4173,6 +4986,12 @@ enum WinCmd {
     SetTitle(String),
     SyncDisplay,
     FinishSetup,
+    PetDrag,
+    PetStep(i32, i32),
+    PetFocusMain(String),
+    PetToggle,
+    PetShow(bool),
+    PetClimbTick,
 }
 
 #[cfg(target_os = "windows")]
@@ -4427,6 +5246,286 @@ fn set_hwnd_outer_rect(hwnd: isize, x: i32, y: i32, w: i32, h: i32) {
 fn set_hwnd_outer_rect(_hwnd: isize, _x: i32, _y: i32, _w: i32, _h: i32) {}
 
 #[cfg(target_os = "windows")]
+fn make_hwnd_frameless_overlay(hwnd: isize, x: i32, y: i32, w: i32, h: i32) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetWindowLongW(hwnd: isize, n_index: i32) -> i32;
+        fn SetWindowLongW(hwnd: isize, n_index: i32, dw_new_long: i32) -> i32;
+        fn SetWindowPos(
+            hwnd: isize,
+            hwnd_insert_after: isize,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            u_flags: u32,
+        ) -> i32;
+    }
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: isize,
+            dw_attribute: u32,
+            pv_attribute: *const u32,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+    const GWL_EXSTYLE: i32 = -20;
+    const WS_EX_APPWINDOW: u32 = 0x00040000;
+    const WS_EX_TOOLWINDOW: u32 = 0x00000080;
+    const WS_EX_TOPMOST: u32 = 0x00000008;
+    const HWND_TOPMOST: isize = -1;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWCP_DONOTROUND: u32 = 1;
+    const DWMWA_BORDER_COLOR: u32 = 34;
+    const DWMWA_COLOR_NONE: u32 = 0xFFFFFFFE;
+
+    if hwnd == 0 {
+        return;
+    }
+    unsafe {
+        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        let new_ex = (ex & !WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+        SetWindowLongW(hwnd, GWL_EXSTYLE, new_ex as i32);
+
+        let corner = DWMWCP_DONOTROUND;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner as *const u32,
+            std::mem::size_of::<u32>() as u32,
+        );
+        let border_none = DWMWA_COLOR_NONE;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            &border_none as *const u32,
+            std::mem::size_of::<u32>() as u32,
+        );
+
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            x,
+            y,
+            w.max(80),
+            h.max(80),
+            SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn make_hwnd_frameless_overlay(_hwnd: isize, _x: i32, _y: i32, _w: i32, _h: i32) {}
+
+#[cfg(target_os = "windows")]
+fn enforce_pet_toolwindow_exstyle(hwnd: isize) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetWindowLongW(hwnd: isize, n_index: i32) -> i32;
+        fn SetWindowLongW(hwnd: isize, n_index: i32, dw_new_long: i32) -> i32;
+        fn SetWindowPos(
+            hwnd: isize,
+            hwnd_insert_after: isize,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            u_flags: u32,
+        ) -> i32;
+    }
+    const GWL_EXSTYLE: i32 = -20;
+    const WS_EX_APPWINDOW: u32 = 0x00040000;
+    const WS_EX_TOOLWINDOW: u32 = 0x00000080;
+    const WS_EX_TOPMOST: u32 = 0x00000008;
+    const HWND_TOPMOST: isize = -1;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
+
+    if hwnd == 0 {
+        return;
+    }
+    unsafe {
+        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        let new_ex = (ex & !WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+        if new_ex != ex {
+            SetWindowLongW(hwnd, GWL_EXSTYLE, new_ex as i32);
+        }
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn enforce_pet_toolwindow_exstyle(_hwnd: isize) {}
+
+fn set_pet_window_visible(pw: &tao::window::Window, visible: bool) {
+    pw.set_visible(visible);
+    if visible {
+        #[cfg(target_os = "windows")]
+        {
+            use tao::platform::windows::WindowExtWindows;
+            enforce_pet_toolwindow_exstyle(pw.hwnd());
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn move_hwnd_no_activate(hwnd: isize, x: i32, y: i32) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetWindowPos(
+            hwnd: isize,
+            hwnd_insert_after: isize,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            u_flags: u32,
+        ) -> i32;
+    }
+    const HWND_TOPMOST: isize = -1;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    if hwnd == 0 {
+        return;
+    }
+    unsafe {
+        let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn move_hwnd_no_activate(_hwnd: isize, _x: i32, _y: i32) {}
+
+#[cfg(target_os = "windows")]
+fn step_pet_climb_over_foreground(
+    pet_hwnd: isize,
+    pet_x: i32,
+    pet_y: i32,
+    pet_w: i32,
+    pet_h: i32,
+    mon: MonitorBox,
+    last_hwnd: &mut isize,
+    last_at: &mut Instant,
+    climbing: &mut Option<(isize, i32, i32, &'static str)>,
+) -> Option<(i32, i32, &'static str)> {
+    #[repr(C)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetForegroundWindow() -> isize;
+        fn IsWindowVisible(hwnd: isize) -> i32;
+        fn IsIconic(hwnd: isize) -> i32;
+        fn GetWindowRect(hwnd: isize, lp_rect: *mut Rect) -> i32;
+    }
+
+    if let Some((_hwnd, tx, ty, edge)) = *climbing {
+        let dx = (tx - pet_x).clamp(-14, 14);
+        let dy = (ty - pet_y).clamp(-14, 14);
+        let nx = pet_x + dx;
+        let ny = pet_y + dy;
+        if (tx - nx).abs() <= 3 && (ty - ny).abs() <= 3 {
+            *climbing = None;
+            return Some((tx, ty, "perched"));
+        }
+        return Some((nx, ny, edge));
+    }
+
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg == 0 || fg == pet_hwnd || IsWindowVisible(fg) == 0 || IsIconic(fg) != 0 {
+            return None;
+        }
+        let mut r = Rect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        if GetWindowRect(fg, &mut r) == 0 {
+            return None;
+        }
+        let rw = r.right - r.left;
+        let rh = r.bottom - r.top;
+        if rw < 200 || rh < 140 {
+            return None;
+        }
+        // Skip maximized / fullscreen windows covering the whole work area.
+        if r.left <= mon.x + 6
+            && r.top <= mon.y + 6
+            && r.right >= mon.x + mon.w - 6
+            && r.bottom >= mon.y + mon.h - 6
+        {
+            return None;
+        }
+
+        let px1 = pet_x + 36;
+        let py1 = pet_y + 28;
+        let px2 = (pet_x + pet_w - 36).max(px1 + 10);
+        let py2 = (pet_y + pet_h - 10).max(py1 + 10);
+        let overlaps = px1 < r.right && px2 > r.left && py1 < r.bottom && py2 > r.top;
+        if !overlaps {
+            return None;
+        }
+        if fg == *last_hwnd && last_at.elapsed() < Duration::from_secs(5) {
+            return None;
+        }
+
+        let max_x = (mon.x + mon.w - pet_w).max(mon.x);
+        let max_y = (mon.y + mon.h - pet_h).max(mon.y);
+        let (tx, ty, edge) = if r.top - pet_h + 18 >= mon.y {
+            let x_clamped = pet_x.clamp(r.left.min(r.right - pet_w), (r.right - pet_w).max(r.left));
+            (x_clamped.clamp(mon.x, max_x), (r.top - pet_h + 16).clamp(mon.y, max_y), "top")
+        } else if r.left - pet_w / 2 >= mon.x {
+            let y_clamped = pet_y.clamp(r.top, (r.bottom - pet_h).max(r.top));
+            ((r.left - pet_w / 2).clamp(mon.x, max_x), y_clamped.clamp(mon.y, max_y), "left")
+        } else {
+            let y_clamped = pet_y.clamp(r.top, (r.bottom - pet_h).max(r.top));
+            ((r.right - pet_w / 2).clamp(mon.x, max_x), y_clamped.clamp(mon.y, max_y), "right")
+        };
+
+        *last_hwnd = fg;
+        *last_at = Instant::now();
+        *climbing = Some((fg, tx, ty, edge));
+        let dx = (tx - pet_x).clamp(-14, 14);
+        let dy = (ty - pet_y).clamp(-14, 14);
+        Some(((pet_x + dx).clamp(mon.x, max_x), (pet_y + dy).clamp(mon.y, max_y), edge))
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn step_pet_climb_over_foreground(
+    _pet_hwnd: isize,
+    _pet_x: i32,
+    _pet_y: i32,
+    _pet_w: i32,
+    _pet_h: i32,
+    _mon: MonitorBox,
+    _last_hwnd: &mut isize,
+    _last_at: &mut Instant,
+    _climbing: &mut Option<(isize, i32, i32, &'static str)>,
+) -> Option<(i32, i32, &'static str)> {
+    None
+}
+
+#[cfg(target_os = "windows")]
 fn get_cursor_screen_pos() -> Option<(i32, i32)> {
     #[repr(C)]
     struct Point {
@@ -4502,6 +5601,149 @@ fn monitor_work_box_for_hwnd(hwnd: isize, fallback_scale: f64) -> Option<Monitor
 #[cfg(not(target_os = "windows"))]
 fn monitor_work_box_for_hwnd(_hwnd: isize, _fallback_scale: f64) -> Option<MonitorBox> {
     None
+}
+
+#[cfg(target_os = "windows")]
+fn all_monitor_work_boxes(fallback: &[MonitorBox]) -> Vec<MonitorBox> {
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[repr(C)]
+    struct MonitorInfoExW {
+        cb_size: u32,
+        rc_monitor: Rect,
+        rc_work: Rect,
+        dw_flags: u32,
+        sz_device: [u16; 32],
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumDisplayMonitors(
+            hdc: isize,
+            lprc_clip: *const Rect,
+            lpfn_enum: extern "system" fn(isize, isize, *mut Rect, isize) -> i32,
+            dw_data: isize,
+        ) -> i32;
+        fn GetMonitorInfoW(hmonitor: isize, lpmi: *mut MonitorInfoExW) -> i32;
+    }
+    extern "system" fn enum_proc(hmon: isize, _hdc: isize, _rect: *mut Rect, data: isize) -> i32 {
+        let out = unsafe { &mut *(data as *mut Vec<MonitorBox>) };
+        unsafe {
+            let mut mi = MonitorInfoExW {
+                cb_size: std::mem::size_of::<MonitorInfoExW>() as u32,
+                rc_monitor: Rect { left: 0, top: 0, right: 0, bottom: 0 },
+                rc_work: Rect { left: 0, top: 0, right: 0, bottom: 0 },
+                dw_flags: 0,
+                sz_device: [0; 32],
+            };
+            if GetMonitorInfoW(hmon, &mut mi) != 0 {
+                let w = (mi.rc_work.right - mi.rc_work.left).max(600);
+                let h = (mi.rc_work.bottom - mi.rc_work.top).max(420);
+                out.push(MonitorBox {
+                    x: mi.rc_work.left,
+                    y: mi.rc_work.top,
+                    w,
+                    h,
+                    scale: 1.0,
+                });
+            }
+        }
+        1
+    }
+    let mut out = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(
+            0,
+            std::ptr::null(),
+            enum_proc,
+            &mut out as *mut Vec<MonitorBox> as isize,
+        );
+    }
+    if out.is_empty() {
+        fallback.to_vec()
+    } else {
+        out
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn all_monitor_work_boxes(fallback: &[MonitorBox]) -> Vec<MonitorBox> {
+    fallback.to_vec()
+}
+
+fn point_in_any_monitor(px: i32, py: i32, mons: &[MonitorBox]) -> bool {
+    mons.iter()
+        .any(|m| px >= m.x && px < m.x + m.w && py >= m.y && py < m.y + m.h)
+}
+
+fn rect_corners_in_monitors(x: i32, y: i32, w: i32, h: i32, mons: &[MonitorBox]) -> bool {
+    let x2 = x + (w - 1).max(0);
+    let y2 = y + (h - 1).max(0);
+    point_in_any_monitor(x, y, mons)
+        && point_in_any_monitor(x2, y, mons)
+        && point_in_any_monitor(x, y2, mons)
+        && point_in_any_monitor(x2, y2, mons)
+}
+
+/// Advances pet position `(pet_x, pet_y)` by `(dx, dy)` across the union of `work_mons`,
+/// allowing seamless crossing at shared monitor seams while bouncing off outer/taskbar edges.
+fn step_pet_across_monitors(
+    pet_x: i32,
+    pet_y: i32,
+    dx: i32,
+    dy: i32,
+    pet_w: i32,
+    pet_h: i32,
+    cur_mon: MonitorBox,
+    work_mons: &[MonitorBox],
+) -> (i32, i32, bool, bool) {
+    let target_x = pet_x + dx;
+    let target_y = pet_y + dy;
+
+    let new_x = if rect_corners_in_monitors(target_x, pet_y, pet_w, pet_h, work_mons) {
+        target_x
+    } else if rect_corners_in_monitors(pet_x, pet_y, pet_w, pet_h, work_mons) {
+        let mut nx = pet_x;
+        let step = dx.signum();
+        if step != 0 {
+            for _ in 0..dx.abs() {
+                if rect_corners_in_monitors(nx + step, pet_y, pet_w, pet_h, work_mons) {
+                    nx += step;
+                } else {
+                    break;
+                }
+            }
+        }
+        nx
+    } else {
+        target_x.clamp(cur_mon.x, (cur_mon.x + cur_mon.w - pet_w).max(cur_mon.x))
+    };
+
+    let new_y = if rect_corners_in_monitors(new_x, target_y, pet_w, pet_h, work_mons) {
+        target_y
+    } else if rect_corners_in_monitors(new_x, pet_y, pet_w, pet_h, work_mons) {
+        let mut ny = pet_y;
+        let step = dy.signum();
+        if step != 0 {
+            for _ in 0..dy.abs() {
+                if rect_corners_in_monitors(new_x, ny + step, pet_w, pet_h, work_mons) {
+                    ny += step;
+                } else {
+                    break;
+                }
+            }
+        }
+        ny
+    } else {
+        target_y.clamp(cur_mon.y, (cur_mon.y + cur_mon.h - pet_h).max(cur_mon.y))
+    };
+
+    (new_x, new_y, new_x != target_x, new_y != target_y)
 }
 
 fn percent_encode_query(s: &str) -> String {
@@ -4901,7 +6143,7 @@ fn save_win_bounds(b: &WinBounds, monitors: &[MonitorBox]) {
     store::set_ui_state(&map);
 }
 
-fn run_native_window(launch_cursor: Option<(i32, i32)>) {
+fn run_native_window(launch_cursor: Option<(i32, i32)>, owns_server: bool) {
     use tao::{
         dpi::{LogicalSize, PhysicalSize},
         event::{Event as TaoEvent, WindowEvent},
@@ -4911,7 +6153,7 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>) {
     };
     use wry::{WebContext, WebViewBuilder, WebViewBuilderExtWindows};
 
-    const WEBVIEW_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-background-timer-throttling --disable-renderer-backgrounding";
+    const WEBVIEW_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-background-timer-throttling --disable-renderer-backgrounding --autoplay-policy=no-user-gesture-required";
 
     store::init();
 
@@ -4919,6 +6161,18 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>) {
     let open_file_cli = parse_open_file_cli_arg();
     let is_detached = detach_cli.is_some();
     let is_md_reader = open_file_cli.is_some();
+    let is_main_window = !is_detached && !is_md_reader;
+    let other_main_open = is_main_window && has_existing_main_window();
+    let mut media_cleaned = false;
+    if is_main_window && !other_main_open {
+        std::thread::spawn(move || {
+            if owns_server {
+                let _ = media::reset_app_outputs(true);
+            } else {
+                let _ = reset_daemon_audio_outputs();
+            }
+        });
+    }
     let onboarding_done = store::get_ui_state()
         .get("onboarding_done")
         .and_then(|v| v.as_str())
@@ -4996,6 +6250,17 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>) {
         primary,
         &monitors,
     );
+    if is_main_window && other_main_open && !bounds.max {
+        bounds = clamp_rect_to_monitors(
+            bounds.x + 28,
+            bounds.y + 28,
+            bounds.w,
+            bounds.h,
+            false,
+            primary,
+            &monitors,
+        );
+    }
     if let Some(ref req) = detach_cli {
         let sc = if req.phys { 1.0 } else { primary.scale };
         let cw = req
@@ -5051,7 +6316,11 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>) {
         .with_min_inner_size(LogicalSize::new(600.0, 420.0))
         .with_visible(false)
         .with_inner_size(PhysicalSize::new(init_w.max(600) as u32, init_h.max(420) as u32))
-        .with_window_icon(load_window_icon())
+        .with_window_icon(if is_md_reader {
+            load_reader_window_icon()
+        } else {
+            load_window_icon()
+        })
         .build(&event_loop)
         .expect("Win32 penceresi oluşturulamadı");
 
@@ -5087,6 +6356,9 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>) {
                 "close" => Some(WinCmd::Close),
                 "sync_display" => Some(WinCmd::SyncDisplay),
                 "finish_setup" => Some(WinCmd::FinishSetup),
+                "pet_toggle" => Some(WinCmd::PetToggle),
+                "pet_show" => Some(WinCmd::PetShow(true)),
+                "pet_hide" => Some(WinCmd::PetShow(false)),
                 _ => None,
             };
             if let Some(c) = cmd {
@@ -5141,8 +6413,12 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>) {
         })
         .with_navigation_handler(|nav_url| {
             let low = nav_url.to_ascii_lowercase();
-            if low.starts_with("http://127.0.0.1:8780")
-                || low.starts_with("http://localhost:8780")
+            if low.starts_with("http://127.0.0.1:")
+                || low.starts_with("http://127.0.0.1/")
+                || low == "http://127.0.0.1"
+                || low.starts_with("http://localhost:")
+                || low.starts_with("http://localhost/")
+                || low == "http://localhost"
                 || low.starts_with("about:")
                 || low.starts_with("blob:")
                 || low.starts_with("data:")
@@ -5174,8 +6450,12 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>) {
                 })
                 .with_navigation_handler(|nav_url| {
                     let low = nav_url.to_ascii_lowercase();
-                    if low.starts_with("http://127.0.0.1:8780")
-                        || low.starts_with("http://localhost:8780")
+                    if low.starts_with("http://127.0.0.1:")
+                        || low.starts_with("http://127.0.0.1/")
+                        || low == "http://127.0.0.1"
+                        || low.starts_with("http://localhost:")
+                        || low.starts_with("http://localhost/")
+                        || low == "http://localhost"
                         || low.starts_with("about:")
                         || low.starts_with("blob:")
                         || low.starts_with("data:")
@@ -5194,6 +6474,108 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>) {
     let mut webview_opt = Some(webview);
     let mut last_hmon: isize = 0;
     let mut bounds_dirty = false;
+
+    let pet_ui_state = store::get_ui_state();
+    let mut pet_visible = is_main_window
+        && pet_ui_state
+            .get("pet_enabled")
+            .and_then(|v| v.as_str())
+            != Some("0");
+    let pet_w: i32 = (236.0 * primary.scale).round() as i32;
+    let pet_h: i32 = (140.0 * primary.scale).round() as i32;
+    let saved_pet_x = pet_ui_state
+        .get("pet_x")
+        .and_then(|v| v.as_str().and_then(|s| s.parse::<i32>().ok()).or_else(|| v.as_i64().map(|n| n as i32)));
+    let saved_pet_y = pet_ui_state
+        .get("pet_y")
+        .and_then(|v| v.as_str().and_then(|s| s.parse::<i32>().ok()).or_else(|| v.as_i64().map(|n| n as i32)));
+    let def_pet_x = primary.x + primary.w - pet_w - (24.0 * primary.scale).round() as i32;
+    let def_pet_y = primary.y + primary.h - pet_h - (64.0 * primary.scale).round() as i32;
+    let pet_clamped = clamp_rect_to_monitors(
+        saved_pet_x.unwrap_or(def_pet_x),
+        saved_pet_y.unwrap_or(def_pet_y),
+        pet_w,
+        pet_h,
+        false,
+        primary,
+        &monitors,
+    );
+    let mut pet_pos: (i32, i32) = (pet_clamped.x, pet_clamped.y);
+    let mut pet_pos_dirty = false;
+
+    let should_spawn_pet = is_main_window && !has_existing_pet_window();
+    let (pet_window_opt, mut pet_webview_opt, _pet_ctx) = if should_spawn_pet {
+        let p_win = WindowBuilder::new()
+            .with_title("AgyPet")
+            .with_decorations(false)
+            .with_undecorated_shadow(false)
+            .with_transparent(true)
+            .with_always_on_top(true)
+            .with_resizable(false)
+            .with_skip_taskbar(true)
+            .with_visible(false)
+            .with_inner_size(PhysicalSize::new(pet_w.max(120) as u32, pet_h.max(100) as u32))
+            .build(&event_loop)
+            .ok();
+        if let Some(ref pw) = p_win {
+            make_hwnd_frameless_overlay(pw.hwnd(), pet_pos.0, pet_pos.1, pet_w, pet_h);
+            let pet_url = format!("http://127.0.0.1:8780/pet.html?v={}&boot={}", ts, ui_boot_tok);
+            let pet_proxy = proxy.clone();
+            let pet_ipc = move |req: wry::http::Request<String>| {
+                let body = req.body().as_str();
+                if body == "pet_drag" {
+                    let _ = pet_proxy.send_event(WinCmd::PetDrag);
+                } else if let Some(rest) = body.strip_prefix("pet_step:") {
+                    if let Some((sx, sy)) = rest.split_once(',') {
+                        if let (Ok(dx), Ok(dy)) = (sx.trim().parse::<i32>(), sy.trim().parse::<i32>()) {
+                            let _ = pet_proxy.send_event(WinCmd::PetStep(dx.clamp(-24, 24), dy.clamp(-24, 24)));
+                        }
+                    }
+                } else if body == "pet_hide" {
+                    let _ = pet_proxy.send_event(WinCmd::PetShow(false));
+                } else if let Some(target) = body.strip_prefix("pet_focus:") {
+                    let _ = pet_proxy.send_event(WinCmd::PetFocusMain(target.to_string()));
+                }
+            };
+            let pet_dir = std::env::var_os("LOCALAPPDATA")
+                .map(|d| std::path::PathBuf::from(d).join("AgyDesk").join("webview2_pet_data"))
+                .unwrap_or_else(|| std::env::temp_dir().join("agydesk_webview2_pet_data"));
+            let _ = std::fs::create_dir_all(&pet_dir);
+            let mut p_ctx = WebContext::new(Some(pet_dir));
+            let p_wv = WebViewBuilder::new(pw)
+                .with_web_context(&mut p_ctx)
+                .with_additional_browser_args(WEBVIEW_ARGS)
+                .with_initialization_script(&init_auth_js)
+                .with_transparent(true)
+                .with_background_color((0, 0, 0, 0))
+                .with_url(&pet_url)
+                .with_ipc_handler(pet_ipc)
+                .build()
+                .ok();
+            if pet_visible && !in_setup_mode {
+                set_pet_window_visible(pw, true);
+            }
+            (p_win, p_wv, Some(p_ctx))
+        } else {
+            (None, None, None)
+        }
+    } else {
+        (None, None, None)
+    };
+    let pet_win_id = pet_window_opt.as_ref().map(|w| w.id());
+    let main_win_id = window.id();
+    let mut pet_last_fg_hwnd: isize = 0;
+    let mut pet_last_climb_at = Instant::now() - Duration::from_secs(10);
+    let mut pet_climbing: Option<(isize, i32, i32, &'static str)> = None;
+    if is_main_window && pet_window_opt.is_some() {
+        let climb_proxy = proxy.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(120));
+            if climb_proxy.send_event(WinCmd::PetClimbTick).is_err() {
+                break;
+            }
+        });
+    }
 
     let push_win_max = |wv: &Option<wry::WebView>, is_max: bool| {
         if let Some(ref w) = wv {
@@ -5302,6 +6684,157 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>) {
                         }
                         push_display(true, &mut last_hmon, &webview_opt, window.hwnd());
                         push_win_max(&webview_opt, bounds.max);
+                        if pet_visible {
+                            if let Some(ref pw) = pet_window_opt {
+                                set_pet_window_visible(pw, true);
+                            }
+                        }
+                    }
+                }
+                WinCmd::PetDrag => {
+                    if let Some(ref pw) = pet_window_opt {
+                        let _ = pw.drag_window();
+                    }
+                }
+                WinCmd::PetStep(dx, dy) => {
+                    if pet_visible && !in_setup_mode {
+                        if let Some(ref pw) = pet_window_opt {
+                            let cur_mon = monitor_work_box_for_hwnd(pw.hwnd(), pw.scale_factor())
+                                .unwrap_or(primary);
+                            let live_mons = live_monitors(&window, &monitors);
+                            let work_mons = all_monitor_work_boxes(&live_mons);
+                            let cur_sz = pw.outer_size();
+                            let cur_pet_w = (cur_sz.width as i32).max(120);
+                            let cur_pet_h = (cur_sz.height as i32).max(100);
+                            let (new_x, new_y, hit_x, hit_y) = step_pet_across_monitors(
+                                pet_pos.0,
+                                pet_pos.1,
+                                dx,
+                                dy,
+                                cur_pet_w,
+                                cur_pet_h,
+                                cur_mon,
+                                &work_mons,
+                            );
+                            if new_x != pet_pos.0 || new_y != pet_pos.1 {
+                                move_hwnd_no_activate(pw.hwnd(), new_x, new_y);
+                                pet_pos = (new_x, new_y);
+                                pet_pos_dirty = true;
+                            }
+                            if hit_x || hit_y {
+                                if let Some(ref pwv) = pet_webview_opt {
+                                    let js = format!(
+                                        "window.__petEdge&&window.__petEdge({},{});",
+                                        if hit_x { "true" } else { "false" },
+                                        if hit_y { "true" } else { "false" }
+                                    );
+                                    let _ = pwv.evaluate_script(&js);
+                                }
+                            }
+                        }
+                    }
+                }
+                WinCmd::PetFocusMain(target) => {
+                    if window.is_minimized() {
+                        window.set_minimized(false);
+                    }
+                    window.set_visible(true);
+                    window.set_focus();
+                    #[cfg(target_os = "windows")]
+                    unsafe {
+                        extern "system" {
+                            fn SetForegroundWindow(hwnd: isize) -> i32;
+                        }
+                        let _ = SetForegroundWindow(window.hwnd());
+                    }
+                    if let Some(ref w) = webview_opt {
+                        let safe_t = serde_json::to_string(&target).unwrap_or_else(|_| "\"ai\"".to_string());
+                        let js = format!("window.__focusFromPet&&window.__focusFromPet({});", safe_t);
+                        let _ = w.evaluate_script(&js);
+                    }
+                }
+                WinCmd::PetToggle => {
+                    pet_visible = !pet_visible;
+                    let show_now = pet_visible && !in_setup_mode;
+                    if let Some(ref pw) = pet_window_opt {
+                        set_pet_window_visible(pw, show_now);
+                    }
+                    if let Some(ref pwv) = pet_webview_opt {
+                        let _ = pwv.evaluate_script(&format!(
+                            "window.__setPetVisible&&window.__setPetVisible({});",
+                            if show_now { "true" } else { "false" }
+                        ));
+                    }
+                    let mut map = serde_json::Map::new();
+                    map.insert(
+                        "pet_enabled".to_string(),
+                        Value::String(if pet_visible { "1" } else { "0" }.to_string()),
+                    );
+                    store::set_ui_state(&map);
+                    if let Some(ref w) = webview_opt {
+                        let js = format!(
+                            "window.__setPetEnabled&&window.__setPetEnabled({});",
+                            if pet_visible { "true" } else { "false" }
+                        );
+                        let _ = w.evaluate_script(&js);
+                    }
+                }
+                WinCmd::PetShow(show) => {
+                    pet_visible = show;
+                    let show_now = show && !in_setup_mode;
+                    if let Some(ref pw) = pet_window_opt {
+                        set_pet_window_visible(pw, show_now);
+                    }
+                    if let Some(ref pwv) = pet_webview_opt {
+                        let _ = pwv.evaluate_script(&format!(
+                            "window.__setPetVisible&&window.__setPetVisible({});",
+                            if show_now { "true" } else { "false" }
+                        ));
+                    }
+                    let mut map = serde_json::Map::new();
+                    map.insert(
+                        "pet_enabled".to_string(),
+                        Value::String(if show { "1" } else { "0" }.to_string()),
+                    );
+                    store::set_ui_state(&map);
+                    if let Some(ref w) = webview_opt {
+                        let js = format!(
+                            "window.__setPetEnabled&&window.__setPetEnabled({});",
+                            if show { "true" } else { "false" }
+                        );
+                        let _ = w.evaluate_script(&js);
+                    }
+                }
+                WinCmd::PetClimbTick => {
+                    if pet_visible && !in_setup_mode {
+                        if let Some(ref pw) = pet_window_opt {
+                            let mon = monitor_work_box_for_hwnd(pw.hwnd(), pw.scale_factor())
+                                .unwrap_or(primary);
+                            if let Some((nx, ny, edge)) = step_pet_climb_over_foreground(
+                                pw.hwnd(),
+                                pet_pos.0,
+                                pet_pos.1,
+                                pet_w,
+                                pet_h,
+                                mon,
+                                &mut pet_last_fg_hwnd,
+                                &mut pet_last_climb_at,
+                                &mut pet_climbing,
+                            ) {
+                                if nx != pet_pos.0 || ny != pet_pos.1 {
+                                    move_hwnd_no_activate(pw.hwnd(), nx, ny);
+                                    pet_pos = (nx, ny);
+                                    pet_pos_dirty = true;
+                                }
+                                if let Some(ref pwv) = pet_webview_opt {
+                                    let js = format!(
+                                        "window.__petClimb&&window.__petClimb({:?},true);",
+                                        edge
+                                    );
+                                    let _ = pwv.evaluate_script(&js);
+                                }
+                            }
+                        }
                     }
                 }
                 WinCmd::Drag => {
@@ -5347,10 +6880,18 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>) {
                             save_win_bounds(&bounds, &ms);
                             bounds_dirty = false;
                         }
+                        if pet_pos_dirty {
+                            let mut map = serde_json::Map::new();
+                            map.insert("pet_x".to_string(), Value::String(pet_pos.0.to_string()));
+                            map.insert("pet_y".to_string(), Value::String(pet_pos.1.to_string()));
+                            store::set_ui_state(&map);
+                            pet_pos_dirty = false;
+                        }
                         providers::kill_all_procs();
                     }
+                    drop(pet_webview_opt.take());
                     drop(webview_opt.take());
-                    media::shutdown(!is_detached);
+                    shutdown_media_on_exit(is_main_window, owns_server, &mut media_cleaned);
                     std::thread::spawn(|| {
                         std::thread::sleep(Duration::from_millis(300));
                         std::process::exit(0);
@@ -5362,7 +6903,7 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>) {
                 }
                 WinCmd::Detach(dreq) => {
                     if let Ok(exe) = std::env::current_exe() {
-                        let mut cmd = std::process::Command::new(exe);
+                        let mut cmd = std::process::Command::new(&exe);
                         cmd.arg("--detached-tab").arg(&dreq.tab);
                         if !dreq.token.is_empty() {
                             cmd.arg("--detach-token").arg(&dreq.token);
@@ -5382,53 +6923,123 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>) {
                         if dreq.phys {
                             cmd.arg("--phys");
                         }
-                        let _ = cmd.spawn();
+                        #[cfg(target_os = "windows")]
+                        {
+                            const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x01000000;
+                            cmd.creation_flags(CREATE_BREAKAWAY_FROM_JOB);
+                            if cmd.spawn().is_err() {
+                                let mut fb = std::process::Command::new(&exe);
+                                fb.arg("--detached-tab").arg(&dreq.tab);
+                                if !dreq.token.is_empty() {
+                                    fb.arg("--detach-token").arg(&dreq.token);
+                                }
+                                if let Some(x) = dreq.x {
+                                    fb.arg("--x").arg(format!("{}", x.round()));
+                                }
+                                if let Some(y) = dreq.y {
+                                    fb.arg("--y").arg(format!("{}", y.round()));
+                                }
+                                if let Some(w) = dreq.w {
+                                    fb.arg("--w").arg(format!("{}", w.round()));
+                                }
+                                if let Some(h) = dreq.h {
+                                    fb.arg("--h").arg(format!("{}", h.round()));
+                                }
+                                if dreq.phys {
+                                    fb.arg("--phys");
+                                }
+                                let _ = fb.spawn();
+                            }
+                        }
+                        #[cfg(not(target_os = "windows"))]
+                        {
+                            let _ = cmd.spawn();
+                        }
                     }
                 }
             },
             TaoEvent::WindowEvent {
+                window_id,
                 event: WindowEvent::Resized(_),
                 ..
             } => {
-                if !in_setup_mode && sync_live_bounds(&mut bounds, &window) {
-                    bounds_dirty = true;
+                if window_id == main_win_id {
+                    if !in_setup_mode && sync_live_bounds(&mut bounds, &window) {
+                        bounds_dirty = true;
+                    }
+                    push_win_max(
+                        &webview_opt,
+                        is_hwnd_zoomed_or(window.hwnd(), window.is_maximized()),
+                    );
                 }
-                push_win_max(
-                    &webview_opt,
-                    is_hwnd_zoomed_or(window.hwnd(), window.is_maximized()),
-                );
             }
             TaoEvent::WindowEvent {
-                event: WindowEvent::Moved(_),
+                window_id,
+                event: WindowEvent::Moved(pos),
                 ..
             } => {
-                if !in_setup_mode && sync_live_bounds(&mut bounds, &window) {
-                    bounds_dirty = true;
+                if window_id == main_win_id {
+                    if !in_setup_mode && sync_live_bounds(&mut bounds, &window) {
+                        bounds_dirty = true;
+                    }
+                    push_display(false, &mut last_hmon, &webview_opt, window.hwnd());
+                } else if Some(window_id) == pet_win_id {
+                    if pos.x > -30000 && pos.y > -30000 {
+                        pet_pos = (pos.x, pos.y);
+                        pet_pos_dirty = true;
+                    }
                 }
-                push_display(false, &mut last_hmon, &webview_opt, window.hwnd());
             }
             TaoEvent::WindowEvent {
+                window_id,
                 event: WindowEvent::ScaleFactorChanged { .. },
                 ..
             } => {
-                push_display(false, &mut last_hmon, &webview_opt, window.hwnd());
-            }
-            TaoEvent::WindowEvent {
-                event: WindowEvent::Focused(focused),
-                ..
-            } => {
-                if focused {
+                if window_id == main_win_id {
                     push_display(false, &mut last_hmon, &webview_opt, window.hwnd());
-                } else if bounds_dirty && !in_setup_mode && !is_detached {
-                    let ms = live_monitors(&window, &monitors);
-                    save_win_bounds(&bounds, &ms);
-                    bounds_dirty = false;
                 }
             }
             TaoEvent::WindowEvent {
+                window_id,
+                event: WindowEvent::Focused(focused),
+                ..
+            } => {
+                if window_id == main_win_id {
+                    if focused {
+                        push_display(false, &mut last_hmon, &webview_opt, window.hwnd());
+                    } else if bounds_dirty && !in_setup_mode && !is_detached {
+                        let ms = live_monitors(&window, &monitors);
+                        save_win_bounds(&bounds, &ms);
+                        bounds_dirty = false;
+                    }
+                } else if Some(window_id) == pet_win_id && !focused && pet_pos_dirty {
+                    let mut map = serde_json::Map::new();
+                    map.insert("pet_x".to_string(), Value::String(pet_pos.0.to_string()));
+                    map.insert("pet_y".to_string(), Value::String(pet_pos.1.to_string()));
+                    store::set_ui_state(&map);
+                    pet_pos_dirty = false;
+                }
+            }
+            TaoEvent::WindowEvent {
+                window_id,
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                if Some(window_id) == pet_win_id {
+                    pet_visible = false;
+                    if let Some(ref pw) = pet_window_opt {
+                        pw.set_visible(false);
+                    }
+                    let mut map = serde_json::Map::new();
+                    map.insert("pet_enabled".to_string(), Value::String("0".to_string()));
+                    if pet_pos_dirty {
+                        map.insert("pet_x".to_string(), Value::String(pet_pos.0.to_string()));
+                        map.insert("pet_y".to_string(), Value::String(pet_pos.1.to_string()));
+                        pet_pos_dirty = false;
+                    }
+                    store::set_ui_state(&map);
+                    return;
+                }
                 if !in_setup_mode {
                     let _ = sync_live_bounds(&mut bounds, &window);
                 }
@@ -5438,10 +7049,18 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>) {
                         save_win_bounds(&bounds, &ms);
                         bounds_dirty = false;
                     }
+                    if pet_pos_dirty {
+                        let mut map = serde_json::Map::new();
+                        map.insert("pet_x".to_string(), Value::String(pet_pos.0.to_string()));
+                        map.insert("pet_y".to_string(), Value::String(pet_pos.1.to_string()));
+                        store::set_ui_state(&map);
+                        pet_pos_dirty = false;
+                    }
                     providers::kill_all_procs();
                 }
+                drop(pet_webview_opt.take());
                 drop(webview_opt.take());
-                media::shutdown(!is_detached);
+                shutdown_media_on_exit(is_main_window, owns_server, &mut media_cleaned);
                 std::thread::spawn(|| {
                     std::thread::sleep(Duration::from_millis(300));
                     std::process::exit(0);
@@ -5458,7 +7077,7 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>) {
                     providers::kill_all_procs();
                 }
                 drop(webview_opt.take());
-                media::shutdown(!is_detached);
+                shutdown_media_on_exit(is_main_window, owns_server, &mut media_cleaned);
                 std::process::exit(0);
             }
             _ => {}
@@ -5485,7 +7104,7 @@ fn build_router() -> Router {
     });
     std::thread::spawn(|| loop {
         std::thread::sleep(Duration::from_secs(60));
-        let _ = providers::reap_idle_procs(Duration::from_secs(600));
+        let _ = providers::reap_idle_procs(Duration::from_secs(1800));
     });
 
     let (tx, _rx) = broadcast::channel::<Value>(256);
@@ -5495,22 +7114,31 @@ fn build_router() -> Router {
         steps: Arc::new(Mutex::new(HashMap::new())),
         src_hashes: Arc::new(Mutex::new(HashMap::new())),
         mem_hashes: Arc::new(Mutex::new(HashMap::new())),
+        session_tokens: Arc::new(Mutex::new(HashMap::new())),
         auth_needed: Arc::new(AtomicBool::new(false)),
         auth_running: Arc::new(AtomicBool::new(false)),
         guard_pending: Arc::new(Mutex::new(HashMap::new())),
         guard_meta: Arc::new(Mutex::new(HashMap::new())),
         guard_grants: Arc::new(Mutex::new(HashMap::new())),
+        guard_modes: Arc::new(Mutex::new(HashMap::new())),
+        guard_recent_decisions: Arc::new(Mutex::new(HashMap::new())),
         guard_seq: Arc::new(AtomicU64::new(0)),
         focused_clients: Arc::new(Mutex::new(HashMap::new())),
         tts_worker: Arc::new(tokio::sync::Mutex::new(None)),
         tts_cache: Arc::new(Mutex::new(Vec::new())),
         vault_cache: Arc::new(Mutex::new(None)),
         vault_scan_lock: Arc::new(tokio::sync::Mutex::new(())),
+        pet_state: Arc::new(Mutex::new(PetState::default())),
     };
 
     let st_vault_warm = state.clone();
     tokio::spawn(async move {
         let _ = get_vault_cached(&st_vault_warm, false).await;
+    });
+    tokio::spawn(async {
+        if providers::agy_available() {
+            let _ = tokio::task::spawn_blocking(config::refresh_model_catalog_from_cli).await;
+        }
     });
 
     let frontend_dir = ROOT.join("frontend");
@@ -5553,6 +7181,7 @@ fn build_router() -> Router {
         .route("/api/local_raw", get(local_raw_file_ep))
         .route("/api/local_text", get(local_text_ep))
         .route("/api/chats", get(get_chats_ep).post(post_chat_ep))
+        .route("/api/models", get(models_ep))
         .route("/api/quota", get(quota_ep))
         .route("/api/log", get(get_log_ep).post(post_log_ep))
         .route("/api/events", get(events_ep))
@@ -5563,8 +7192,15 @@ fn build_router() -> Router {
         .route("/api/undo", post(undo_ep))
         .route("/api/guard/pending", get(guard_pending_ep))
         .route("/api/guard/approve", post(guard_approve_ep))
+        .route("/api/guard/scope", post(guard_scope_ep))
         .route("/api/guard/decide", post(guard_decide_ep))
+        .route("/api/guard/note_activity", post(guard_note_activity_ep))
+        .route(
+            "/api/guard/trusted_html",
+            get(guard_trusted_html_get_ep).post(guard_trusted_html_post_ep),
+        )
         .route("/api/client/focus", post(client_focus_ep))
+        .route("/api/pet/state", get(get_pet_state_ep).post(post_pet_state_ep))
         .route("/api/media/status", get(media_status_ep))
         .route("/api/media/cmd", post(media_cmd_ep))
         .route("/api/media/open", post(media_open_ep))
@@ -5619,10 +7255,12 @@ fn main() {
     if args.iter().any(|a| a == "--vault-guard") {
         std::process::exit(vault_guard::run_cli_guard());
     }
-    init_windows_process_lifecycle();
+    let daemon_only = args.iter().any(|a| a == "--daemon-only");
+    let is_reader_launch =
+        !daemon_only && parse_detach_cli_args().is_none() && parse_open_file_cli_arg().is_some();
+    init_windows_process_lifecycle(is_reader_launch);
     disable_windows_power_throttling();
     let _ = vault_guard::ensure_vault_guard_installed();
-    let daemon_only = args.iter().any(|a| a == "--daemon-only");
 
     if !daemon_only && parse_detach_cli_args().is_none() {
         if let Some(ref ext_path) = parse_open_file_cli_arg() {
@@ -5632,8 +7270,6 @@ fn main() {
             {
                 return;
             }
-        } else if focus_existing_agydesk_window() {
-            return;
         }
     }
 
@@ -5641,6 +7277,23 @@ fn main() {
         if is_port_listening() {
             return;
         }
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_secs(8));
+            let mut empty_ticks = 0u32;
+            loop {
+                std::thread::sleep(Duration::from_secs(2));
+                if has_other_agydesk_process() {
+                    empty_ticks = 0;
+                } else {
+                    empty_ticks += 1;
+                    if empty_ticks >= 2 {
+                        media::shutdown(true);
+                        providers::kill_all_procs();
+                        std::process::exit(0);
+                    }
+                }
+            }
+        });
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
             let app = build_router();
@@ -5653,6 +7306,11 @@ fn main() {
     }
 
     if !is_port_listening() {
+        let _ = spawn_detached_daemon();
+    }
+
+    let owns_server = !is_port_listening();
+    if owns_server {
         std::thread::spawn(|| {
             let rt = tokio::runtime::Runtime::new().unwrap();
             rt.block_on(async {
@@ -5671,7 +7329,7 @@ fn main() {
         }
     }
 
-    run_native_window(launch_cursor);
+    run_native_window(launch_cursor, owns_server);
     providers::kill_all_procs();
 }
 
@@ -5925,6 +7583,90 @@ mod tests {
         let _ = std::fs::remove_file(&abs_p);
     }
 
+    #[tokio::test]
+    async fn trusted_html_requires_guard_ui_token_and_only_allows_loopback() {
+        let app = build_router();
+        let saved_rel = ".chat_images/agydesk_sec_test_trusted.html";
+        let abs_p = vault::safe_path(saved_rel).expect("safe vault test path");
+        if let Some(parent) = abs_p.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(&abs_p, b"<!doctype html><html><body>ok</body></html>").unwrap();
+        store::set_trusted_html(&abs_p, false);
+
+        // 1. Without x-agydesk-guard-ui, granting trust must be rejected (prevents self-approval).
+        let no_ui_req = Request::builder()
+            .method("POST")
+            .uri("/api/guard/trusted_html")
+            .header("x-agydesk-token", &config::AUTH_TOKENS.session_token)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "rel": saved_rel, "trusted": true }).to_string(),
+            ))
+            .unwrap();
+        let no_ui_resp = app.clone().oneshot(no_ui_req).await.unwrap();
+        assert_eq!(no_ui_resp.status(), StatusCode::FORBIDDEN);
+
+        // 2. With x-agydesk-guard-ui, granting trust succeeds and relaxes CSP to loopback only.
+        let ok_req = Request::builder()
+            .method("POST")
+            .uri("/api/guard/trusted_html")
+            .header("x-agydesk-token", &config::AUTH_TOKENS.session_token)
+            .header("x-agydesk-guard-ui", &config::AUTH_TOKENS.guard_ui_token)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "rel": saved_rel, "trusted": true }).to_string(),
+            ))
+            .unwrap();
+        let ok_resp = app.clone().oneshot(ok_req).await.unwrap();
+        assert_eq!(ok_resp.status(), StatusCode::OK);
+
+        let raw_req = Request::builder()
+            .method("GET")
+            .uri(format!("/api/raw/{}", saved_rel))
+            .header("x-agydesk-token", &config::AUTH_TOKENS.session_token)
+            .body(Body::empty())
+            .unwrap();
+        let raw_resp = app.clone().oneshot(raw_req).await.unwrap();
+        let csp = raw_resp
+            .headers()
+            .get(header::CONTENT_SECURITY_POLICY)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(csp.contains("sandbox allow-scripts"));
+        assert!(!csp.contains("allow-same-origin"));
+        assert!(csp.contains("connect-src http://127.0.0.1:* http://localhost:*"));
+
+        // 3. Revoking restores strict connect-src 'none'.
+        let revoke_req = Request::builder()
+            .method("POST")
+            .uri("/api/guard/trusted_html")
+            .header("x-agydesk-token", &config::AUTH_TOKENS.session_token)
+            .header("x-agydesk-guard-ui", &config::AUTH_TOKENS.guard_ui_token)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "rel": saved_rel, "trusted": false }).to_string(),
+            ))
+            .unwrap();
+        let revoke_resp = app.clone().oneshot(revoke_req).await.unwrap();
+        assert_eq!(revoke_resp.status(), StatusCode::OK);
+
+        let raw_req2 = Request::builder()
+            .method("GET")
+            .uri(format!("/api/raw/{}", saved_rel))
+            .header("x-agydesk-token", &config::AUTH_TOKENS.session_token)
+            .body(Body::empty())
+            .unwrap();
+        let raw_resp2 = app.oneshot(raw_req2).await.unwrap();
+        let csp2 = raw_resp2
+            .headers()
+            .get(header::CONTENT_SECURITY_POLICY)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(csp2.contains("connect-src 'none'"));
+        let _ = std::fs::remove_file(&abs_p);
+    }
+
     #[test]
     fn win_bounds_multi_monitor_and_fallback() {
         let laptop = MonitorBox {
@@ -6006,5 +7748,49 @@ mod tests {
         let relocated = resolve_win_bounds_for_launch(Some(only_ext_saved), Some((600, 1060)), laptop, &dual);
         assert!(relocated.x >= laptop.x && relocated.x + relocated.w <= laptop.x + laptop.w);
         assert!(relocated.y >= laptop.y && relocated.y + relocated.h <= laptop.y + laptop.h);
+    }
+
+    #[test]
+    fn pet_roams_across_dual_monitors_and_bounces_at_outer_edges() {
+        let mon_a = MonitorBox { x: 0, y: 0, w: 1920, h: 1032, scale: 1.0 };
+        let mon_b = MonitorBox { x: 1920, y: 0, w: 1920, h: 1032, scale: 1.0 };
+        let mons = [mon_a, mon_b];
+        let pw = 236;
+        let ph = 140;
+
+        // Crossing shared seam from mon_a to mon_b succeeds without hitting X edge.
+        let (nx, ny, hx, hy) = step_pet_across_monitors(1920 - pw, 300, 4, 0, pw, ph, mon_a, &mons);
+        assert_eq!((nx, ny, hx, hy), (1920 - pw + 4, 300, false, false));
+
+        // Outer left edge of mon_a bounces cleanly at x=0.
+        let (nx2, ny2, hx2, hy2) = step_pet_across_monitors(2, 300, -5, 0, pw, ph, mon_a, &mons);
+        assert_eq!((nx2, ny2, hx2, hy2), (0, 300, true, false));
+
+        // Outer right edge of mon_b bounces cleanly at 3840 - pw.
+        let (nx3, ny3, hx3, hy3) = step_pet_across_monitors(3840 - pw - 1, 300, 5, 0, pw, ph, mon_b, &mons);
+        assert_eq!((nx3, ny3, hx3, hy3), (3840 - pw, 300, true, false));
+    }
+
+    #[test]
+    fn main_window_title_filter_excludes_reader_pet_and_empty() {
+        assert!(is_main_agydesk_window_title("AgyDesk"));
+        assert!(is_main_agydesk_window_title("AgyDesk - Ders Notları"));
+        assert!(is_main_agydesk_window_title("AgyDesk — EEM Çalışma İstasyonu"));
+        assert!(is_main_agydesk_window_title("⏱ 24:59 — AgyDesk"));
+        assert!(!is_main_agydesk_window_title(""));
+        assert!(!is_main_agydesk_window_title("   "));
+        assert!(!is_main_agydesk_window_title("AgyPet"));
+        assert!(!is_main_agydesk_window_title("AgyDesk Reader"));
+        assert!(!is_main_agydesk_window_title("rapor.pdf — AgyDesk Reader"));
+    }
+
+    #[test]
+    fn reader_uses_distinct_app_user_model_id() {
+        assert_eq!(app_user_model_id_for_mode(false), "AgyDesk.Workstation");
+        assert_eq!(app_user_model_id_for_mode(true), "AgyDesk.Reader");
+        assert_ne!(
+            app_user_model_id_for_mode(false),
+            app_user_model_id_for_mode(true)
+        );
     }
 }

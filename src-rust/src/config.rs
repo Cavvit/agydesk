@@ -1,6 +1,9 @@
 use once_cell::sync::Lazy;
+use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::env;
 use std::path::{Path, PathBuf};
+use std::sync::RwLock;
 
 #[derive(Clone, Debug)]
 pub struct ProviderSpec {
@@ -14,7 +17,7 @@ pub struct ProviderSpec {
 pub const PROVIDERS: &[ProviderSpec] = &[
     ProviderSpec { id: "claude-opus",     label: "Claude Opus 5.5",   limit: Some(40),  window_h: 5,  cloud: true },
     ProviderSpec { id: "claude-sonnet",   label: "Claude Sonnet 5.5", limit: Some(150), window_h: 5,  cloud: true },
-    ProviderSpec { id: "gemini-argon",    label: "Gemini 4 Argon",    limit: Some(100), window_h: 5,  cloud: true },
+    ProviderSpec { id: "gemini-argon",    label: "Gemini 4 Carbon",   limit: Some(100), window_h: 5,  cloud: true },
     ProviderSpec { id: "gemini-neon",     label: "Gemini 4 Neon",     limit: Some(300), window_h: 24, cloud: true },
     ProviderSpec { id: "gemini-hydrogen", label: "Gemini 4 Hydrogen", limit: Some(500), window_h: 24, cloud: true },
     ProviderSpec { id: "local",           label: "Yerel (Ollama)",    limit: None,      window_h: 0,  cloud: false },
@@ -215,6 +218,73 @@ pub fn normalize_effort(effort: &str) -> &'static str {
     }
 }
 
+/// Deterministic rule-based effort selector when user chooses `auto`.
+/// Keeps short/follow-up turns fast (`low`), escalates to `medium`/`high` for heavy tasks.
+pub fn resolve_effort(
+    requested: &str,
+    text: &str,
+    skill: Option<&str>,
+    has_images: bool,
+    sources_count: usize,
+) -> &'static str {
+    let req = requested.trim().to_ascii_lowercase();
+    if req != "auto" {
+        return normalize_effort(&req);
+    }
+    let trimmed = text.trim();
+    let lower = trimmed.to_lowercase();
+    let char_len = trimmed.chars().count();
+    let sk = skill.unwrap_or("").trim().to_ascii_lowercase();
+
+    let high_skill = matches!(sk.as_str(), "plan" | "review" | "architect" | "refactor");
+    let high_kw = [
+        "mimari",
+        "derin analiz",
+        "detaylı analiz",
+        "kapsamlı analiz",
+        "refactor",
+        "hata ayıkla",
+        "debug",
+        "ispat",
+        "kanıtla",
+    ]
+    .iter()
+    .any(|k| lower.contains(k));
+    if high_skill || (high_kw && char_len >= 180) {
+        return "high";
+    }
+
+    let med_kw = [
+        "birleştir",
+        "dosyala",
+        "sırala",
+        "pdf",
+        "kod",
+        "implement",
+        "düzelt",
+        "oluştur",
+        "karşılaştır",
+        "tablo",
+        "hesapla",
+        "çöz",
+        "ödev",
+        "sınav",
+        "proje",
+        "script",
+        "tasarla",
+        "analiz",
+        "araştır",
+        "incele",
+        "rapor",
+    ]
+    .iter()
+    .any(|k| lower.contains(k));
+    if has_images || sources_count >= 2 || char_len >= 160 || trimmed.contains("```") || med_kw {
+        return "medium";
+    }
+    "low"
+}
+
 /// Gemini 4 Hydrogen and Gemini 4 Neon expose an xhigh variant in `agy models`; other cloud models cap at high.
 pub fn effective_effort(provider: &str, effort: &str) -> &'static str {
     let norm = normalize_effort(effort);
@@ -233,10 +303,15 @@ pub fn model_for(provider: &str, effort: &str) -> String {
     let (env_key, base) = match provider {
         "gemini-hydrogen" => ("AGY_HYDROGEN_MODEL", "gemini-4-hydrogen"),
         "gemini-neon" => ("AGY_NEON_MODEL", "gemini-4-neon"),
-        "gemini-argon" => ("AGY_ARGON_MODEL", "gemini-4-argon"),
+        "gemini-argon" | "gemini-carbon" => ("AGY_ARGON_MODEL", "gemini-4-carbon"),
         "claude-sonnet" => ("AGY_SONNET_MODEL", "claude-sonnet-5-5"),
         "claude-opus" => ("AGY_OPUS_MODEL", "claude-opus-5-5"),
-        _ => ("AGY_HYDROGEN_MODEL", "gemini-4-hydrogen"),
+        other => {
+            if other.contains('-') && !other.is_empty() {
+                return format!("{}-{}", other, eff);
+            }
+            ("AGY_HYDROGEN_MODEL", "gemini-4-hydrogen")
+        }
     };
     if let Ok(v) = env::var(env_key) {
         if !v.trim().is_empty() {
@@ -244,6 +319,322 @@ pub fn model_for(provider: &str, effort: &str) -> String {
         }
     }
     format!("{}-{}", base, eff)
+}
+
+#[derive(Clone, Debug)]
+pub struct ModelFamily {
+    pub id: String,
+    pub base: String,
+    pub label: String,
+    pub short: String,
+    pub efforts: Vec<String>,
+    pub exact_ids: HashMap<String, String>,
+    pub restricted_allowed: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+struct ModelCatalog {
+    families: Vec<ModelFamily>,
+    updated_ts: u64,
+}
+
+static MODEL_CATALOG: Lazy<RwLock<ModelCatalog>> = Lazy::new(|| RwLock::new(ModelCatalog::default()));
+
+fn split_model_effort(model_id: &str) -> (String, String) {
+    for suffix in ["-xhigh", "-high", "-medium", "-low", "-max", "-none"] {
+        if let Some(base) = model_id.strip_suffix(suffix) {
+            return (base.to_string(), suffix.trim_start_matches('-').to_string());
+        }
+    }
+    (model_id.to_string(), "medium".to_string())
+}
+
+fn canonical_family_id(base: &str) -> String {
+    let low = base.to_ascii_lowercase();
+    if low.starts_with("gemini-") && low.contains("hydrogen") {
+        "gemini-hydrogen".to_string()
+    } else if low.starts_with("gemini-") && low.contains("neon") {
+        "gemini-neon".to_string()
+    } else if low.starts_with("gemini-") && (low.contains("carbon") || low.contains("argon")) {
+        "gemini-carbon".to_string()
+    } else if low.starts_with("claude-sonnet") {
+        "claude-sonnet".to_string()
+    } else if low.starts_with("claude-opus") {
+        "claude-opus".to_string()
+    } else {
+        low
+    }
+}
+
+fn clean_family_label(display: &str, base: &str) -> String {
+    let trimmed = display.trim();
+    if let Some(idx) = trimmed.rfind(" (") {
+        if trimmed.ends_with(')') {
+            let head = trimmed[..idx].trim();
+            if !head.is_empty() {
+                return head.to_string();
+            }
+        }
+    }
+    if !trimmed.is_empty() {
+        trimmed.to_string()
+    } else {
+        base.to_string()
+    }
+}
+
+fn short_family_label(id: &str, label: &str) -> String {
+    match id {
+        "gemini-hydrogen" => "Hydrogen".to_string(),
+        "gemini-neon" => "Neon".to_string(),
+        "gemini-carbon" => "Carbon".to_string(),
+        "claude-sonnet" => "Sonnet".to_string(),
+        "claude-opus" => "Opus".to_string(),
+        _ => label
+            .split_whitespace()
+            .last()
+            .unwrap_or(id)
+            .to_string(),
+    }
+}
+
+fn effort_rank(eff: &str) -> usize {
+    match eff {
+        "low" => 0,
+        "medium" => 1,
+        "high" => 2,
+        "xhigh" => 3,
+        "max" => 4,
+        _ => 5,
+    }
+}
+
+fn family_sort_rank(id: &str) -> usize {
+    match id {
+        "gemini-hydrogen" => 0,
+        "gemini-neon" => 1,
+        "gemini-carbon" => 2,
+        "claude-sonnet" => 3,
+        "claude-opus" => 4,
+        _ => 10,
+    }
+}
+
+pub fn parse_model_entries(entries: &[(String, String)]) -> Vec<ModelFamily> {
+    let mut map: HashMap<String, ModelFamily> = HashMap::new();
+    for (raw_id, raw_name) in entries {
+        let mid = raw_id.trim();
+        if mid.is_empty() || mid.to_ascii_lowercase().contains("orchestrator") {
+            continue;
+        }
+        let (base, eff) = split_model_effort(mid);
+        if !matches!(eff.as_str(), "low" | "medium" | "high" | "xhigh") {
+            continue;
+        }
+        let fam_id = canonical_family_id(&base);
+        let label = clean_family_label(raw_name, &base);
+        let short = short_family_label(&fam_id, &label);
+        let restricted_allowed = matches!(fam_id.as_str(), "gemini-hydrogen" | "gemini-neon");
+        let entry = map.entry(fam_id.clone()).or_insert_with(|| ModelFamily {
+            id: fam_id,
+            base: base.clone(),
+            label,
+            short,
+            efforts: Vec::new(),
+            exact_ids: HashMap::new(),
+            restricted_allowed,
+        });
+        entry.exact_ids.insert(eff.clone(), mid.to_string());
+        if !entry.efforts.contains(&eff) {
+            entry.efforts.push(eff);
+        }
+    }
+    let mut out: Vec<ModelFamily> = map.into_values().collect();
+    for f in &mut out {
+        f.efforts.sort_by_key(|e| effort_rank(e));
+    }
+    out.sort_by(|a, b| {
+        family_sort_rank(&a.id)
+            .cmp(&family_sort_rank(&b.id))
+            .then_with(|| a.label.cmp(&b.label))
+    });
+    out
+}
+
+fn store_model_families(families: Vec<ModelFamily>) -> usize {
+    let n = families.len();
+    if n == 0 {
+        return 0;
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut cat) = MODEL_CATALOG.write() {
+        cat.families = families;
+        cat.updated_ts = now;
+    }
+    n
+}
+
+pub fn update_model_catalog_from_acp(available_models: &[Value]) -> usize {
+    let mut entries = Vec::new();
+    for m in available_models {
+        let id = m.get("modelId").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let name = m.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if !id.is_empty() {
+            entries.push((id.to_string(), name.to_string()));
+        }
+    }
+    store_model_families(parse_model_entries(&entries))
+}
+
+#[cfg(target_os = "windows")]
+pub fn refresh_model_catalog_from_cli() -> usize {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+    let bin = AGY_BIN.as_str();
+    let mut cmd = if bin.to_ascii_lowercase().ends_with(".cmd") || bin.to_ascii_lowercase().ends_with(".bat") {
+        let mut c = Command::new("cmd");
+        c.args(["/C", bin, "models"]);
+        c
+    } else {
+        let mut c = Command::new(bin);
+        c.arg("models");
+        c
+    };
+    let Ok(out) = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    else {
+        return 0;
+    };
+    if !out.status.success() {
+        return 0;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut entries = Vec::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with("Fetching") {
+            continue;
+        }
+        if let Some((id, name)) = t.split_once('\t') {
+            entries.push((id.trim().to_string(), name.trim().to_string()));
+        } else if let Some(id) = t.split_whitespace().next() {
+            if id.contains('-') {
+                entries.push((id.to_string(), String::new()));
+            }
+        }
+    }
+    store_model_families(parse_model_entries(&entries))
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn refresh_model_catalog_from_cli() -> usize {
+    0
+}
+
+pub fn resolve_live_model(provider: &str, effort: &str) -> String {
+    if provider == "local" {
+        return model_for(provider, effort);
+    }
+    let lookup_id = if provider == "gemini-argon" {
+        "gemini-carbon"
+    } else {
+        provider
+    };
+    let eff = normalize_effort(effort);
+    if let Ok(cat) = MODEL_CATALOG.read() {
+        if let Some(fam) = cat
+            .families
+            .iter()
+            .find(|f| f.id == lookup_id || f.base == lookup_id)
+        {
+            if let Some(exact) = fam.exact_ids.get(eff) {
+                return exact.clone();
+            }
+            // Clamp to nearest supported effort (e.g. xhigh -> high -> medium -> low)
+            for fb in ["high", "medium", "low", "xhigh"] {
+                if let Some(exact) = fam.exact_ids.get(fb) {
+                    return exact.clone();
+                }
+            }
+        }
+    }
+    model_for(provider, effort)
+}
+
+pub fn resolve_provider_choice(id: &str, restricted: bool) -> Option<(String, String)> {
+    if id == "local" {
+        return Some(("local".to_string(), "Yerel (Ollama)".to_string()));
+    }
+    let lookup_id = if id == "gemini-argon" { "gemini-carbon" } else { id };
+    if let Ok(cat) = MODEL_CATALOG.read() {
+        if let Some(fam) = cat
+            .families
+            .iter()
+            .find(|f| f.id == lookup_id || f.base == lookup_id)
+        {
+            if !restricted || fam.restricted_allowed {
+                return Some((fam.id.clone(), fam.label.clone()));
+            }
+            return None;
+        }
+    }
+    let allowed = match id {
+        "gemini-hydrogen" | "gemini-neon" => true,
+        "gemini-argon" | "gemini-carbon" | "claude-sonnet" | "claude-opus" => !restricted,
+        _ => false,
+    };
+    if allowed {
+        let spec = provider_spec(if id == "gemini-carbon" { "gemini-argon" } else { id });
+        Some((id.to_string(), spec.label.to_string()))
+    } else {
+        None
+    }
+}
+
+pub fn list_model_families_json() -> Value {
+    if let Ok(cat) = MODEL_CATALOG.read() {
+        if !cat.families.is_empty() {
+            let items: Vec<Value> = cat
+                .families
+                .iter()
+                .map(|f| {
+                    json!({
+                        "id": f.id,
+                        "base": f.base,
+                        "label": f.label,
+                        "short": f.short,
+                        "efforts": f.efforts,
+                        "restricted_allowed": f.restricted_allowed,
+                    })
+                })
+                .collect();
+            return json!({
+                "source": "live",
+                "updated_ts": cat.updated_ts,
+                "models": items,
+            });
+        }
+    }
+    json!({
+        "source": "fallback",
+        "updated_ts": 0,
+        "models": [
+            { "id": "gemini-hydrogen", "base": "gemini-4-hydrogen", "label": "Gemini 4 Hydrogen", "short": "Hydrogen", "efforts": ["low","medium","high","xhigh"], "restricted_allowed": true },
+            { "id": "gemini-neon",     "base": "gemini-4-neon",     "label": "Gemini 4 Neon",     "short": "Neon",     "efforts": ["low","medium","high","xhigh"], "restricted_allowed": true },
+            { "id": "gemini-carbon",   "base": "gemini-4-carbon",   "label": "Gemini 4 Carbon",   "short": "Carbon",   "efforts": ["low","medium","high"],         "restricted_allowed": false },
+            { "id": "claude-sonnet",   "base": "claude-sonnet-5-5", "label": "Claude Sonnet 5.5", "short": "Sonnet",   "efforts": ["low","medium","high"],         "restricted_allowed": false },
+            { "id": "claude-opus",     "base": "claude-opus-5-5",   "label": "Claude Opus 5.5",   "short": "Opus",     "efforts": ["low","medium","high"],         "restricted_allowed": false },
+        ]
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -389,8 +780,40 @@ mod tests {
         assert_eq!(model_for("gemini-hydrogen", "unknown"), "gemini-4-hydrogen-low");
         assert_eq!(model_for("gemini-neon", "medium"), "gemini-4-neon-medium");
         assert_eq!(model_for("gemini-neon", "xhigh"), "gemini-4-neon-xhigh");
-        assert_eq!(model_for("gemini-argon", "xhigh"), "gemini-4-argon-high");
+        assert_eq!(model_for("gemini-argon", "xhigh"), "gemini-4-carbon-high");
+        assert_eq!(model_for("gemini-carbon", "medium"), "gemini-4-carbon-medium");
         assert_eq!(model_for("claude-sonnet", "xhigh"), "claude-sonnet-5-5-high");
         assert_eq!(model_for("claude-opus", "medium"), "claude-opus-5-5-medium");
+    }
+
+    #[test]
+    fn parses_live_model_catalog_and_resolves_aliases() {
+        let entries = vec![
+            ("gemini-4-hydrogen-low".to_string(), "Gemini 4 Hydrogen (Low)".to_string()),
+            ("gemini-4-hydrogen-xhigh".to_string(), "Gemini 4 Hydrogen (XHigh)".to_string()),
+            ("gemini-4-carbon-medium".to_string(), "Gemini 4 Carbon (Medium)".to_string()),
+            ("gemini-4-carbon-high".to_string(), "Gemini 4 Carbon (High)".to_string()),
+            ("gemini-pro-orchestrator".to_string(), "Orchestrator (Carbon)".to_string()),
+            ("claude-sonnet-5-5-high".to_string(), "Claude Sonnet 5.5 (High)".to_string()),
+        ];
+        let fams = parse_model_entries(&entries);
+        assert_eq!(fams.len(), 3);
+        assert_eq!(fams[0].id, "gemini-hydrogen");
+        assert_eq!(fams[0].efforts, vec!["low", "xhigh"]);
+        assert_eq!(fams[1].id, "gemini-carbon");
+        assert_eq!(fams[1].label, "Gemini 4 Carbon");
+        assert_eq!(fams[2].id, "claude-sonnet");
+    }
+
+    #[test]
+    fn auto_effort_scales_with_complexity() {
+        assert_eq!(resolve_effort("low", "mimari analiz", Some("plan"), true, 3), "low");
+        assert_eq!(resolve_effort("medium", "selam", None, false, 0), "medium");
+        assert_eq!(resolve_effort("auto", "Drive'daki dosyayı da değiştirdin mi?", None, false, 0), "low");
+        assert_eq!(resolve_effort("auto", "2+2 kaç eder?", None, false, 0), "low");
+        assert_eq!(resolve_effort("auto", "Bu iki PDF'i birleştir ve sırala", None, false, 0), "medium");
+        assert_eq!(resolve_effort("auto", "Şu görseli oku", None, true, 0), "medium");
+        assert_eq!(resolve_effort("auto", "Kısa bak", None, false, 2), "medium");
+        assert_eq!(resolve_effort("auto", "Mimari plan yap", Some("plan"), false, 0), "high");
     }
 }

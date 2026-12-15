@@ -4,7 +4,9 @@ use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::Duration;
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
@@ -21,6 +23,7 @@ impl Drop for SmtcWorker {
 }
 
 static WORKER: Lazy<Mutex<Option<SmtcWorker>>> = Lazy::new(|| Mutex::new(None));
+static EVER_ROUTED: AtomicBool = AtomicBool::new(false);
 
 fn spawn_worker() -> Result<SmtcWorker, String> {
     let script = ROOT.join("backend").join("smtc_worker.ps1");
@@ -96,8 +99,15 @@ pub fn get_status(app: &str) -> Value {
 }
 
 pub fn send_cmd(action: &str, app: &str, position_ms: Option<i64>, device_id: Option<String>) -> Value {
-    if !matches!(action, "playpause" | "next" | "prev" | "seek" | "shuffle" | "repeat" | "audio_output" | "app_audio_output") {
+    if !matches!(action, "playpause" | "next" | "prev" | "seek" | "shuffle" | "repeat" | "audio_output" | "app_audio_output" | "reset_app_outputs" | "dual_audio") {
         return json!({"ok": false, "error": format!("Geçersiz komut: {action}")});
+    }
+    if action == "reset_app_outputs" {
+        return reset_app_outputs(true);
+    }
+    if action == "dual_audio" {
+        let dev = device_id.unwrap_or_default();
+        return rpc(&json!({"op": "cmd", "action": action, "app": app, "device_id": dev}));
     }
     if action == "seek" {
         let Some(pos) = position_ms else {
@@ -106,9 +116,22 @@ pub fn send_cmd(action: &str, app: &str, position_ms: Option<i64>, device_id: Op
         return rpc(&json!({"op": "cmd", "action": action, "app": app, "position_ms": pos.max(0)}));
     }
     if action == "app_audio_output" {
-        return rpc(&json!({"op": "cmd", "action": action, "app": app, "device_id": device_id.unwrap_or_default()}));
+        let dev = device_id.unwrap_or_default();
+        let res = rpc(&json!({"op": "cmd", "action": action, "app": app, "device_id": dev}));
+        if res.get("ok").and_then(|v| v.as_bool()) == Some(true) && !dev.trim().is_empty() {
+            EVER_ROUTED.store(true, Ordering::Relaxed);
+        }
+        return res;
     }
     rpc(&json!({"op": "cmd", "action": action, "app": app}))
+}
+
+pub fn reset_app_outputs(force: bool) -> Value {
+    let res = rpc(&json!({"op": "reset_app_outputs", "force": force}));
+    if res.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+        EVER_ROUTED.store(false, Ordering::Relaxed);
+    }
+    res
 }
 
 pub fn open_app(app: &str, title: &str, platform: &str) -> Value {
@@ -135,17 +158,32 @@ pub fn set_volume(volume: Option<i64>, muted: Option<bool>, toggle_mute: bool, d
 }
 
 pub fn shutdown(reset_audio: bool) {
-    if let Ok(mut guard) = WORKER.try_lock() {
-        if reset_audio {
-            if let Some(w) = guard.as_mut() {
-                if matches!(w.child.try_wait(), Ok(None)) {
-                    let _ = w.stdin.write_all(b"{\"op\":\"reset_app_outputs\"}\n");
-                    let _ = w.stdin.flush();
-                    let mut resp = String::new();
-                    let _ = w.stdout.read_line(&mut resp);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        if let Ok(mut guard) = WORKER.lock() {
+            if reset_audio {
+                let alive = guard
+                    .as_mut()
+                    .map(|w| matches!(w.child.try_wait(), Ok(None)))
+                    .unwrap_or(false);
+                if !alive && EVER_ROUTED.load(Ordering::Relaxed) {
+                    if let Ok(w) = spawn_worker() {
+                        *guard = Some(w);
+                    }
+                }
+                if let Some(w) = guard.as_mut() {
+                    if matches!(w.child.try_wait(), Ok(None)) {
+                        let _ = w.stdin.write_all(b"{\"op\":\"reset_app_outputs\",\"force\":true}\n");
+                        let _ = w.stdin.flush();
+                        let mut resp = String::new();
+                        let _ = w.stdout.read_line(&mut resp);
+                        EVER_ROUTED.store(false, Ordering::Relaxed);
+                    }
                 }
             }
+            *guard = None;
         }
-        *guard = None;
-    }
+        let _ = tx.send(());
+    });
+    let _ = rx.recv_timeout(Duration::from_millis(1800));
 }

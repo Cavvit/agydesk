@@ -14,6 +14,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 public static class WinTitleHelper {
     private delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
@@ -513,6 +514,320 @@ public static class AudioVolHelper {
         }
     }
 }
+
+[Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IAudioClient {
+    [PreserveSig] int Initialize(int shareMode, uint streamFlags, long hnsBufferDuration, long hnsPeriodicity, IntPtr pFormat, IntPtr audioSessionGuid);
+    [PreserveSig] int GetBufferSize(out uint pNumBufferFrames);
+    [PreserveSig] int GetStreamLatency(out long phnsLatency);
+    [PreserveSig] int GetCurrentPadding(out uint pNumPaddingFrames);
+    [PreserveSig] int IsFormatSupported(int shareMode, IntPtr pFormat, out IntPtr ppClosestMatch);
+    [PreserveSig] int GetMixFormat(out IntPtr ppDeviceFormat);
+    [PreserveSig] int GetDevicePeriod(out long phnsDefaultDevicePeriod, out long phnsMinimumDevicePeriod);
+    [PreserveSig] int Start();
+    [PreserveSig] int Stop();
+    [PreserveSig] int Reset();
+    [PreserveSig] int SetEventHandle(IntPtr eventHandle);
+    [PreserveSig] int GetService(ref Guid riid, [MarshalAs(UnmanagedType.IUnknown)] out object ppv);
+}
+
+[Guid("F294ACFC-3146-4483-A7BF-ADDCA7C260E2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IAudioRenderClient {
+    [PreserveSig] int GetBuffer(uint numFramesRequested, out IntPtr ppData);
+    [PreserveSig] int ReleaseBuffer(uint numFramesWritten, uint dwFlags);
+}
+
+[Guid("C8ADBD64-E71E-48a0-A4DE-185C395CD317"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IAudioCaptureClient {
+    [PreserveSig] int GetBuffer(out IntPtr ppData, out uint pNumFramesToRead, out uint pdwFlags, out ulong pu64DevicePosition, out ulong pu64QPCPosition);
+    [PreserveSig] int ReleaseBuffer(uint numFramesRead);
+    [PreserveSig] int GetNextPacketSize(out uint pNumFramesInNextPacket);
+}
+
+public static class AudioMirrorHelper {
+    private static readonly Guid IID_IAudioClient = new Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2");
+    private static readonly Guid IID_IAudioRenderClient = new Guid("F294ACFC-3146-4483-A7BF-ADDCA7C260E2");
+    private static readonly Guid IID_IAudioCaptureClient = new Guid("C8ADBD64-E71E-48a0-A4DE-185C395CD317");
+    private const uint AUDCLNT_STREAMFLAGS_LOOPBACK = 0x00020000u;
+    private const uint AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM = 0x80000000u;
+    private const uint AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY = 0x08000000u;
+    private const uint AUDCLNT_BUFFERFLAGS_SILENT = 0x2u;
+
+    private static readonly object _sync = new object();
+    private static Thread _thread = null;
+    private static volatile bool _stopFlag = false;
+    private static volatile bool _running = false;
+    private static string _sourceId = "";
+    private static string _targetId = "";
+    private static string _lastError = "";
+
+    public static bool IsActive { get { return _running; } }
+    public static string SourceId { get { return _sourceId ?? ""; } }
+    public static string TargetId { get { return _targetId ?? ""; } }
+    public static string LastError { get { return _lastError ?? ""; } }
+
+    public static string[] Status() {
+        return new string[] { _running ? "1" : "0", _sourceId ?? "", _targetId ?? "", _lastError ?? "" };
+    }
+
+    private static string ResolveDefaultId(IMMDeviceEnumerator en) {
+        IMMDevice d = null;
+        try {
+            if (en.GetDefaultAudioEndpoint(0, 0, out d) == 0 && d != null) {
+                string id = "";
+                d.GetId(out id);
+                return id ?? "";
+            }
+        } catch {} finally {
+            try { if (d != null) Marshal.ReleaseComObject(d); } catch {}
+        }
+        return "";
+    }
+
+    private static string PickOtherDevice(IMMDeviceEnumerator en, string excludeId) {
+        IMMDeviceCollection col = null;
+        try {
+            if (en.EnumAudioEndpoints(0, 1, out col) != 0 || col == null) return "";
+            uint count = 0;
+            col.GetCount(out count);
+            for (uint i = 0; i < count; i++) {
+                IMMDevice d = null;
+                try {
+                    if (col.Item(i, out d) == 0 && d != null) {
+                        string id = "";
+                        d.GetId(out id);
+                        if (!string.IsNullOrEmpty(id) && !string.Equals(id, excludeId, StringComparison.OrdinalIgnoreCase)) {
+                            return id;
+                        }
+                    }
+                } finally {
+                    try { if (d != null) Marshal.ReleaseComObject(d); } catch {}
+                }
+            }
+        } catch {} finally {
+            try { if (col != null) Marshal.ReleaseComObject(col); } catch {}
+        }
+        return "";
+    }
+
+    public static string Start(string targetDeviceId) {
+        lock (_sync) {
+            IMMDeviceEnumerator en = null;
+            string srcId = "";
+            string dstId = (targetDeviceId ?? "").Trim();
+            try {
+                en = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+                srcId = ResolveDefaultId(en);
+                if (string.IsNullOrEmpty(srcId)) return "Varsayılan ses çıkışı bulunamadı";
+                if (string.IsNullOrEmpty(dstId)) {
+                    dstId = PickOtherDevice(en, srcId);
+                }
+                if (string.IsNullOrEmpty(dstId)) return "İkinci bir ses çıkış aygıtı bulunamadı";
+                if (string.Equals(srcId, dstId, StringComparison.OrdinalIgnoreCase)) {
+                    return "Kaynak ve hedef aynı ses çıkışı olamaz";
+                }
+            } finally {
+                try { if (en != null) Marshal.ReleaseComObject(en); } catch {}
+            }
+
+            if (_running &&
+                string.Equals(_sourceId, srcId, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(_targetId, dstId, StringComparison.OrdinalIgnoreCase)) {
+                return "";
+            }
+
+            StopLocked();
+
+            _stopFlag = false;
+            _lastError = "";
+            string initErr = null;
+            var ready = new ManualResetEventSlim(false);
+
+            Thread t = new Thread(() => {
+                IMMDeviceEnumerator thEn = null;
+                IMMDevice srcDev = null;
+                IMMDevice dstDev = null;
+                IAudioClient srcClient = null;
+                IAudioClient dstClient = null;
+                IAudioCaptureClient srcCap = null;
+                IAudioRenderClient dstRen = null;
+                IntPtr srcFmtPtr = IntPtr.Zero;
+                try {
+                    thEn = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+                    int hr = thEn.GetDevice(srcId, out srcDev);
+                    if (hr != 0 || srcDev == null) throw new Exception("Kaynak ses aygıtı açılamadı (0x" + hr.ToString("X8") + ")");
+                    hr = thEn.GetDevice(dstId, out dstDev);
+                    if (hr != 0 || dstDev == null) throw new Exception("Hedef ses aygıtı açılamadı (0x" + hr.ToString("X8") + ")");
+
+                    Guid iidAC = IID_IAudioClient;
+                    object oSrc, oDst;
+                    hr = srcDev.Activate(ref iidAC, 23u, IntPtr.Zero, out oSrc);
+                    if (hr != 0 || oSrc == null) throw new Exception("Kaynak IAudioClient hatası (0x" + hr.ToString("X8") + ")");
+                    srcClient = (IAudioClient)oSrc;
+
+                    hr = dstDev.Activate(ref iidAC, 23u, IntPtr.Zero, out oDst);
+                    if (hr != 0 || oDst == null) throw new Exception("Hedef IAudioClient hatası (0x" + hr.ToString("X8") + ")");
+                    dstClient = (IAudioClient)oDst;
+
+                    hr = srcClient.GetMixFormat(out srcFmtPtr);
+                    if (hr != 0 || srcFmtPtr == IntPtr.Zero) throw new Exception("Ses formatı okunamadı (0x" + hr.ToString("X8") + ")");
+
+                    int sampleRate = Marshal.ReadInt32(srcFmtPtr, 4);
+                    int blockAlign = Marshal.ReadInt16(srcFmtPtr, 12);
+                    if (blockAlign <= 0) blockAlign = 8;
+                    if (sampleRate <= 0) sampleRate = 48000;
+
+                    hr = srcClient.Initialize(0, AUDCLNT_STREAMFLAGS_LOOPBACK, 400000L, 0L, srcFmtPtr, IntPtr.Zero);
+                    if (hr != 0) throw new Exception("Loopback başlatılamadı (0x" + hr.ToString("X8") + ")");
+
+                    uint dstFlags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+                    hr = dstClient.Initialize(0, dstFlags, 500000L, 0L, srcFmtPtr, IntPtr.Zero);
+                    if (hr != 0) {
+                        hr = dstClient.Initialize(0, 0u, 500000L, 0L, srcFmtPtr, IntPtr.Zero);
+                    }
+                    if (hr != 0) throw new Exception("Hedef çıkış başlatılamadı (0x" + hr.ToString("X8") + ")");
+
+                    uint dstBufFrames = 0;
+                    dstClient.GetBufferSize(out dstBufFrames);
+
+                    Guid iidCap = IID_IAudioCaptureClient;
+                    object oCap;
+                    hr = srcClient.GetService(ref iidCap, out oCap);
+                    if (hr != 0 || oCap == null) throw new Exception("Capture servisi alınamadı");
+                    srcCap = (IAudioCaptureClient)oCap;
+
+                    Guid iidRen = IID_IAudioRenderClient;
+                    object oRen;
+                    hr = dstClient.GetService(ref iidRen, out oRen);
+                    if (hr != 0 || oRen == null) throw new Exception("Render servisi alınamadı");
+                    dstRen = (IAudioRenderClient)oRen;
+
+                    hr = dstClient.Start();
+                    if (hr != 0) throw new Exception("Hedef akış başlatılamadı");
+                    hr = srcClient.Start();
+                    if (hr != 0) throw new Exception("Loopback akışı başlatılamadı");
+
+                    _sourceId = srcId;
+                    _targetId = dstId;
+                    _running = true;
+                    ready.Set();
+
+                    byte[] copyBuf = new byte[Math.Max(4096, blockAlign * (sampleRate / 10))];
+                    uint maxPadding = (uint)Math.Max(256, Math.Min((int)dstBufFrames - 64, (sampleRate * 35) / 1000));
+
+                    while (!_stopFlag) {
+                        uint pktFrames = 0;
+                        int hrPkt = srcCap.GetNextPacketSize(out pktFrames);
+                        if (hrPkt != 0) {
+                            if (hrPkt == unchecked((int)0x88890004)) {
+                                _lastError = "Ses aygıtı bağlantısı kesildi";
+                                break;
+                            }
+                            Thread.Sleep(5);
+                            continue;
+                        }
+                        if (pktFrames == 0) {
+                            Thread.Sleep(4);
+                            continue;
+                        }
+                        while (pktFrames > 0 && !_stopFlag) {
+                            IntPtr srcData;
+                            uint framesAvail;
+                            uint flags;
+                            ulong devPos, qpcPos;
+                            int hrGet = srcCap.GetBuffer(out srcData, out framesAvail, out flags, out devPos, out qpcPos);
+                            if (hrGet != 0) break;
+                            try {
+                                if (framesAvail > 0) {
+                                    uint curPad = 0;
+                                    if (dstClient.GetCurrentPadding(out curPad) == 0 && dstBufFrames > curPad) {
+                                        uint freeFrames = dstBufFrames - curPad;
+                                        if (curPad <= maxPadding && freeFrames >= framesAvail) {
+                                            IntPtr dstData;
+                                            if (dstRen.GetBuffer(framesAvail, out dstData) == 0) {
+                                                bool isSilent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0;
+                                                if (!isSilent && srcData != IntPtr.Zero && dstData != IntPtr.Zero) {
+                                                    int byteCount = (int)(framesAvail * (uint)blockAlign);
+                                                    if (copyBuf.Length < byteCount) copyBuf = new byte[byteCount];
+                                                    Marshal.Copy(srcData, copyBuf, 0, byteCount);
+                                                    Marshal.Copy(copyBuf, 0, dstData, byteCount);
+                                                }
+                                                dstRen.ReleaseBuffer(framesAvail, isSilent ? AUDCLNT_BUFFERFLAGS_SILENT : 0u);
+                                            }
+                                        }
+                                    }
+                                }
+                            } finally {
+                                srcCap.ReleaseBuffer(framesAvail);
+                            }
+                            if (srcCap.GetNextPacketSize(out pktFrames) != 0) break;
+                        }
+                    }
+                } catch (Exception ex) {
+                    initErr = ex.Message;
+                    _lastError = ex.Message;
+                } finally {
+                    _running = false;
+                    if (!ready.IsSet) ready.Set();
+                    try { if (srcClient != null) srcClient.Stop(); } catch {}
+                    try { if (dstClient != null) dstClient.Stop(); } catch {}
+                    if (srcFmtPtr != IntPtr.Zero) { try { Marshal.FreeCoTaskMem(srcFmtPtr); } catch {} }
+                    try { if (srcCap != null) Marshal.ReleaseComObject(srcCap); } catch {}
+                    try { if (dstRen != null) Marshal.ReleaseComObject(dstRen); } catch {}
+                    try { if (srcClient != null) Marshal.ReleaseComObject(srcClient); } catch {}
+                    try { if (dstClient != null) Marshal.ReleaseComObject(dstClient); } catch {}
+                    try { if (srcDev != null) Marshal.ReleaseComObject(srcDev); } catch {}
+                    try { if (dstDev != null) Marshal.ReleaseComObject(dstDev); } catch {}
+                    try { if (thEn != null) Marshal.ReleaseComObject(thEn); } catch {}
+                }
+            });
+            t.IsBackground = true;
+            t.Priority = ThreadPriority.AboveNormal;
+            try { t.SetApartmentState(ApartmentState.MTA); } catch {}
+            _thread = t;
+            t.Start();
+
+            ready.Wait(2500);
+            if (!_running) {
+                StopLocked();
+                return initErr ?? "Çift ses çıkışı başlatılamadı";
+            }
+            return "";
+        }
+    }
+
+    private static void StopLocked() {
+        _stopFlag = true;
+        if (_thread != null) {
+            try { _thread.Join(800); } catch {}
+            _thread = null;
+        }
+        _running = false;
+        _sourceId = "";
+        _targetId = "";
+    }
+
+    public static void Stop() {
+        lock (_sync) {
+            StopLocked();
+            _lastError = "";
+        }
+    }
+
+    public static void OnDefaultChanged(string newDefaultId) {
+        lock (_sync) {
+            if (!_running || string.IsNullOrEmpty(newDefaultId)) return;
+            string prevSrc = _sourceId;
+            string prevDst = _targetId;
+            if (string.Equals(newDefaultId, prevSrc, StringComparison.OrdinalIgnoreCase)) return;
+            string nextDst = string.Equals(newDefaultId, prevDst, StringComparison.OrdinalIgnoreCase) ? prevSrc : prevDst;
+            StopLocked();
+            if (!string.IsNullOrEmpty(nextDst) && !string.Equals(newDefaultId, nextDst, StringComparison.OrdinalIgnoreCase)) {
+                Start(nextDst);
+            }
+        }
+    }
+}
 "@
 
 $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.IsGenericMethodDefinition })[0]
@@ -712,9 +1027,19 @@ function Get-StatusObj($targetApp) {
     $outs = Get-AudioOutputs
     if ($best) {
         $best['thumbnail'] = $bestThumb
-        return [ordered]@{ ok = $true; active = $best; sessions = $list; volume = $av.volume; muted = $av.muted; audio_outputs = $outs }
+        return [ordered]@{ ok = $true; active = $best; sessions = $list; volume = $av.volume; muted = $av.muted; audio_outputs = $outs; dual_audio = (Get-DualAudioStatus) }
     }
-    return [ordered]@{ ok = $true; active = $null; sessions = @(); volume = $av.volume; muted = $av.muted; audio_outputs = $outs }
+    return [ordered]@{ ok = $true; active = $null; sessions = @(); volume = $av.volume; muted = $av.muted; audio_outputs = $outs; dual_audio = (Get-DualAudioStatus) }
+}
+
+function Get-DualAudioStatus {
+    try {
+        $st = [AudioMirrorHelper]::Status()
+        if ($null -ne $st -and $st.Length -ge 4) {
+            return [ordered]@{ active = ($st[0] -eq '1'); source_id = $st[1]; target_id = $st[2]; error = $st[3] }
+        }
+    } catch {}
+    return [ordered]@{ active = $false; source_id = ''; target_id = ''; error = '' }
 }
 
 function Get-AudioOutputs {
@@ -751,11 +1076,27 @@ function Get-AudioVol($deviceId = $null) {
 $script:RoutedApps = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
 function Invoke-ResetAppOutputs($force = $false) {
-    $count = $script:RoutedApps.Count
+    $targets = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($a in @($script:RoutedApps)) {
+        if ($a) { [void]$targets.Add($a) }
+    }
+    if ($force) {
+        try {
+            $sessions = $mgr.GetSessions()
+            foreach ($s in $sessions) {
+                $appId = ($s.SourceAppUserModelId + '').Trim()
+                if (-not $appId) { continue }
+                $curOut = ''
+                try { $curOut = [AudioVolHelper]::GetAppOutput($appId, '') } catch {}
+                if ($curOut) { [void]$targets.Add($appId) }
+            }
+        } catch {}
+    }
+    $count = $targets.Count
     if ($count -eq 0 -and -not $force) {
         return [ordered]@{ ok = $true; cleared = 0 }
     }
-    foreach ($a in @($script:RoutedApps)) {
+    foreach ($a in @($targets)) {
         try { [void][AudioVolHelper]::SetAppOutput($a, '', '') } catch {}
     }
     $clearedAll = $false
@@ -765,10 +1106,31 @@ function Invoke-ResetAppOutputs($force = $false) {
 }
 
 function Invoke-MediaCmd($action, $targetApp, $positionMs, $deviceId = $null) {
+    if ($action -eq 'reset_app_outputs') {
+        try { [AudioMirrorHelper]::Stop() } catch {}
+        return Invoke-ResetAppOutputs $true
+    }
+    if ($action -eq 'dual_audio') {
+        $mode = ($targetApp + '').Trim().ToLowerInvariant()
+        $dstId = ($deviceId + '').Trim()
+        if ($mode -eq 'off' -or ($mode -eq 'toggle' -and [AudioMirrorHelper]::IsActive)) {
+            [AudioMirrorHelper]::Stop()
+            return [ordered]@{ ok = $true; handled = $true; dual_audio = (Get-DualAudioStatus) }
+        }
+        $err = [AudioMirrorHelper]::Start($dstId)
+        if ($err) {
+            return [ordered]@{ ok = $false; handled = $false; error = $err; dual_audio = (Get-DualAudioStatus) }
+        }
+        return [ordered]@{ ok = $true; handled = $true; dual_audio = (Get-DualAudioStatus) }
+    }
     if ($action -eq 'audio_output') {
         $ok = $false
-        try { $ok = [AudioVolHelper]::SetDefaultOutput(($targetApp + '').Trim()) } catch {}
-        return [ordered]@{ ok = $ok; handled = $ok }
+        $newDef = ($targetApp + '').Trim()
+        try { $ok = [AudioVolHelper]::SetDefaultOutput($newDef) } catch {}
+        if ($ok) {
+            try { [AudioMirrorHelper]::OnDefaultChanged($newDef) } catch {}
+        }
+        return [ordered]@{ ok = $ok; handled = $ok; dual_audio = (Get-DualAudioStatus) }
     }
     if ($action -eq 'app_audio_output') {
         $ok = $false

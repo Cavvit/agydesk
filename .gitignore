@@ -22,6 +22,7 @@ frontend/*.bak*
 agydesk_mem_telemetry.jsonl
 agydesk_mem_hook_state.json
 docs/ZIHIN_AGACI_DEVAM.md
+docs/AGYDIKTE_DEVAM.md
 *.running_old
 dist/
 

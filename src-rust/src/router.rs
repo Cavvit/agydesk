@@ -52,6 +52,13 @@ pub struct Decision {
     pub fallback: bool,
 }
 
+pub fn is_scarce_provider(prov: &str) -> bool {
+    matches!(
+        prov,
+        "claude-opus" | "claude-sonnet" | "gemini-argon" | "gemini-carbon"
+    )
+}
+
 fn pick(text: &str, skill: Option<&str>, restricted: bool) -> (&'static str, String) {
     let is_browser = skill == Some("browser")
         || text.trim_start().to_ascii_lowercase().starts_with("/browser");
@@ -156,6 +163,65 @@ where
     }
 }
 
+pub fn fallback_non_scarce<F>(
+    text: &str,
+    skill: Option<&str>,
+    has_images: bool,
+    pct_of: F,
+    rejected_label: Option<&str>,
+) -> Decision
+where
+    F: Fn(&str) -> u32,
+{
+    let (mut prov, mut reason) = pick(text, skill, true);
+    if has_images && prov == "local" {
+        prov = "gemini-hydrogen";
+        reason = "görsel analizi → multimodal bulut modeli".to_string();
+    }
+    let spec = provider_spec(prov);
+    let pct = if spec.cloud { pct_of(prov) } else { 0 };
+    let threshold = *FALLBACK_THRESHOLD;
+
+    if spec.cloud && pct >= threshold {
+        for &alt in CLOUD_CHAIN_RESTRICTED {
+            if alt != prov && pct_of(alt) < threshold {
+                let alt_spec = provider_spec(alt);
+                let r = match rejected_label {
+                    Some(lbl) => format!("{} yerine → {}", lbl, alt_spec.label),
+                    None => format!("{} kotası dolu → {}", spec.label, alt_spec.label),
+                };
+                return Decision {
+                    provider: alt.to_string(),
+                    label: alt_spec.label.to_string(),
+                    reason: r,
+                    fallback: true,
+                };
+            }
+        }
+        let loc_spec = provider_spec("local");
+        let r = match rejected_label {
+            Some(lbl) => format!("{} yerine → {}", lbl, loc_spec.label),
+            None => format!("{} kotası %{} ≥ %{} → yerele düşürüldü", spec.label, pct, threshold),
+        };
+        return Decision {
+            provider: "local".to_string(),
+            label: loc_spec.label.to_string(),
+            reason: r,
+            fallback: true,
+        };
+    }
+
+    if let Some(lbl) = rejected_label {
+        reason = format!("{} yerine → {}", lbl, spec.label);
+    }
+    Decision {
+        provider: prov.to_string(),
+        label: spec.label.to_string(),
+        reason,
+        fallback: rejected_label.is_some(),
+    }
+}
+
 #[allow(dead_code)]
 pub fn route<F>(text: &str, skill: Option<&str>, has_images: bool, pct_of: F) -> Decision
 where
@@ -199,5 +265,27 @@ mod tests {
             });
             assert_eq!(fb.provider, "local");
         }
+    }
+
+    #[test]
+    fn scarce_providers_detected_and_non_scarce_fallback_avoids_them() {
+        for p in ["claude-opus", "claude-sonnet", "gemini-argon", "gemini-carbon"] {
+            assert!(is_scarce_provider(p), "expected scarce: {p}");
+        }
+        for p in ["gemini-neon", "gemini-hydrogen", "local"] {
+            assert!(!is_scarce_provider(p), "expected non-scarce: {p}");
+        }
+
+        let d_code = fallback_non_scarce("python kod yaz", None, false, |_| 0, Some("Claude Sonnet 5.5"));
+        assert_eq!(d_code.provider, "gemini-neon");
+        assert!(d_code.reason.contains("Claude Sonnet 5.5"));
+
+        let d_eng = fallback_non_scarce("bode transfer fonksiyonu", None, false, |_| 0, Some("Gemini 4 Carbon"));
+        assert_eq!(d_eng.provider, "gemini-neon");
+
+        let d_full = fallback_non_scarce("kritik mimari analiz", None, false, |p| {
+            if p.starts_with("gemini-") { 100 } else { 0 }
+        }, Some("Claude Opus 5.5"));
+        assert_eq!(d_full.provider, "local");
     }
 }

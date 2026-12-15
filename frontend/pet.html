@@ -1,0 +1,2379 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AgyPet</title>
+<style>
+  :root {
+    --pet-body: #1c201d;
+    --pet-body-2: #121513;
+    --pet-body-dark: #090b0a;
+    --pet-accent: #e0a458;
+    --pet-accent-hi: #f3c47d;
+    --pet-accent-lo: #b87a2e;
+    --pet-core: #7bc47f;
+    --pet-visor: #0c0f0d;
+    --pet-visor-stroke: #2b312d;
+    --pet-bubble-bg: rgba(18, 21, 19, 0.92);
+    --pet-bubble-txt: #e7ece8;
+    --pet-bubble-bd: rgba(224, 164, 88, 0.45);
+    --pet-warn-txt: #fde68a;
+    --pet-warn-bd: rgba(245, 158, 11, 0.85);
+    --pet-ok-txt: #bbf7d0;
+    --pet-ok-bd: rgba(123, 196, 127, 0.85);
+    --pet-err-txt: #fecaca;
+    --pet-err-bd: rgba(239, 68, 68, 0.85);
+    --pet-info-txt: #dbeafe;
+    --pet-info-bd: rgba(96, 165, 250, 0.85);
+  }
+  body[data-theme="obsidian"] {
+    --pet-body: #1c201d; --pet-body-2: #121513; --pet-body-dark: #090b0a;
+    --pet-accent: #e0a458; --pet-accent-hi: #f3c47d; --pet-accent-lo: #b87a2e;
+    --pet-core: #7bc47f; --pet-visor: #0c0f0d; --pet-visor-stroke: #2b312d;
+    --pet-bubble-bg: rgba(18, 21, 19, 0.92); --pet-bubble-txt: #e6e9e4; --pet-bubble-bd: rgba(224, 164, 88, 0.5);
+  }
+  body[data-theme="forest"] {
+    --pet-body: #1a2822; --pet-body-2: #141f1a; --pet-body-dark: #0c1410;
+    --pet-accent: #52b788; --pet-accent-hi: #74c69d; --pet-accent-lo: #2d7a59;
+    --pet-core: #95d5b2; --pet-visor: #09110d; --pet-visor-stroke: #263830;
+    --pet-bubble-bg: rgba(15, 23, 19, 0.92); --pet-bubble-txt: #e3ede7; --pet-bubble-bd: rgba(82, 183, 136, 0.5);
+  }
+  body[data-theme="ergo-forest"] {
+    --pet-body: #28342d; --pet-body-2: #1f2723; --pet-body-dark: #121714;
+    --pet-accent: #88bc6e; --pet-accent-hi: #a7d48e; --pet-accent-lo: #5b8747;
+    --pet-core: #7ab4cc; --pet-visor: #101512; --pet-visor-stroke: #36443c;
+    --pet-bubble-bg: rgba(23, 29, 26, 0.92); --pet-bubble-txt: #d6ddd3; --pet-bubble-bd: rgba(136, 188, 110, 0.5);
+  }
+  body[data-theme="gruvbox"] {
+    --pet-body: #2c2a27; --pet-body-2: #232220; --pet-body-dark: #171716;
+    --pet-accent: #c99230; --pet-accent-hi: #e0ad4f; --pet-accent-lo: #946619;
+    --pet-core: #9ea642; --pet-visor: #141312; --pet-visor-stroke: #3e3935;
+    --pet-bubble-bg: rgba(27, 29, 29, 0.92); --pet-bubble-txt: #dbd0b4; --pet-bubble-bd: rgba(201, 146, 48, 0.5);
+  }
+  body[data-theme="ergo-charcoal"] {
+    --pet-body: #2a261f; --pet-body-2: #1e1c19; --pet-body-dark: #14120e;
+    --pet-accent: #dfa844; --pet-accent-hi: #efc168; --pet-accent-lo: #a67824;
+    --pet-core: #98c074; --pet-visor: #100e0b; --pet-visor-stroke: #3e3a32;
+    --pet-bubble-bg: rgba(21, 20, 18, 0.92); --pet-bubble-txt: #e8e0ce; --pet-bubble-bd: rgba(223, 168, 68, 0.5);
+  }
+  body[data-theme="nord"] {
+    --pet-body: #263342; --pet-body-2: #1e252e; --pet-body-dark: #11161c;
+    --pet-accent: #6ea5d1; --pet-accent-hi: #8ec0e8; --pet-accent-lo: #4779a3;
+    --pet-core: #86ba8a; --pet-visor: #0e1319; --pet-visor-stroke: #344150;
+    --pet-bubble-bg: rgba(22, 27, 34, 0.92); --pet-bubble-txt: #d4dce8; --pet-bubble-bd: rgba(110, 165, 209, 0.5);
+  }
+  body[data-theme="solarized"] {
+    --pet-body: #0c3947; --pet-body-2: #072d38; --pet-body-dark: #001a22;
+    --pet-accent: #2aa198; --pet-accent-hi: #48c7be; --pet-accent-lo: #1b736c;
+    --pet-core: #859900; --pet-visor: #00151c; --pet-visor-stroke: #154959;
+    --pet-bubble-bg: rgba(0, 33, 43, 0.92); --pet-bubble-txt: #e0ebed; --pet-bubble-bd: rgba(42, 161, 152, 0.5);
+  }
+  body[data-theme="tokyo"] {
+    --pet-body: #2b2f45; --pet-body-2: #222536; --pet-body-dark: #141620;
+    --pet-accent: #82aaff; --pet-accent-hi: #a6c3ff; --pet-accent-lo: #537cd6;
+    --pet-core: #a6d67a; --pet-visor: #11131d; --pet-visor-stroke: #3b415e;
+    --pet-bubble-bg: rgba(28, 30, 42, 0.92); --pet-bubble-txt: #cdd6f7; --pet-bubble-bd: rgba(130, 170, 255, 0.5);
+  }
+  body[data-theme="cyberpunk"] {
+    --pet-body: #261d44; --pet-body-2: #1c1533; --pet-body-dark: #110c21;
+    --pet-accent: #f72585; --pet-accent-hi: #ff5ca6; --pet-accent-lo: #b5135e;
+    --pet-core: #4cc9f0; --pet-visor: #0d081a; --pet-visor-stroke: #3b2d66;
+    --pet-bubble-bg: rgba(19, 14, 36, 0.92); --pet-bubble-txt: #f0e8ff; --pet-bubble-bd: rgba(247, 37, 133, 0.55);
+  }
+  body[data-theme="ergo-rose"] {
+    --pet-body: #30293d; --pet-body-2: #231f2d; --pet-body-dark: #15121b;
+    --pet-accent: #d9919b; --pet-accent-hi: #edb2ba; --pet-accent-lo: #a6626c;
+    --pet-core: #8dba98; --pet-visor: #120f17; --pet-visor-stroke: #443c55;
+    --pet-bubble-bg: rgba(26, 23, 33, 0.92); --pet-bubble-txt: #ddd6e5; --pet-bubble-bd: rgba(217, 145, 155, 0.5);
+  }
+  body[data-theme="sepia"] {
+    --pet-body: #e6ddc9; --pet-body-2: #d9ccb3; --pet-body-dark: #bca98e;
+    --pet-accent: #824f1a; --pet-accent-hi: #a66b2d; --pet-accent-lo: #5c360e;
+    --pet-core: #356534; --pet-visor: #2b2115; --pet-visor-stroke: #9c8669;
+    --pet-bubble-bg: rgba(241, 235, 221, 0.95); --pet-bubble-txt: #1f1911; --pet-bubble-bd: rgba(130, 79, 26, 0.5);
+  }
+  body[data-theme="ergo-sage"] {
+    --pet-body: #d9e3d8; --pet-body-2: #c7d7c8; --pet-body-dark: #a5b8a6;
+    --pet-accent: #2f664d; --pet-accent-hi: #438a6a; --pet-accent-lo: #1d4533;
+    --pet-core: #266140; --pet-visor: #18261c; --pet-visor-stroke: #7c967e;
+    --pet-bubble-bg: rgba(230, 237, 229, 0.95); --pet-bubble-txt: #1e2720; --pet-bubble-bd: rgba(47, 102, 77, 0.5);
+  }
+  body[data-theme="ergo-nordday"] {
+    --pet-body: #dae3ed; --pet-body-2: #c8d6e6; --pet-body-dark: #a6b8cc;
+    --pet-accent: #2e6094; --pet-accent-hi: #447db8; --pet-accent-lo: #1e4269;
+    --pet-core: #256146; --pet-visor: #162230; --pet-visor-stroke: #7d95b0;
+    --pet-bubble-bg: rgba(231, 237, 244, 0.95); --pet-bubble-txt: #1b2530; --pet-bubble-bd: rgba(46, 96, 148, 0.5);
+  }
+  body[data-theme="eink"] {
+    --pet-body: #eaeae2; --pet-body-2: #deded4; --pet-body-dark: #c2c2b2;
+    --pet-accent: #1b4a2c; --pet-accent-hi: #2d6e44; --pet-accent-lo: #10301b;
+    --pet-core: #1c6132; --pet-visor: #101410; --pet-visor-stroke: #8f8f80;
+    --pet-bubble-bg: rgba(244, 244, 238, 0.96); --pet-bubble-txt: #101410; --pet-bubble-bd: rgba(27, 74, 44, 0.55);
+  }
+  body[data-theme="ergo-eink"] {
+    --pet-body: #e0e0d6; --pet-body-2: #d2d2c6; --pet-body-dark: #adad9c;
+    --pet-accent: #1a4d30; --pet-accent-hi: #2b7049; --pet-accent-lo: #0f301d;
+    --pet-core: #1a5730; --pet-visor: #141814; --pet-visor-stroke: #828273;
+    --pet-bubble-bg: rgba(236, 236, 228, 0.96); --pet-bubble-txt: #141814; --pet-bubble-bd: rgba(26, 77, 48, 0.55);
+  }
+  body[data-theme="mono-dark"] {
+    --pet-body: #1a1a1a; --pet-body-2: #0f0f0f; --pet-body-dark: #000000;
+    --pet-accent: #ffffff; --pet-accent-hi: #ffffff; --pet-accent-lo: #a3a3a3;
+    --pet-core: #e5e5e5; --pet-visor: #050505; --pet-visor-stroke: #333333;
+    --pet-bubble-bg: rgba(11, 11, 11, 0.94); --pet-bubble-txt: #f2f2f2; --pet-bubble-bd: rgba(255, 255, 255, 0.5);
+  }
+  body[data-theme="crimson"] {
+    --pet-body: #1f1212; --pet-body-2: #120909; --pet-body-dark: #070505;
+    --pet-accent: #c8191e; --pet-accent-hi: #eb3b40; --pet-accent-lo: #850f12;
+    --pet-core: #6cb882; --pet-visor: #0a0505; --pet-visor-stroke: #3d1c1c;
+    --pet-bubble-bg: rgba(15, 10, 10, 0.94); --pet-bubble-txt: #ede2d8; --pet-bubble-bd: rgba(200, 25, 30, 0.55);
+  }
+  body[data-theme="ergo-crimson"] {
+    --pet-body: #24181c; --pet-body-2: #161012; --pet-body-dark: #0b090a;
+    --pet-accent: #dc2638; --pet-accent-hi: #f55161; --pet-accent-lo: #941522;
+    --pet-core: #6bbf8a; --pet-visor: #0d090a; --pet-visor-stroke: #3b282f;
+    --pet-bubble-bg: rgba(18, 14, 16, 0.94); --pet-bubble-txt: #f0e8ea; --pet-bubble-bd: rgba(220, 38, 56, 0.55);
+  }
+  body[data-theme="mono-light"] {
+    --pet-body: #f4f4f4; --pet-body-2: #e6e6e6; --pet-body-dark: #cfcfcf;
+    --pet-accent: #111111; --pet-accent-hi: #333333; --pet-accent-lo: #000000;
+    --pet-core: #2b2b2b; --pet-visor: #141414; --pet-visor-stroke: #a8a8a8;
+    --pet-bubble-bg: rgba(255, 255, 255, 0.96); --pet-bubble-txt: #0a0a0a; --pet-bubble-bd: rgba(0, 0, 0, 0.45);
+  }
+  body[data-theme="sepia"],
+  body[data-theme="ergo-sage"],
+  body[data-theme="ergo-nordday"],
+  body[data-theme="eink"],
+  body[data-theme="ergo-eink"],
+  body[data-theme="mono-light"] {
+    --pet-warn-txt: #92400e;
+    --pet-warn-bd: rgba(217, 119, 6, 0.9);
+    --pet-ok-txt: #166534;
+    --pet-ok-bd: rgba(22, 163, 74, 0.85);
+    --pet-err-txt: #991b1b;
+    --pet-err-bd: rgba(220, 38, 38, 0.85);
+    --pet-info-txt: #1d4ed8;
+    --pet-info-bd: rgba(37, 99, 235, 0.85);
+  }
+
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent !important;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  .stage {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 4px 6px 6px;
+    position: relative;
+  }
+  .bubble {
+    position: relative;
+    max-width: 224px;
+    padding: 4px 9px;
+    margin-bottom: 2px;
+    border-radius: 13px;
+    background: var(--pet-bubble-bg);
+    border: 1px solid var(--pet-bubble-bd);
+    color: var(--pet-bubble-txt);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    line-height: 1.24;
+    text-align: center;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
+    opacity: 0;
+    transform: translateY(4px) scale(0.95);
+    transition: opacity 0.18s ease, transform 0.18s ease, border-color 0.2s ease, background 0.25s ease, color 0.25s ease;
+    pointer-events: none;
+    z-index: 6;
+  }
+  .bubble.show,
+  .stage:hover .bubble {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+
+  .bot-wrap {
+    position: relative;
+    width: 74px;
+    height: 76px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: grab;
+    filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.42));
+  }
+  .bot-wrap:active { cursor: grabbing; }
+
+  .bot-flip {
+    width: 72px;
+    height: 74px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 0.22s ease;
+  }
+  .stage[data-dir="left"] .bot-flip {
+    transform: scaleX(-1);
+  }
+
+  .bot-svg {
+    width: 72px;
+    height: 74px;
+    animation: floatIdle 3.2s ease-in-out infinite;
+    transform-origin: center center;
+  }
+
+  /* Extended robotic hand holding out contextual emoji */
+  .pet-hand-offer {
+    position: absolute;
+    right: -34px;
+    top: 25px;
+    width: 38px;
+    height: 28px;
+    pointer-events: none;
+    opacity: 0;
+    transform-origin: 0% 60%;
+    transform: scale(0.35) translateX(-10px);
+    transition: opacity 0.2s ease, transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1);
+    z-index: 4;
+  }
+  .pet-hand-offer.show {
+    opacity: 1;
+    transform: scale(1) translateX(0);
+  }
+  .stage[data-dir="left"] .pet-hand-offer {
+    right: auto;
+    left: -34px;
+    transform-origin: 100% 60%;
+    transform: scale(0.35) translateX(10px);
+  }
+  .stage[data-dir="left"] .pet-hand-offer.show {
+    transform: scale(1) translateX(0);
+  }
+  .pet-arm-svg {
+    width: 28px;
+    height: 24px;
+    position: absolute;
+    left: 0;
+    top: 4px;
+    filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.35));
+  }
+  .stage[data-dir="left"] .pet-arm-svg {
+    left: auto;
+    right: 0;
+    transform: scaleX(-1);
+  }
+  .pet-hand-emoji {
+    position: absolute;
+    left: 18px;
+    top: -3px;
+    font-size: 18px;
+    line-height: 1;
+    user-select: none;
+    filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.45));
+    animation: handOfferBob 1.6s ease-in-out infinite;
+  }
+  .stage[data-dir="left"] .pet-hand-emoji {
+    left: auto;
+    right: 18px;
+  }
+  @keyframes handOfferBob {
+    0%, 100% { transform: translateY(0) rotate(-4deg) scale(1); }
+    50% { transform: translateY(-3px) rotate(5deg) scale(1.08); }
+  }
+  .shadow-pad {
+    width: 34px;
+    height: 5px;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.30);
+    margin-top: 0px;
+    animation: shadowIdle 3.2s ease-in-out infinite;
+  }
+
+  .foot-l, .foot-r {
+    transform-box: fill-box;
+    transform-origin: 50% 0%;
+  }
+
+  /* Walking state */
+  .stage.walking .bot-svg {
+    animation: walkBob 0.44s ease-in-out infinite;
+  }
+  .stage.walking .foot-l {
+    animation: walkFootL 0.44s ease-in-out infinite;
+  }
+  .stage.walking .foot-r {
+    animation: walkFootR 0.44s ease-in-out infinite;
+  }
+  .stage.walking .shadow-pad {
+    animation: shadowWalk 0.44s ease-in-out infinite;
+  }
+
+  /* Moods (override walk animation when active alerts occur) */
+  .stage[data-mood="thinking"] .bot-svg { animation: bobThink 1.05s ease-in-out infinite; }
+  .stage[data-mood="streaming"] .bot-svg { animation: pulseWork 0.55s ease-in-out infinite; }
+  .stage[data-mood="approval"] .bot-svg { animation: alertHop 0.7s ease-in-out infinite; }
+  .stage[data-mood="approval"] .bubble { border-color: var(--pet-warn-bd); color: var(--pet-warn-txt); }
+  .stage[data-mood="dikte"] .bot-svg { animation: pulseListen 1.0s ease-in-out infinite; }
+  .stage[data-mood="dikte"] .bubble { border-color: var(--pet-ok-bd); color: var(--pet-ok-txt); }
+  .stage[data-mood="pomo"] .bubble { border-color: var(--pet-accent); }
+  .stage[data-mood="done"] .bot-svg { animation: happyJump 0.5s ease-in-out 2; }
+  .stage[data-mood="done"] .bubble { border-color: var(--pet-ok-bd); color: var(--pet-ok-txt); }
+  .stage[data-mood="error"] .bot-svg { animation: shakeErr 0.38s ease-in-out 2; }
+  .stage[data-mood="error"] .bubble { border-color: var(--pet-err-bd); color: var(--pet-err-txt); }
+  .stage[data-mood="dizzy"] .bot-svg { animation: dizzyWobble 0.42s ease-in-out infinite; }
+  .stage[data-mood="dizzy"] .bubble { border-color: var(--pet-warn-bd); color: var(--pet-warn-txt); }
+  @keyframes dizzyWobble {
+    0%, 100% { transform: rotate(-10deg) translateX(-2px); }
+    50% { transform: rotate(10deg) translateX(2px); }
+  }
+  .stage[data-mood="quip"] .bubble { border-color: var(--pet-accent-hi); }
+  .stage[data-mood="quip"] .bot-svg { animation: quipBob 0.55s ease-in-out infinite alternate; }
+  .stage[data-mood="dance"] .bot-svg { animation: danceGroove var(--dance-dur, 0.62s) ease-in-out infinite; }
+  .stage[data-mood="dance"] .foot-l { animation: danceFootL var(--dance-dur, 0.62s) ease-in-out infinite; }
+  .stage[data-mood="dance"] .foot-r { animation: danceFootR var(--dance-dur, 0.62s) ease-in-out infinite; }
+  .stage[data-mood="dance"] .shadow-pad { animation: shadowDance var(--dance-dur, 0.62s) ease-in-out infinite; }
+  .stage[data-mood="dance"] .core-bar { animation: blinkFast 0.45s ease-in-out infinite; }
+  .stage[data-mood="dance"] .bubble { border-color: var(--pet-accent-hi); }
+
+  /* Genre & emotion-aware dance / listening styles */
+  .stage[data-mood="dance"][data-dance-style="edm"] .bot-svg { animation: danceEdm var(--dance-dur, 0.44s) cubic-bezier(.36,.07,.19,.97) infinite; }
+  .stage[data-mood="dance"][data-dance-style="hiphop"] .bot-svg { animation: danceHipHop var(--dance-dur, 0.58s) ease-in-out infinite; }
+  .stage[data-mood="dance"][data-dance-style="rock"] .bot-svg { animation: danceRock var(--dance-dur, 0.46s) ease-in-out infinite; }
+  .stage[data-mood="dance"][data-dance-style="latin"] .bot-svg { animation: danceLatin var(--dance-dur, 0.56s) ease-in-out infinite; }
+  .stage[data-mood="dance"][data-dance-style="chill"] .bot-svg { animation: danceChill var(--dance-dur, 1.35s) ease-in-out infinite; }
+  .stage[data-mood="dance"][data-dance-style="chill"] .foot-l,
+  .stage[data-mood="dance"][data-dance-style="chill"] .foot-r { animation: none; }
+  .stage[data-mood="dance"][data-dance-style="chill"] .core-bar { animation: none; opacity: 0.75; }
+  .stage[data-mood="dance"][data-dance-style="sad"] .bot-svg { animation: listenSad var(--dance-dur, 2.2s) ease-in-out infinite; }
+  .stage[data-mood="dance"][data-dance-style="sad"] .foot-l,
+  .stage[data-mood="dance"][data-dance-style="sad"] .foot-r,
+  .stage[data-mood="dance"][data-dance-style="sad"] .shadow-pad { animation: none; }
+  .stage[data-mood="dance"][data-dance-style="sad"] .core-bar { animation: none; opacity: 0.45; }
+  .stage[data-mood="dance"][data-dance-style="opera"] .bot-svg { animation: listenOpera var(--dance-dur, 1.6s) ease-in-out infinite; }
+  .stage[data-mood="dance"][data-dance-style="opera"] .foot-l,
+  .stage[data-mood="dance"][data-dance-style="opera"] .foot-r { animation: none; }
+  .stage[data-mood="dance"][data-dance-style="opera"] .core-bar { animation: none; opacity: 0.85; }
+
+  @keyframes quipBob {
+    0% { transform: translateY(0) rotate(-2deg); }
+    100% { transform: translateY(-3px) rotate(2deg); }
+  }
+  @keyframes danceGroove {
+    0%, 100% { transform: translateY(0) rotate(-7deg) scale(1, 1); }
+    25% { transform: translateY(-6px) rotate(0deg) scale(0.97, 1.05); }
+    50% { transform: translateY(0) rotate(7deg) scale(1.03, 0.96); }
+    75% { transform: translateY(-5px) rotate(0deg) scale(0.98, 1.04); }
+  }
+  @keyframes danceEdm {
+    0%, 100% { transform: translateY(0) scale(1.06, 0.92); }
+    45% { transform: translateY(-10px) rotate(-4deg) scale(0.94, 1.08); }
+    75% { transform: translateY(-4px) rotate(4deg) scale(0.98, 1.02); }
+  }
+  @keyframes danceHipHop {
+    0%, 100% { transform: translate(0, 0) rotate(-5deg) skewX(-2deg); }
+    25% { transform: translate(-3px, 2px) rotate(-8deg) scale(1.04, 0.95); }
+    50% { transform: translate(0, -4px) rotate(5deg) skewX(2deg); }
+    75% { transform: translate(3px, 2px) rotate(8deg) scale(1.04, 0.95); }
+  }
+  @keyframes danceRock {
+    0%, 100% { transform: translateY(0) rotate(-3deg); }
+    35% { transform: translateY(3px) rotate(9deg) scale(1.02, 0.97); }
+    70% { transform: translateY(-4px) rotate(-9deg) scale(0.98, 1.03); }
+  }
+  @keyframes danceLatin {
+    0%, 100% { transform: translateX(-3px) rotate(-6deg); }
+    25% { transform: translateY(-5px) scaleX(0.94); }
+    50% { transform: translateX(3px) rotate(6deg); }
+    75% { transform: translateY(-5px) scaleX(0.94); }
+  }
+  @keyframes danceChill {
+    0%, 100% { transform: translateX(-2px) rotate(-3deg); }
+    50% { transform: translateX(2px) rotate(3deg) translateY(-1px); }
+  }
+  @keyframes listenSad {
+    0%, 100% { transform: translateY(1px) rotate(-2deg); }
+    50% { transform: translateY(3px) rotate(1deg) scale(0.99, 0.98); }
+  }
+  @keyframes listenOpera {
+    0%, 100% { transform: translateY(0) rotate(-3deg); }
+    50% { transform: translateY(-3px) rotate(3deg) scale(1.01, 1.02); }
+  }
+  @keyframes danceFootL {
+    0%, 100% { transform: translateY(0) rotate(-14deg); }
+    50% { transform: translateY(-3px) rotate(12deg); }
+  }
+  @keyframes danceFootR {
+    0%, 100% { transform: translateY(-3px) rotate(12deg); }
+    50% { transform: translateY(0) rotate(-14deg); }
+  }
+  @keyframes shadowDance {
+    0%, 100% { transform: scaleX(1.05); opacity: 0.34; }
+    25%, 75% { transform: scaleX(0.8); opacity: 0.2; }
+    50% { transform: scaleX(1.08); opacity: 0.36; }
+  }
+
+  /* Multi-pet arena & social interactions */
+  .pet-arena {
+    position: relative;
+    width: 100%;
+    height: 92px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    pointer-events: none;
+  }
+  body.has-3d .bot-svg,
+  body.has-3d .shadow-pad {
+    opacity: 0 !important;
+    pointer-events: none;
+  }
+  body.has-3d .bot-wrap {
+    filter: none;
+    width: 78px;
+    height: 82px;
+    z-index: 3;
+  }
+  body.has-3d .pet-hand-offer {
+    top: 38px;
+  }
+  body.has-3d .pet-unit.is-clone {
+    pointer-events: none;
+  }
+  .pet-unit {
+    position: absolute;
+    bottom: 0;
+    left: 50%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    transform: translateX(-50%);
+    transition: transform 0.08s linear;
+    pointer-events: auto;
+  }
+  .pet-unit.is-clone {
+    z-index: 2;
+  }
+  .pet-unit.is-clone .bot-svg {
+    width: 60px;
+    height: 62px;
+  }
+  .pet-unit.is-clone .bot-wrap {
+    width: 62px;
+    height: 64px;
+  }
+  .pet-unit.is-clone .bot-flip {
+    width: 60px;
+    height: 62px;
+  }
+  .pet-unit.is-clone .shadow-pad {
+    width: 28px;
+    height: 4px;
+  }
+  .pet-unit.spawning .bot-flip {
+    animation: cloneSpawn 0.55s cubic-bezier(0.22, 1.28, 0.36, 1) forwards;
+  }
+  .pet-unit.merging .bot-flip {
+    animation: cloneMerge 0.38s ease-in forwards;
+  }
+  .clone-flash {
+    position: absolute;
+    inset: 6px;
+    border-radius: 50%;
+    border: 2px solid var(--pet-core);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .pet-unit.spawning .clone-flash {
+    animation: clonePulse 0.55s ease-out forwards;
+  }
+  .mini-bubble {
+    position: absolute;
+    top: -18px;
+    left: 50%;
+    transform: translateX(-50%) scale(0.85);
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: var(--pet-bubble-bg);
+    border: 1px solid var(--pet-bubble-bd);
+    color: var(--pet-bubble-txt);
+    font-size: 9px;
+    font-weight: 600;
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.14s ease, transform 0.14s ease;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+  }
+  .mini-bubble.show {
+    opacity: 1;
+    transform: translateX(-50%) scale(1);
+  }
+  .pet-unit[data-dir="left"] .bot-flip {
+    transform: scaleX(-1);
+  }
+  .pet-unit.walking .bot-svg { animation: walkBob 0.44s ease-in-out infinite; }
+  .pet-unit.walking .foot-l { animation: walkFootL 0.44s ease-in-out infinite; }
+  .pet-unit.walking .foot-r { animation: walkFootR 0.44s ease-in-out infinite; }
+  .pet-unit.walking .shadow-pad { animation: shadowWalk 0.44s ease-in-out infinite; }
+
+  .pet-unit[data-social="greet"] .bot-svg { animation: greetHop 0.42s ease-in-out 2; }
+  .pet-unit[data-social="greet"] .eye { fill: #60a5fa; }
+  .pet-unit[data-social="greet"] .mini-bubble { border-color: var(--pet-info-bd); color: var(--pet-info-txt); }
+
+  .pet-unit[data-social="yield"] .bot-svg { animation: yieldBow 0.55s ease-in-out; }
+  .pet-unit[data-social="yield"] .mini-bubble { border-color: var(--pet-ok-bd); color: var(--pet-ok-txt); }
+
+  .pet-unit[data-social="angry"] .bot-svg { animation: angryShake 0.16s ease-in-out infinite; }
+  .pet-unit[data-social="angry"] .eye { fill: #ef4444 !important; animation: none !important; transform: scaleY(0.62) rotate(-8deg); }
+  .pet-unit[data-social="angry"] .core-bar { fill: #ef4444 !important; }
+  .pet-unit[data-social="angry"] .mini-bubble { border-color: rgba(239, 68, 68, 0.95); color: #fecaca; background: rgba(69, 10, 10, 0.92); }
+
+  /* Edge-climbing animation */
+  .stage[data-climb="top"] .bot-svg,
+  .stage[data-climb="left"] .bot-svg,
+  .stage[data-climb="right"] .bot-svg {
+    animation: climbBob 0.24s ease-in-out infinite !important;
+  }
+  .stage[data-climb="top"] .foot-l,
+  .stage[data-climb="left"] .foot-l,
+  .stage[data-climb="right"] .foot-l {
+    animation: climbFootL 0.24s ease-in-out infinite !important;
+  }
+  .stage[data-climb="top"] .foot-r,
+  .stage[data-climb="left"] .foot-r,
+  .stage[data-climb="right"] .foot-r {
+    animation: climbFootR 0.24s ease-in-out infinite !important;
+  }
+  .stage[data-climb="left"] .bot-flip { transform: rotate(-14deg); }
+  .stage[data-climb="right"] .bot-flip { transform: rotate(14deg); }
+  .stage[data-climb="perched"] .bot-svg { animation: happyJump 0.42s ease-in-out 1; }
+
+  .eye {
+    fill: var(--pet-core);
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: eyeBlink 4.6s ease-in-out infinite;
+    transition: fill 0.2s ease;
+  }
+  .stage[data-mood="thinking"] .eye { fill: var(--pet-accent); }
+  .stage[data-mood="streaming"] .eye { fill: #86efac; animation: none; }
+  .stage[data-mood="approval"] .eye { fill: #fbbf24; animation: none; }
+  .stage[data-mood="dikte"] .eye { fill: #7BC47F; animation: none; }
+  .stage[data-mood="pomo"] .eye { fill: var(--pet-accent-hi); }
+  .stage[data-mood="done"] .eye { fill: #4ade80; animation: none; }
+  .stage[data-mood="error"] .eye { fill: #f87171; animation: none; }
+
+  .core-bar {
+    fill: var(--pet-core);
+    transition: fill 0.2s ease, opacity 0.2s ease;
+  }
+  .stage[data-mood="thinking"] .core-bar { fill: var(--pet-accent); }
+  .stage[data-mood="streaming"] .core-bar { fill: var(--pet-core); animation: blinkFast 0.45s infinite; }
+  .stage[data-mood="approval"] .core-bar { fill: #f59e0b; }
+  .stage[data-mood="dikte"] .core-bar { fill: #7BC47F; }
+  .stage[data-mood="pomo"] .core-bar { fill: var(--pet-accent); }
+  .stage[data-mood="done"] .core-bar { fill: #4ade80; }
+  .stage[data-mood="error"] .core-bar { fill: #ef4444; }
+
+  @keyframes floatIdle {
+    0%, 100% { transform: translateY(0px); }
+    50% { transform: translateY(-3.5px); }
+  }
+  @keyframes shadowIdle {
+    0%, 100% { transform: scaleX(1); opacity: 0.30; }
+    50% { transform: scaleX(0.84); opacity: 0.18; }
+  }
+  @keyframes walkBob {
+    0%, 100% { transform: translateY(0px) rotate(-2deg); }
+    25% { transform: translateY(-2.5px) rotate(1.5deg); }
+    50% { transform: translateY(0px) rotate(2.5deg); }
+    75% { transform: translateY(-2.5px) rotate(-1.5deg); }
+  }
+  @keyframes walkFootL {
+    0%, 100% { transform: translate(0px, 0px) rotate(-14deg); }
+    25% { transform: translate(1.8px, -2.2px) rotate(10deg); }
+    50% { transform: translate(2.4px, 0px) rotate(16deg); }
+    75% { transform: translate(0.5px, 0.5px) rotate(0deg); }
+  }
+  @keyframes walkFootR {
+    0%, 100% { transform: translate(2.4px, 0px) rotate(16deg); }
+    25% { transform: translate(0.5px, 0.5px) rotate(0deg); }
+    50% { transform: translate(0px, 0px) rotate(-14deg); }
+    75% { transform: translate(1.8px, -2.2px) rotate(10deg); }
+  }
+  @keyframes shadowWalk {
+    0%, 100% { transform: scaleX(1); opacity: 0.32; }
+    25%, 75% { transform: scaleX(0.9); opacity: 0.24; }
+    50% { transform: scaleX(1); opacity: 0.32; }
+  }
+  @keyframes bobThink {
+    0%, 100% { transform: translateY(0) rotate(-3deg); }
+    50% { transform: translateY(-5px) rotate(3deg); }
+  }
+  @keyframes pulseWork {
+    0%, 100% { transform: translateY(0) scale(1); }
+    50% { transform: translateY(-3px) scale(1.04); }
+  }
+  @keyframes alertHop {
+    0%, 100% { transform: translateY(0); }
+    45% { transform: translateY(-7px); }
+  }
+  @keyframes pulseListen {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.07); }
+  }
+  @keyframes happyJump {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-9px); }
+  }
+  @keyframes shakeErr {
+    0%, 100% { transform: translateX(0); }
+    25% { transform: translateX(-4px); }
+    75% { transform: translateX(4px); }
+  }
+  @keyframes spinSlow {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+  @keyframes pulseRing {
+    0%, 100% { transform: scale(1); opacity: 0.85; }
+    50% { transform: scale(1.06); opacity: 1; }
+  }
+  @keyframes blinkFast {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+  }
+  @keyframes eyeBlink {
+    0%, 92%, 100% { transform: scaleY(1); }
+    96% { transform: scaleY(0.12); }
+  }
+  @keyframes cloneSpawn {
+    0% { transform: scale(0.15) rotate(-18deg); opacity: 0; filter: brightness(2.2); }
+    60% { transform: scale(1.18) rotate(4deg); opacity: 1; filter: brightness(1.3); }
+    100% { transform: scale(1) rotate(0deg); opacity: 1; filter: brightness(1); }
+  }
+  @keyframes cloneMerge {
+    0% { transform: scale(1); opacity: 1; }
+    100% { transform: scale(0.15) translateY(-10px); opacity: 0; }
+  }
+  @keyframes clonePulse {
+    0% { transform: scale(0.3); opacity: 0.95; }
+    100% { transform: scale(1.7); opacity: 0; }
+  }
+  @keyframes greetHop {
+    0%, 100% { transform: translateY(0) rotate(0deg); }
+    45% { transform: translateY(-7px) rotate(6deg); }
+  }
+  @keyframes yieldBow {
+    0%, 100% { transform: translateY(0) rotate(0deg); }
+    50% { transform: translateY(2px) rotate(-9deg); }
+  }
+  @keyframes angryShake {
+    0%, 100% { transform: translate(0, 0) scale(1.06); }
+    25% { transform: translate(-2.5px, -1px) scale(1.08); }
+    75% { transform: translate(2.5px, 1px) scale(1.08); }
+  }
+  @keyframes climbBob {
+    0%, 100% { transform: translateY(0) rotate(-6deg); }
+    50% { transform: translateY(-4px) rotate(6deg); }
+  }
+  @keyframes climbFootL {
+    0%, 100% { transform: translate(-1px, -3px) rotate(-22deg); }
+    50% { transform: translate(2px, 2px) rotate(22deg); }
+  }
+  @keyframes climbFootR {
+    0%, 100% { transform: translate(2px, 2px) rotate(22deg); }
+    50% { transform: translate(-1px, -3px) rotate(-22deg); }
+  }
+</style>
+</head>
+<body data-theme="obsidian">
+<div class="stage" id="stage" data-mood="idle" data-dir="right" data-climb="none">
+  <div class="bubble" id="bubble">AgyDesk Hazır</div>
+  <div class="pet-arena" id="petArena">
+  <div class="pet-unit" id="mainUnit" data-dir="right">
+  <div class="mini-bubble" id="mainMiniBubble"></div>
+  <div class="clone-flash"></div>
+  <div class="bot-wrap" id="botWrap" title="Sürükle · Tıkla: Konuş/Odaklan · Çift Tıkla: 3D Takla · Sağ Tık: Gizle">
+    <div class="bot-flip" id="botFlip">
+      <!-- Theme-Reactive AgyDesk Owl-Drone with Articulated Feet -->
+      <svg class="bot-svg" viewBox="0 0 64 68" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="agyBody" x1="16" y1="8" x2="48" y2="54" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="var(--pet-body)"/>
+            <stop offset="55%" stop-color="var(--pet-body-2)"/>
+            <stop offset="100%" stop-color="var(--pet-body-dark)"/>
+          </linearGradient>
+          <linearGradient id="agyAccent" x1="12" y1="6" x2="52" y2="54" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="var(--pet-accent-hi)"/>
+            <stop offset="50%" stop-color="var(--pet-accent)"/>
+            <stop offset="100%" stop-color="var(--pet-accent-lo)"/>
+          </linearGradient>
+          <linearGradient id="agyVisor" x1="20" y1="20" x2="44" y2="38" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="var(--pet-visor)"/>
+            <stop offset="100%" stop-color="var(--pet-body-dark)"/>
+          </linearGradient>
+        </defs>
+
+        <!-- Articulated Owl Feet -->
+        <g class="foot-l">
+          <rect x="22" y="51" width="3.5" height="7.5" rx="1.6" fill="var(--pet-body-dark)" stroke="url(#agyAccent)" stroke-width="1"/>
+          <path d="M18.5 59.5 L23.5 57.5 L28 59.5 L26 61.5 L20 61.5 Z" fill="url(#agyAccent)" stroke="var(--pet-body-dark)" stroke-width="0.7" stroke-linejoin="round"/>
+        </g>
+        <g class="foot-r">
+          <rect x="38.5" y="51" width="3.5" height="7.5" rx="1.6" fill="var(--pet-body-dark)" stroke="url(#agyAccent)" stroke-width="1"/>
+          <path d="M36 59.5 L40.5 57.5 L45.5 59.5 L44 61.5 L38 61.5 Z" fill="url(#agyAccent)" stroke="var(--pet-body-dark)" stroke-width="0.7" stroke-linejoin="round"/>
+        </g>
+
+        <!-- Sleek side wings / stabilizers -->
+        <path d="M14 27 L7 32 L12 41 L16 37 Z" fill="var(--pet-body-2)" stroke="url(#agyAccent)" stroke-width="1.1" stroke-linejoin="round"/>
+        <path d="M50 27 L57 32 L52 41 L48 37 Z" fill="var(--pet-body-2)" stroke="url(#agyAccent)" stroke-width="1.1" stroke-linejoin="round"/>
+
+        <!-- Geometric Owl / A-Crest outer chassis -->
+        <path d="M32 5 L49 19 L52 41 L41 51 L23 51 L12 41 L15 19 Z"
+              fill="url(#agyBody)" stroke="url(#agyAccent)" stroke-width="1.8" stroke-linejoin="round"/>
+
+        <!-- Iconic AgyDesk 'A' brow crest & ear tufts -->
+        <path d="M16 18 L24 9 L32 14 L40 9 L48 18 L40 21 L32 17 L24 21 Z"
+              fill="url(#agyAccent)" opacity="0.94"/>
+
+        <!-- Dark angular visor -->
+        <path d="M18 23 L46 23 L44 37 L32 40 L20 37 Z"
+              fill="url(#agyVisor)" stroke="var(--pet-visor-stroke)" stroke-width="1.1" stroke-linejoin="round"/>
+
+        <!-- Expressive geometric eyes -->
+        <rect class="eye" x="22.5" y="27" width="6" height="5.5" rx="2"/>
+        <rect class="eye" x="35.5" y="27" width="6" height="5.5" rx="2"/>
+        <circle cx="24.3" cy="28.6" r="0.9" fill="#ffffff" opacity="0.82"/>
+        <circle cx="37.3" cy="28.6" r="0.9" fill="#ffffff" opacity="0.82"/>
+
+        <!-- Subtle accent beak / center focus -->
+        <polygon points="32,33 34.2,35.8 32,37.5 29.8,35.8" fill="var(--pet-accent)" opacity="0.92"/>
+
+        <!-- Signature energy bar -->
+        <rect x="20" y="43" width="24" height="4" rx="2" fill="var(--pet-body-dark)" stroke="var(--pet-visor-stroke)" stroke-width="0.7"/>
+        <rect class="core-bar" x="21.5" y="44" width="21" height="2" rx="1"/>
+      </svg>
+    </div>
+    <div class="pet-hand-offer" id="petHandOffer" aria-hidden="true">
+      <svg class="pet-arm-svg" viewBox="0 0 28 24" xmlns="http://www.w3.org/2000/svg">
+        <path d="M2 15 Q11 15 17 11" fill="none" stroke="url(#agyAccent)" stroke-width="2.6" stroke-linecap="round"/>
+        <circle cx="18.5" cy="10.5" r="3.2" fill="var(--pet-body-2)" stroke="url(#agyAccent)" stroke-width="1.2"/>
+        <path d="M18.5 7.5 L22.5 5.5 M20.5 10.5 L24.5 10.5 M18.5 13.5 L22.5 15.5" stroke="url(#agyAccent)" stroke-width="1.5" stroke-linecap="round"/>
+      </svg>
+      <span class="pet-hand-emoji" id="petHandEmoji"></span>
+    </div>
+  </div>
+  <div class="shadow-pad"></div>
+  </div>
+  </div>
+</div>
+
+<script src="/vendor/three/three.min.js"></script>
+<script src="/pet_quotes.js"></script>
+<script src="/pet3d.js"></script>
+<script>
+(function(){
+  const stage = document.getElementById("stage");
+  const bubble = document.getElementById("bubble");
+  const botWrap = document.getElementById("botWrap");
+  const petArena = document.getElementById("petArena");
+  const mainUnit = document.getElementById("mainUnit");
+  const mainMiniBubble = document.getElementById("mainMiniBubble");
+  const mainSvg = mainUnit.querySelector(".bot-svg");
+
+  const initialTheme = (() => {
+    try {
+      const saved = (localStorage.getItem("agydesk_theme") || "").trim();
+      if (saved) return saved;
+    } catch (_) {}
+    return "obsidian";
+  })();
+  document.body.setAttribute("data-theme", initialTheme);
+
+  const has3D = !!(window.AgyPet3D && window.AgyPet3D.init(petArena));
+  if (has3D) {
+    document.body.classList.add("has-3d");
+  }
+  const Q = window.AGYPET_QUOTES || {};
+  let petSpeaking = false;
+  let climbTextCache = "";
+
+  const st = {
+    aiRunning: false,
+    aiCount: 0,
+    aiMode: "idle",
+    aiStep: "",
+    guardPending: 0,
+    pomoRunning: false,
+    pomoSec: 0,
+    pomoMode: "Odak",
+    dikteActive: false,
+    flashMood: "",
+    flashText: "",
+    flashUntil: 0,
+    theme: initialTheme,
+    climbEdge: "none",
+    climbUntil: 0,
+    userName: "",
+    petSound: true,
+    petVoice: "jarvis",
+    petQuipFreq: "normal",
+    petTaste: {},
+    petCustomQuotes: [],
+    activeMode: "kasalar",
+    activeNote: "",
+    mediaPlaying: false,
+    mediaTitle: "",
+    mediaArtist: "",
+  };
+
+  let petVisible = true;
+  let hovered = false;
+  let dragging = false;
+
+  let flashTimer = null;
+  function flash(mood, text, ms) {
+    st.flashMood = mood;
+    st.flashText = text;
+    st.flashUntil = Date.now() + ms;
+    render();
+    if (flashTimer) clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => {
+      st.flashMood = "";
+      st.flashText = "";
+      render();
+    }, ms + 20);
+  }
+
+  function fmtSec(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return String(m).padStart(2, "0") + ":" + String(r).padStart(2, "0");
+  }
+
+  function activeTarget() {
+    if (st.guardPending > 0) return "approval";
+    if (st.dikteActive) return "dikte";
+    if (st.aiRunning) return "ai";
+    if (st.pomoRunning) return "pomo";
+    return "ai";
+  }
+
+  function currentMood() {
+    if (st.guardPending > 0) return "approval";
+    if (st.dikteActive) return "dikte";
+    if (st.aiRunning) return st.aiMode === "streaming" ? "streaming" : "thinking";
+    if (st.flashMood && Date.now() < st.flashUntil) return st.flashMood;
+    if (st.mediaPlaying) return "dance";
+    if (st.pomoRunning) return "pomo";
+    return "idle";
+  }
+
+  function applyTheme(themeName, celebrate) {
+    const t = (themeName || "obsidian").trim() || "obsidian";
+    if (st.theme !== t || document.body.getAttribute("data-theme") !== t) {
+      const changed = st.theme !== t;
+      st.theme = t;
+      document.body.setAttribute("data-theme", t);
+      if (has3D) window.AgyPet3D.syncTheme(!!(celebrate && changed));
+    }
+  }
+
+  const petHandOffer = document.getElementById("petHandOffer");
+  const petHandEmoji = document.getElementById("petHandEmoji");
+  const EMOJI_SEQ_RE = /(?:\p{Extended_Pictographic}(?:\uFE0F|\uFE0E)?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\uFE0E)?)*)/gu;
+
+  function splitTextAndEmoji(raw) {
+    const src = String(raw || "");
+    const matches = src.match(EMOJI_SEQ_RE);
+    const emoji = matches && matches.length ? matches[matches.length - 1] : "";
+    const cleanText = src
+      .replace(EMOJI_SEQ_RE, " ")
+      .replace(/\s+([!?.,…])/g, "$1")
+      .replace(/\s+/g, " ")
+      .trim();
+    return { cleanText, emoji };
+  }
+
+  function resolveHandEmoji(mood, rawText, extractedEmoji) {
+    if (st.guardPending > 0 || mood === "approval") return "✋";
+    if (st.climbEdge !== "none" && Date.now() < st.climbUntil) {
+      return st.climbEdge === "perched" ? "🏔️" : "🧗";
+    }
+    if (mood === "dikte") return "🎙️";
+    if (mood === "thinking") return "🧠";
+    if (mood === "streaming") return "⚡";
+    if (mood === "done") return "🎉";
+    if (mood === "error") return "🩹";
+    if (mood === "dizzy") return "💫";
+    if (mood === "pomo") return st.pomoMode && /mola/i.test(st.pomoMode) ? "☕" : "🍅";
+    if (mood === "dance") {
+      const m = resolveMediaDance(st.mediaTitle, st.mediaArtist);
+      return m.emoji || extractedEmoji || "🎵";
+    }
+    if (extractedEmoji) return extractedEmoji;
+
+    const lower = String(rawText || "").toLowerCase();
+    if (mood === "quip") {
+      if (/kahve|çay|bello|mola|dinlen/.test(lower)) return "☕";
+      if (/bug|hata|regex|kod|compile|rust|python|js/.test(lower)) return "💻";
+      if (/müzik|dans|ritim|şarkı/.test(lower)) return "🎵";
+      if (/not|yaz|kalem|roman/.test(lower)) return "📝";
+      if (/ders|çalış|sınav|kitap|odak/.test(lower)) return "📚";
+      if (/plan|hedef|görev/.test(lower)) return "🎯";
+      if (/gece|uyku/.test(lower)) return "🦉";
+      if (st.activeMode === "study") return "📚";
+      if (st.activeMode === "write") return "📝";
+      if (st.activeMode === "plan") return "🎯";
+      if (st.activeMode === "zen") return "🧘";
+      return "✨";
+    }
+    if (hovered && mood === "idle") return "👋";
+    return "";
+  }
+
+  const DANCE_FIGURES = ["groove", "edm", "hiphop", "rock", "latin"];
+  function resolveMediaDance(title, artist) {
+    const q = (String(title || "") + " " + String(artist || "")).toLowerCase();
+    if (/türkü|bağlama|saz|neşet|aşık|mahzuni|arabesk|müslüm|tatlıses|ferdi|orhan|sezen|ahmet kaya|hüzün|ağla|ayrılık|acı|veda|dert|yalan|slow|ballad|acoustic|akustik|unplugged|melanchol|sad|hurt|lonely|tears/.test(q)) {
+      return { style: "sad", dur: "2.2s", emoji: "🥀", label: "Duygusal" };
+    }
+    if (/opera|aria|pavarotti|bocelli|callas|mozart|beethoven|bach|chopin|vivaldi|tchaikovsky|symphony|senfoni|konçerto|concerto|philharmonic|klasik|classical|fazıl say/.test(q)) {
+      return { style: "opera", dur: "1.6s", emoji: "🎼", label: "Opera / Klasik" };
+    }
+    if (/rock|metal|punk|grunge|nirvana|metallica|queen|ac\/dc|linkin park|duman|mor ve ötesi|teoman|manga|şebnem|hayko/.test(q)) {
+      return { style: "rock", dur: "0.46s", emoji: "🤘", label: "Rock" };
+    }
+    if (/edm|techno|house|trance|dubstep|dnb|remix|club|rave|electronic|electro|synth|hardstyle|phonk/.test(q)) {
+      return { style: "edm", dur: "0.44s", emoji: "⚡", label: "EDM" };
+    }
+    if (/hiphop|hip-hop|rap|trap|drill|cypher|ezhel|ceza|sagopa|drake|kendrick|eminem|travis/.test(q)) {
+      return { style: "hiphop", dur: "0.58s", emoji: "🎤", label: "Hip-Hop" };
+    }
+    if (/latin|salsa|reggaeton|bachata|tango|samba|flamenco|shakira|bad bunny|despacito/.test(q)) {
+      return { style: "latin", dur: "0.56s", emoji: "💃", label: "Latin" };
+    }
+    if (/lofi|lo-fi|chill|jazz|blues|bossa|ambient|study|sleep|rain/.test(q)) {
+      return { style: "chill", dur: "1.35s", emoji: "🎧", label: "Chill" };
+    }
+    // Upbeat / unknown: rotate dance figures every 6s for variety
+    const idx = Math.floor(Date.now() / 6000) % DANCE_FIGURES.length;
+    const style = DANCE_FIGURES[idx];
+    const durs = { groove: "0.62s", edm: "0.48s", hiphop: "0.58s", rock: "0.50s", latin: "0.56s" };
+    return { style, dur: durs[style] || "0.62s", emoji: "🎵", label: "Dans" };
+  }
+
+  function render() {
+    let mood = "idle";
+    let text = "AgyDesk Hazır";
+    let forceShow = false;
+
+    if (st.guardPending > 0) {
+      mood = "approval";
+      text = "Onay bekliyor (" + st.guardPending + ")";
+      forceShow = true;
+    } else if (st.climbEdge !== "none" && Date.now() < st.climbUntil) {
+      text = climbTextCache || (st.climbEdge === "perched" ? "Zirve! ✨" : "Tırmanıyorum! 🧗");
+      forceShow = true;
+    } else if (st.dikteActive) {
+      mood = "dikte";
+      text = "Dinliyor… 🎙";
+      forceShow = true;
+    } else if (st.aiRunning) {
+      mood = st.aiMode === "streaming" ? "streaming" : "thinking";
+      const baseText = st.aiMode === "streaming"
+        ? "Yazıyor…"
+        : (st.aiStep ? st.aiStep.slice(0, 22) : "Düşünüyor…");
+      text = st.aiCount > 1 ? (baseText + " ×" + Math.min(st.aiCount, 4)) : baseText;
+      forceShow = true;
+    } else if (st.flashMood && Date.now() < st.flashUntil) {
+      mood = st.flashMood;
+      text = st.flashText;
+      forceShow = true;
+    } else if (st.mediaPlaying) {
+      mood = "dance";
+      text = st.mediaTitle ? ("🎵 " + st.mediaTitle.slice(0, 28)) : "🎵 Ritim zamanı!";
+      forceShow = false;
+    } else if (st.pomoRunning) {
+      mood = "pomo";
+      text = (st.pomoMode || "Odak") + " · " + fmtSec(st.pomoSec);
+      forceShow = true;
+    }
+
+    const { cleanText, emoji } = splitTextAndEmoji(text);
+    const handEmoji = resolveHandEmoji(mood, text, emoji);
+
+    stage.setAttribute("data-mood", mood);
+    if (mood === "dance") {
+      const m = resolveMediaDance(st.mediaTitle, st.mediaArtist);
+      stage.setAttribute("data-dance-style", m.style);
+      stage.style.setProperty("--dance-dur", m.dur);
+    } else {
+      stage.removeAttribute("data-dance-style");
+      stage.style.removeProperty("--dance-dur");
+    }
+    bubble.textContent = cleanText || text;
+    bubble.classList.toggle("show", forceShow);
+    if (petHandOffer && petHandEmoji) {
+      if (handEmoji) {
+        petHandEmoji.textContent = handEmoji;
+        petHandOffer.classList.add("show");
+      } else {
+        petHandOffer.classList.remove("show");
+      }
+    }
+    if (has3D) {
+      window.AgyPet3D.setState({
+        mood,
+        dir: stage.getAttribute("data-dir") || "right",
+        walking: stage.classList.contains("walking"),
+        climbEdge: (st.climbEdge !== "none" && Date.now() < st.climbUntil) ? st.climbEdge : "none",
+        hovered,
+        dragging,
+        speaking: petSpeaking,
+        visible: petVisible,
+      });
+    }
+  }
+
+  let _petStateHydrated = false;
+  let _lastContextReactAt = 0;
+
+  function applyServerState(d) {
+    if (!d || typeof d !== "object") return;
+    const prevMode = st.activeMode;
+    const prevMediaPlaying = st.mediaPlaying;
+    const prevMediaTitle = st.mediaTitle;
+    if (typeof d.pomo_running === "boolean") st.pomoRunning = d.pomo_running;
+    if (typeof d.pomo_sec === "number") st.pomoSec = d.pomo_sec;
+    if (typeof d.pomo_mode === "string" && d.pomo_mode) st.pomoMode = d.pomo_mode;
+    if (typeof d.dikte_active === "boolean") {
+      st.dikteActive = d.dikte_active;
+      if (st.dikteActive) stopPetSpeech();
+    }
+    if (typeof d.ai_running === "boolean") st.aiRunning = d.ai_running;
+    if (typeof d.ai_count === "number") {
+      st.aiCount = d.ai_count;
+      syncClones(st.aiCount);
+    } else if (typeof d.ai_running === "boolean" && !d.ai_running) {
+      st.aiCount = 0;
+      syncClones(0);
+    }
+    if (typeof d.ai_step === "string") st.aiStep = d.ai_step;
+    if (typeof d.guard_pending === "number") st.guardPending = d.guard_pending;
+    if (typeof d.theme === "string" && d.theme) applyTheme(d.theme, _petStateHydrated);
+    if (typeof d.user_name === "string") st.userName = d.user_name.trim();
+    if (typeof d.pet_sound === "boolean") {
+      st.petSound = d.pet_sound;
+      if (!st.petSound) stopPetSpeech();
+    }
+    if (typeof d.pet_voice === "string" && d.pet_voice) st.petVoice = d.pet_voice;
+    if (typeof d.pet_quip_freq === "string" && d.pet_quip_freq) st.petQuipFreq = d.pet_quip_freq;
+    if (d.pet_taste && typeof d.pet_taste === "object") {
+      st.petTaste = d.pet_taste;
+      if (has3D && typeof d.pet_taste.design === "string") {
+        window.AgyPet3D.setDesign(d.pet_taste.design);
+      }
+    }
+    if (Array.isArray(d.pet_custom_quotes)) st.petCustomQuotes = d.pet_custom_quotes;
+    if (typeof d.active_mode === "string" && d.active_mode) st.activeMode = d.active_mode;
+    if (typeof d.active_note === "string") st.activeNote = d.active_note;
+    if (typeof d.media_playing === "boolean") st.mediaPlaying = d.media_playing;
+    if (typeof d.media_title === "string") st.mediaTitle = d.media_title;
+    if (typeof d.media_artist === "string") st.mediaArtist = d.media_artist;
+    render();
+
+    if (!_petStateHydrated) {
+      _petStateHydrated = true;
+      return;
+    }
+    reactToContextChange(prevMode, prevMediaPlaying, prevMediaTitle);
+  }
+
+  /* ---------- Character Voice TTS + Minion Formant Vocal Engine + Real-Time Lip-Sync ---------- */
+  const PET_VOICE_PROFILES = {
+    jarvis:   { voice: "tr-TR-AhmetNeural", rate: "+0%",  pitch: "-6Hz",  ttsPlaybackRate: 1.0 },
+    vader:    { voice: "tr-TR-AhmetNeural", rate: "-15%", pitch: "-35Hz", ttsPlaybackRate: 1.0 },
+    deadpool: { voice: "tr-TR-AhmetNeural", rate: "+15%", pitch: "+12Hz", ttsPlaybackRate: 1.02 },
+    gandalf:  { voice: "tr-TR-AhmetNeural", rate: "-12%", pitch: "-22Hz", ttsPlaybackRate: 1.0 },
+    yoda:     { voice: "tr-TR-AhmetNeural", rate: "-16%", pitch: "+18Hz", ttsPlaybackRate: 1.04 },
+    hermione: { voice: "tr-TR-EmelNeural",  rate: "+8%",  pitch: "+12Hz", ttsPlaybackRate: 1.04 },
+    minion:   { voice: "tr-TR-EmelNeural",  rate: "-6%",  pitch: "+18Hz", ttsPlaybackRate: 1.18, minionFx: true, preferLiveTts: true },
+    chibi:    { voice: "tr-TR-EmelNeural",  rate: "-14%", pitch: "+10Hz", ttsPlaybackRate: 1.18 },
+  };
+
+  /* Optional studio/local cloned voice manifest auto-detected at /pet_voices/minion/manifest.json */
+  const _minionManifest = { cloned: false, ver: "xtts1", sfx: new Set(), clips: new Set() };
+  fetch("/pet_voices/minion/manifest.json?t=" + Date.now(), { cache: "no-store" })
+    .then(r => r.ok ? r.json() : null)
+    .then(m => {
+      if (!m || typeof m !== "object") return;
+      _minionManifest.cloned = !!m.cloned;
+      if (m.engine) _minionManifest.ver = String(m.engine);
+      if (Array.isArray(m.sfx)) m.sfx.forEach(k => _minionManifest.sfx.add(String(k)));
+      if (Array.isArray(m.clips)) m.clips.forEach(k => _minionManifest.clips.add(String(k)));
+    })
+    .catch(() => {});
+
+  let _ac = null;
+  function getAudioCtx() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    if (!_ac) _ac = new AC();
+    if (_ac.state === "suspended") _ac.resume().catch(() => {});
+    return _ac;
+  }
+
+  let _lipAnalyser = null;
+  let _lipData = null;
+  let _lipRaf = 0;
+
+  function startLipMeter(analyser) {
+    _lipAnalyser = analyser;
+    if (!_lipData || _lipData.length !== analyser.fftSize) {
+      _lipData = new Uint8Array(analyser.fftSize);
+    }
+    if (_lipRaf) cancelAnimationFrame(_lipRaf);
+    const loop = () => {
+      if (!petSpeaking || !_lipAnalyser) {
+        _lipRaf = 0;
+        if (has3D) window.AgyPet3D.setAudioLevel(0);
+        return;
+      }
+      _lipAnalyser.getByteTimeDomainData(_lipData);
+      let sum = 0;
+      for (let i = 0; i < _lipData.length; i++) {
+        const v = (_lipData[i] - 128) / 128;
+        sum += v * v;
+      }
+      const rms = Math.sqrt(sum / _lipData.length);
+      if (has3D) window.AgyPet3D.setAudioLevel(Math.min(1, rms * 4.2));
+      _lipRaf = requestAnimationFrame(loop);
+    };
+    _lipRaf = requestAnimationFrame(loop);
+  }
+
+  function attachAudioPipeline(audio, applyMinionEq) {
+    try {
+      const ctx = getAudioCtx();
+      if (!ctx || ctx.state !== "running" || !ctx.createMediaElementSource) return;
+      const src = ctx.createMediaElementSource(audio);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.45;
+      if (applyMinionEq) {
+        const hp = ctx.createBiquadFilter();
+        hp.type = "highpass"; hp.frequency.value = 120; hp.Q.value = 0.7;
+        const presence = ctx.createBiquadFilter();
+        presence.type = "peaking"; presence.frequency.value = 3000; presence.Q.value = 0.8; presence.gain.value = 2.4;
+        const lp = ctx.createBiquadFilter();
+        lp.type = "lowpass"; lp.frequency.value = 11500; lp.Q.value = 0.7;
+        src.connect(hp);
+        hp.connect(presence);
+        presence.connect(lp);
+        lp.connect(analyser);
+      } else {
+        src.connect(analyser);
+      }
+      analyser.connect(ctx.destination);
+      audio.addEventListener("playing", () => startLipMeter(analyser));
+    } catch (_) {}
+  }
+
+  let _petAudio = null;
+  let _petSfxAudio = null;
+  let _petSpeechTimer = null;
+
+  function setPetSpeaking(flag) {
+    petSpeaking = !!flag;
+    if (!petSpeaking) {
+      if (_lipRaf) { cancelAnimationFrame(_lipRaf); _lipRaf = 0; }
+      _lipAnalyser = null;
+      if (has3D) window.AgyPet3D.setAudioLevel(0);
+    }
+    if (has3D) window.AgyPet3D.setState({ speaking: petSpeaking });
+  }
+
+  function stopPetSpeech() {
+    if (_petSpeechTimer) { clearTimeout(_petSpeechTimer); _petSpeechTimer = null; }
+    setPetSpeaking(false);
+    if (_petAudio) {
+      try { _petAudio.pause(); _petAudio.removeAttribute("src"); _petAudio.load(); } catch (_) {}
+      _petAudio = null;
+    }
+    if (_petSfxAudio) {
+      try { _petSfxAudio.pause(); _petSfxAudio.removeAttribute("src"); _petSfxAudio.load(); } catch (_) {}
+      _petSfxAudio = null;
+    }
+    if ("speechSynthesis" in window) {
+      try { window.speechSynthesis.cancel(); } catch (_) {}
+    }
+  }
+
+  function cleanPetSpeech(raw) {
+    return String(raw || "")
+      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}]/gu, " ")
+      .replace(/—\s*M\.\s*Scott/gi, "")
+      .replace(/[~_*`#]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  /* Illumination-Style Formant Vocal-Tract Minion Synthesizer
+   * Uses glottal sawtooth + subtle vibrato -> parallel F1/F2 vocal-tract formant filters (a/e/i/o/u scaled for Minion)
+   * Automatically prefers studio ElevenLabs clips at /pet_voices/minion/sfx_<kind>.mp3 when manifest.json lists them! */
+  const MINION_VOWELS = {
+    a: [980, 1680],
+    e: [680, 2450],
+    i: [430, 2900],
+    o: [620, 1180],
+    u: [460, 960],
+  };
+
+  function synthMinionSyllable(ctx, startTime, dur, f0Start, f0End, vStart, vEnd, vol) {
+    const osc = ctx.createOscillator();
+    const vib = ctx.createOscillator();
+    const vibGain = ctx.createGain();
+    const f1 = ctx.createBiquadFilter();
+    const f2 = ctx.createBiquadFilter();
+    const sum = ctx.createGain();
+    const env = ctx.createGain();
+
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(f0Start, startTime);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(80, f0End), startTime + dur);
+
+    vib.type = "sine";
+    vib.frequency.setValueAtTime(6.8, startTime);
+    vibGain.gain.setValueAtTime(f0Start * 0.022, startTime);
+    vib.connect(vibGain);
+    vibGain.connect(osc.frequency);
+
+    const vs = MINION_VOWELS[vStart] || MINION_VOWELS.a;
+    const ve = MINION_VOWELS[vEnd] || vs;
+    f1.type = "bandpass"; f1.Q.value = 4.2;
+    f1.frequency.setValueAtTime(vs[0], startTime);
+    f1.frequency.exponentialRampToValueAtTime(ve[0], startTime + dur);
+
+    f2.type = "bandpass"; f2.Q.value = 5.4;
+    f2.frequency.setValueAtTime(vs[1], startTime);
+    f2.frequency.exponentialRampToValueAtTime(ve[1], startTime + dur);
+
+    // Parallel vocal-tract formants
+    osc.connect(f1);
+    osc.connect(f2);
+    f1.connect(sum);
+    f2.connect(sum);
+    sum.gain.value = 1.35;
+
+    const atk = Math.min(0.018, dur * 0.22);
+    const rel = Math.min(0.032, dur * 0.30);
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(vol, startTime + atk);
+    env.gain.setValueAtTime(vol * 0.88, Math.max(startTime + atk, startTime + dur - rel));
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + dur + 0.015);
+
+    sum.connect(env);
+    env.connect(ctx.destination);
+
+    osc.start(startTime);
+    vib.start(startTime);
+    osc.stop(startTime + dur + 0.025);
+    vib.stop(startTime + dur + 0.025);
+  }
+
+  function playMinionVocal(kind, volScale, onDone) {
+    if (!st.petSound || !petVisible || st.dikteActive) { if (onDone) onDone(); return 0; }
+    const v = Math.max(0.2, Math.min(1.2, volScale || 0.85));
+
+    // Sync 3D character acting immediately!
+    if (has3D) {
+      if (kind === "giggle" || kind === "snicker" || kind === "banana") window.AgyPet3D.triggerGiggle(kind === "snicker" ? 0.85 : 1.3);
+      else if (kind === "huh" || kind === "whoa") window.AgyPet3D.triggerSurprise(0.95);
+      else if (kind === "yay" || kind === "bello") window.AgyPet3D.triggerBounce(1.15);
+    }
+
+    // Prefer real studio/Shorts SFX clip when available in manifest
+    if (_minionManifest.sfx.has(kind)) {
+      try {
+        if (_petSfxAudio) { _petSfxAudio.pause(); _petSfxAudio = null; }
+        const sfx = new Audio("/pet_voices/minion/sfx_" + encodeURIComponent(kind) + ".mp3?v=" + encodeURIComponent(_minionManifest.ver));
+        sfx.volume = Math.min(0.95, 0.88 * v);
+        attachAudioPipeline(sfx, false);
+        _petSfxAudio = sfx;
+        let finished = false;
+        const finish = () => {
+          if (finished) return;
+          finished = true;
+          if (_petSfxAudio === sfx) { _petSfxAudio = null; if (!_petAudio) setPetSpeaking(false); }
+          if (onDone) {
+            _petSpeechTimer = setTimeout(() => { _petSpeechTimer = null; onDone(); }, 95);
+          }
+        };
+        sfx.addEventListener("playing", () => setPetSpeaking(true));
+        sfx.addEventListener("ended", finish);
+        sfx.addEventListener("error", finish);
+        sfx.play().catch(finish);
+        return -1;
+      } catch (_) {}
+    }
+
+    const ctx = getAudioCtx();
+    if (!ctx) return 0;
+    const now = ctx.currentTime + 0.012;
+    const baseVol = 0.14 * v;
+
+    // [offsetSec, durSec, f0Start, f0End, vowelStart, vowelEnd, ampMul]
+    const PATTERNS = {
+      giggle: [
+        [0.00, 0.068, 430, 520, "e", "i", 0.90],
+        [0.085, 0.068, 470, 590, "e", "i", 1.00],
+        [0.17, 0.072, 520, 660, "i", "e", 1.05],
+        [0.26, 0.065, 480, 560, "e", "a", 0.92],
+        [0.34, 0.095, 560, 460, "a", "e", 0.85],
+      ],
+      snicker: [
+        [0.00, 0.055, 480, 560, "i", "e", 0.72],
+        [0.075, 0.055, 520, 610, "i", "e", 0.80],
+        [0.15, 0.068, 550, 490, "e", "i", 0.72],
+      ],
+      bello: [
+        [0.00, 0.095, 390, 450, "e", "e", 0.95],
+        [0.105, 0.21, 460, 610, "o", "o", 1.05],
+      ],
+      banana: [
+        [0.00, 0.085, 410, 430, "a", "a", 0.92],
+        [0.095, 0.09, 460, 500, "a", "a", 1.00],
+        [0.195, 0.22, 540, 660, "a", "a", 1.08],
+      ],
+      huh: [
+        [0.00, 0.22, 360, 630, "u", "a", 0.96],
+      ],
+      whoa: [
+        [0.00, 0.14, 420, 690, "o", "a", 1.05],
+        [0.15, 0.12, 650, 480, "a", "i", 0.95],
+        [0.28, 0.14, 540, 680, "a", "i", 0.92],
+      ],
+      yay: [
+        [0.00, 0.09, 440, 560, "u", "o", 0.95],
+        [0.10, 0.10, 520, 650, "u", "a", 1.05],
+        [0.21, 0.20, 620, 740, "u", "i", 1.08],
+      ],
+      oops: [
+        [0.00, 0.11, 510, 470, "a", "a", 0.95],
+        [0.13, 0.19, 430, 320, "o", "u", 1.00],
+      ],
+    };
+
+    const seq = PATTERNS[kind] || PATTERNS.giggle;
+    let totalMs = 0;
+    seq.forEach(([off, dur, f0, f1, vs, ve, mul]) => {
+      synthMinionSyllable(ctx, now + off, dur, f0, f1, vs, ve, baseVol * mul);
+      totalMs = Math.max(totalMs, Math.round((off + dur) * 1000));
+    });
+
+    // Pulse 3D mouth briefly during synthesized vocalization
+    if (has3D && !petSpeaking) {
+      let step = 0;
+      const pulse = setInterval(() => {
+        step += 55;
+        if (step >= totalMs) {
+          clearInterval(pulse);
+          if (!petSpeaking) window.AgyPet3D.setAudioLevel(0);
+        } else {
+          window.AgyPet3D.setAudioLevel(0.42 + Math.random() * 0.45);
+        }
+      }, 55);
+    }
+    if (onDone) {
+      _petSpeechTimer = setTimeout(() => { _petSpeechTimer = null; onDone(); }, Math.min(460, Math.max(240, totalMs - 30)));
+    }
+    return totalMs;
+  }
+
+  /* Split Minion gibberish/laugh interjections from Turkish speech so Turkish TTS speaks cleanly
+   * while genuine Minion vocalizations handle laughs/greetings/exclamations! */
+  function extractMinionBeats(text) {
+    let leadVocal = "";
+    let trailVocal = "";
+    let clean = String(text || "").trim();
+
+    const leadRules = [
+      [/^(bello[!?.…,\s]*)+/i, "bello"],
+      [/^(hihihi[!?.…,\s]*|ahahaha[!?.…,\s]*|hehehe[!?.…,\s]*)+/i, "giggle"],
+      [/^(banana[!?.…,\s]*|papaya[!?.…,\s]*|bido\s*bido[!?.…,\s]*)+/i, "banana"],
+      [/^(vuhuuu[!?.…,\s]*|oleyy[!?.…,\s]*|yey[!?.…,\s]*)+/i, "yay"],
+      [/^(ayayay(?:ay)?[!?.…,\s]*|pii-?kaa-?buu[!?.…,\s]*|hoop[!?.…,\s]*|zıııp[!?.…,\s]*|oooo[!?.…,\s]*)+/i, "whoa"],
+      [/^(mımm[!?.…,\s]*|hmm+[!?.…,\s]*)+/i, "huh"],
+    ];
+    for (const [re, kind] of leadRules) {
+      if (re.test(clean)) {
+        leadVocal = kind;
+        clean = clean.replace(re, "").trim();
+        // Strip a second chained gibberish tag like "Bello! Bido bido! ..."
+        clean = clean.replace(/^(bido\s*bido[!?.…,\s]*|hihihi[!?.…,\s]*|banana[!?.…,\s]*)+/i, "").trim();
+        break;
+      }
+    }
+
+    if (/(hihihi|bido\s*bido|la\s*la\s*laa)[!?.…\s]*$/i.test(clean)) {
+      trailVocal = "snicker";
+      clean = clean.replace(/[,.\s]*(hihihi|bido\s*bido|la\s*la\s*laa)[!?.…\s]*$/i, "").trim();
+    } else if (!leadVocal && Math.random() < 0.35) {
+      trailVocal = "snicker";
+    }
+
+    return { leadVocal, trailVocal, speechText: clean };
+  }
+
+  function speakPetTtsFallback(text, prof, trailVocal) {
+    if (!st.petSound || !petVisible || st.dikteActive || !text) return;
+    const q = new URLSearchParams({
+      text,
+      voice: prof.voice,
+      rate: prof.rate,
+      pitch: prof.pitch,
+    });
+    const audio = new Audio("/api/tts/stream?" + q.toString());
+    audio.volume = 0.88;
+    if (prof.ttsPlaybackRate && prof.ttsPlaybackRate !== 1) {
+      audio.preservesPitch = false;
+      audio.mozPreservesPitch = false;
+      audio.webkitPreservesPitch = false;
+      audio.playbackRate = prof.ttsPlaybackRate;
+    }
+    attachAudioPipeline(audio, !!prof.minionFx);
+    _petAudio = audio;
+    audio.addEventListener("playing", () => setPetSpeaking(true));
+    audio.addEventListener("ended", () => {
+      if (_petAudio === audio) {
+        _petAudio = null;
+        setPetSpeaking(false);
+        if (trailVocal && st.petSound && petVisible && !st.dikteActive) {
+          setTimeout(() => playMinionVocal(trailVocal, 0.72), 90);
+        }
+      }
+    });
+    audio.addEventListener("error", () => {
+      if (_petAudio === audio) { _petAudio = null; setPetSpeaking(false); }
+      if (!st.petSound || !petVisible || st.dikteActive) return;
+      if ("speechSynthesis" in window) {
+        try {
+          const u = new SpeechSynthesisUtterance(text);
+          u.lang = "tr-TR";
+          u.rate = prof.minionFx ? 1.0 : (prof.ttsPlaybackRate ? Math.min(1.3, prof.ttsPlaybackRate) : (prof.rate.startsWith("+") ? 1.1 : prof.rate.startsWith("-1") ? 0.88 : 1.0));
+          u.pitch = prof.minionFx ? 1.45 : (prof.pitch.startsWith("-") ? 0.72 : (prof.ttsPlaybackRate && prof.ttsPlaybackRate > 1.1) ? 1.35 : prof.pitch.startsWith("+") ? 1.25 : 1.05);
+          u.onstart = () => setPetSpeaking(true);
+          u.onend = () => setPetSpeaking(false);
+          u.onerror = () => setPetSpeaking(false);
+          window.speechSynthesis.speak(u);
+        } catch (_) {}
+      }
+    });
+    audio.play().catch(() => {});
+  }
+
+  function speakPetText(rawText, clipId) {
+    if (!st.petSound || !petVisible || st.dikteActive) return;
+    const text = cleanPetSpeech(rawText);
+    if (!text) return;
+    stopPetSpeech();
+
+    const voiceId = PET_VOICE_PROFILES[st.petVoice] ? st.petVoice : "jarvis";
+    const prof = PET_VOICE_PROFILES[voiceId];
+    const allowLocalClip = !!(clipId && (!prof.preferLiveTts || (voiceId === "minion" && _minionManifest.cloned && _minionManifest.clips.has(clipId))));
+
+    if (allowLocalClip) {
+      const verQs = voiceId === "minion" ? ("?v=" + encodeURIComponent(_minionManifest.ver)) : "";
+      const localUrl = "/pet_voices/" + encodeURIComponent(voiceId) + "/" + encodeURIComponent(clipId) + ".mp3" + verQs;
+      const localAudio = new Audio(localUrl);
+      localAudio.volume = 0.92;
+      attachAudioPipeline(localAudio, false);
+      _petAudio = localAudio;
+      let fellBack = false;
+      const fallback = () => {
+        if (fellBack) return;
+        fellBack = true;
+        if (_petAudio === localAudio) { _petAudio = null; setPetSpeaking(false); }
+        speakPetTtsFallback(text, prof, "");
+      };
+      localAudio.addEventListener("playing", () => setPetSpeaking(true));
+      localAudio.addEventListener("ended", () => {
+        if (_petAudio === localAudio) { _petAudio = null; setPetSpeaking(false); }
+      });
+      localAudio.addEventListener("error", fallback);
+      localAudio.play().catch(fallback);
+      return;
+    }
+
+    // Speak cleanly in a single consistent voice (no mismatched Shorts-SFX + TTS stitch!)
+    speakPetTtsFallback(text, prof, "");
+  }
+
+  function playPetChime(kind) {
+    if (!st.petSound || !petVisible || st.dikteActive) return;
+    if (st.petVoice === "minion") {
+      if (kind === "dizzy") { playMinionVocal("whoa", 0.9); return; }
+      if (kind === "giggle") { playMinionVocal("giggle", 0.92); return; }
+      if (kind === "yay") { playMinionVocal("yay", 0.92); return; }
+      if (kind === "oops") { playMinionVocal("oops", 0.85); return; }
+      if (kind === "chirp") { playMinionVocal("bello", 0.72); return; }
+    }
+    const ctx = getAudioCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime + 0.015;
+    if (kind === "dizzy") {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(740, now);
+      osc.frequency.exponentialRampToValueAtTime(370, now + 0.14);
+      osc.frequency.exponentialRampToValueAtTime(620, now + 0.28);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.075, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.30);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.32);
+      return;
+    }
+    if (kind === "giggle") {
+      playMinionVocal("giggle", 0.82);
+      return;
+    }
+    const notes = [523.25, 659.25, 783.99];
+    const step = 0.06;
+    notes.forEach((freq, i) => {
+      const t = now + i * step;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(0.075, t + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.13);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.15);
+    });
+  }
+
+  /* Spontaneous idle Minion chuckles & instant localStorage design sync */
+  if (has3D) {
+    window.AgyPet3D.onMicroVocal = (kind) => {
+      if (st.petVoice === "minion" && st.petSound && petVisible && !st.dikteActive && !petSpeaking && !st.mediaPlaying) {
+        playMinionVocal(kind, 0.48);
+      }
+    };
+  }
+  window.addEventListener("storage", (e) => {
+    if (e.key === "agydesk_pet_design" && e.newValue && has3D) {
+      window.AgyPet3D.setDesign(e.newValue);
+    }
+    if (e.key === "agydesk_theme" && e.newValue) {
+      applyTheme(e.newValue, true);
+    }
+  });
+
+  /* ---------- Rich Multi-Persona Quotes + Adaptive Taste Engine ---------- */
+  const BUILTIN_QUOTES = Array.isArray(Q.BUILTIN_QUOTES) && Q.BUILTIN_QUOTES.length
+    ? Q.BUILTIN_QUOTES
+    : [{ id: "q01", text: "Güç seninle olsun, bug'lar uzak! ✨", tags: ["scifi"] }];
+  const CHARACTER_QUOTES = (Q.CHARACTER_QUOTES && typeof Q.CHARACTER_QUOTES === "object")
+    ? Q.CHARACTER_QUOTES
+    : {};
+
+  const recentQuoteKeys = [];
+  let activeQuipMeta = null;
+
+  function pickRandom(arr, fallback) {
+    if (!Array.isArray(arr) || !arr.length) return fallback;
+    return arr[Math.floor(Math.random() * arr.length)];
+  }
+
+  function getTimeOfDay() {
+    const h = new Date().getHours();
+    if (h >= 5 && h < 12) return "morning";
+    if (h >= 12 && h < 18) return "afternoon";
+    if (h >= 18 && h < 23) return "evening";
+    return "night";
+  }
+
+  function getActiveContext() {
+    if (st.mediaPlaying) return "media";
+    if (st.activeMode === "study" || st.pomoRunning) return "study";
+    if (st.activeMode === "write") return "write";
+    if (st.activeMode === "ai") return "ai";
+    if (st.activeMode === "plan") return "plan";
+    if (st.activeMode === "zen") return "zen";
+    return "";
+  }
+
+  function formatContextText(raw) {
+    const title = st.mediaTitle ? st.mediaTitle.slice(0, 36) : "harika bir parça";
+    const note = st.activeNote ? st.activeNote.slice(0, 32) : "bu not";
+    const user = st.userName || "dostum";
+    return String(raw || "")
+      .replace(/\{title\}/g, title)
+      .replace(/\{note\}/g, note)
+      .replace(/\{user\}/g, user);
+  }
+
+  function pickContextQuote(ctx) {
+    const charQuotes = CHARACTER_QUOTES[st.petVoice];
+    const sourceQuotes = Array.isArray(charQuotes) && charQuotes.length ? charQuotes : BUILTIN_QUOTES;
+    const matches = sourceQuotes.filter(q => q.ctx === ctx);
+    if (!matches.length) return null;
+    const chosen = matches[Math.floor(Math.random() * matches.length)];
+    return { id: chosen.id, text: formatContextText(chosen.text), tags: chosen.tags || [] };
+  }
+
+  function reactToContextChange(prevMode, prevMediaPlaying, prevMediaTitle) {
+    if (!petVisible || dragging || st.aiRunning || st.dikteActive || st.guardPending > 0) return;
+    const now = Date.now();
+    const mediaStarted = !prevMediaPlaying && st.mediaPlaying;
+    const trackChanged = prevMediaPlaying && st.mediaPlaying && st.mediaTitle && st.mediaTitle !== prevMediaTitle;
+    if (mediaStarted || trackChanged) {
+      const q = pickContextQuote("media");
+      const msg = q ? q.text : (st.mediaTitle ? ("🎶 " + st.mediaTitle.slice(0, 34) + " — dans zamanı! 🕺") : "🎵 Ritim yakalandı! Dans zamanı! 🕺");
+      flash("quip", msg, 4800);
+      _lastContextReactAt = now;
+      return;
+    }
+    if (st.activeMode && st.activeMode !== prevMode && now - _lastContextReactAt >= 45000) {
+      const ctx = st.activeMode === "study" ? "study"
+        : (st.activeMode === "write" ? "write"
+        : (st.activeMode === "ai" ? "ai"
+        : (st.activeMode === "plan" ? "plan"
+        : (st.activeMode === "zen" ? "zen" : ""))));
+      if (!ctx) return;
+      const q = pickContextQuote(ctx);
+      if (q) {
+        flash("quip", q.text, 4800);
+        if (!st.mediaPlaying) speakPetText(q.text, q.id);
+        _lastContextReactAt = now;
+      }
+    }
+  }
+
+  function buildWeightedPool() {
+    const weights = (st.petTaste && st.petTaste.tags && typeof st.petTaste.tags === "object")
+      ? st.petTaste.tags
+      : {};
+    const curCtx = getActiveContext();
+    const curTod = getTimeOfDay();
+    const charQuotes = CHARACTER_QUOTES[st.petVoice];
+    const hasChar = Array.isArray(charQuotes) && charQuotes.length > 0;
+    const pool = [];
+
+    const pushList = (list, prefix, baseBoost) => {
+      list.forEach((q, idx) => {
+        let w = baseBoost;
+        for (const t of (q.tags || [])) {
+          if (typeof weights[t] === "number" && weights[t] > 0) {
+            w += weights[t] * 0.65;
+          }
+        }
+        if (q.ctx) {
+          w = (curCtx && q.ctx === curCtx) ? (w + 3.5) : (w * 0.12);
+        }
+        if (q.tod) {
+          w = (q.tod === curTod) ? (w + 2.2) : 0.04;
+        }
+        pool.push({
+          key: prefix + idx,
+          id: q.id || null,
+          text: formatContextText(q.text),
+          tags: q.tags || [],
+          weight: Math.max(0.04, w),
+        });
+      });
+    };
+
+    if (hasChar) {
+      // When Minion cloned voice pack is active, stay 100% inside cloned Minion clips so voice tone never jumps
+      if (st.petVoice === "minion" && _minionManifest.cloned) {
+        pushList(charQuotes, st.petVoice + ":", 3.0);
+      } else {
+        // Character lines strongly prioritized, plus occasional cross-over from universal BUILTIN pool!
+        pushList(charQuotes, st.petVoice + ":", 1.85);
+        pushList(BUILTIN_QUOTES, "b:", 0.45);
+      }
+    } else {
+      pushList(BUILTIN_QUOTES, "b:", 1.0);
+    }
+
+    if (Array.isArray(st.petCustomQuotes)) {
+      st.petCustomQuotes.forEach((txt, idx) => {
+        if (typeof txt === "string" && txt.trim()) {
+          pool.push({ key: "c:" + idx, id: null, text: formatContextText(txt.trim()), tags: ["custom"], weight: 2.8 });
+        }
+      });
+    }
+    return pool;
+  }
+
+  function pickNextQuote() {
+    const pool = buildWeightedPool();
+    let candidates = pool.filter(q => !recentQuoteKeys.includes(q.key));
+    if (!candidates.length) {
+      recentQuoteKeys.length = 0;
+      candidates = pool;
+    }
+    const total = candidates.reduce((s, q) => s + q.weight, 0);
+    let r = Math.random() * total;
+    let chosen = candidates[0];
+    for (const q of candidates) {
+      r -= q.weight;
+      if (r <= 0) { chosen = q; break; }
+    }
+    recentQuoteKeys.push(chosen.key);
+    if (recentQuoteKeys.length > Math.min(26, Math.floor(pool.length * 0.55))) {
+      recentQuoteKeys.shift();
+    }
+    return chosen;
+  }
+
+  function boostQuipTaste(tags) {
+    if (!Array.isArray(tags) || !tags.length) return;
+    const cur = (st.petTaste && typeof st.petTaste === "object") ? { ...st.petTaste } : {};
+    const tmap = (cur.tags && typeof cur.tags === "object") ? { ...cur.tags } : {};
+    for (const t of tags) {
+      if (t === "custom") continue;
+      tmap[t] = Math.min(10, (Number(tmap[t]) || 0) + 0.5);
+    }
+    cur.tags = tmap;
+    st.petTaste = cur;
+    fetch("/api/pet/state", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pet_taste: cur }),
+    }).catch(() => {});
+  }
+
+  function maybeGreetUser() {
+    try {
+      if (sessionStorage.getItem("agypet_greeted") === "1") return;
+      sessionStorage.setItem("agypet_greeted", "1");
+    } catch (_) {}
+    const tod = getTimeOfDay();
+    const who = st.userName ? (" " + st.userName) : "";
+    const greetBank = (Q.GREETINGS && Q.GREETINGS[tod]) || [{ id: "g_welcome", text: "Hoş geldin{who}! 👋" }];
+    const picked = pickRandom(greetBank, greetBank[0]);
+    const msg = String(picked.text || "Hoş geldin{who}! 👋").replace(/\{who\}/g, who);
+    const greetId = picked.id || null;
+    setTimeout(() => {
+      if (!petVisible || st.aiRunning || st.dikteActive || st.guardPending > 0) return;
+      flash("quip", msg, 5400);
+      if (has3D) window.AgyPet3D.triggerBounce(1.0);
+      speakPetText(msg, greetId);
+    }, 650);
+  }
+
+  let nextQuipAt = Date.now() + 38000 + Math.random() * 35000;
+  function scheduleNextQuip() {
+    if (st.petQuipFreq === "frequent") {
+      nextQuipAt = Date.now() + 55000 + Math.random() * 50000;
+    } else {
+      nextQuipAt = Date.now() + 150000 + Math.random() * 120000;
+    }
+  }
+
+  setInterval(() => {
+    if (st.petQuipFreq === "off") return;
+    const now = Date.now();
+    if (now < nextQuipAt) return;
+    if (!petVisible || dragging || st.aiRunning || st.dikteActive || st.guardPending > 0) {
+      nextQuipAt = now + 20000;
+      return;
+    }
+    if (st.flashMood && now < st.flashUntil) return;
+    const q = pickNextQuote();
+    activeQuipMeta = { tags: q.tags, until: now + 5800 };
+    flash("quip", q.text, 5500);
+    speakPetText(q.text, q.id);
+    scheduleNextQuip();
+  }, 15000);
+
+  fetch("/api/pet/state")
+    .then(r => r.ok ? r.json() : null)
+    .then(d => {
+      applyServerState(d);
+      maybeGreetUser();
+    })
+    .catch(() => {});
+
+  function connectEvents() {
+    try {
+      const es = new EventSource("/api/events");
+      es.onmessage = (ev) => {
+        if (!ev.data) return;
+        let msg = null;
+        try { msg = JSON.parse(ev.data); } catch (_) { return; }
+        const t = msg.event || msg.type;
+        if (t === "pet_state") {
+          applyServerState(msg);
+        } else if (t === "step") {
+          st.aiRunning = true;
+          st.aiMode = "thinking";
+          st.aiStep = msg.step || "Düşünüyor…";
+          render();
+        } else if (t === "delta") {
+          st.aiRunning = true;
+          st.aiMode = "streaming";
+          render();
+        } else if (t === "done") {
+          st.aiRunning = false;
+          st.aiMode = "idle";
+          st.aiStep = "";
+          st.aiCount = Math.max(0, (st.aiCount || 1) - 1);
+          syncClones(st.aiCount);
+          flash("done", pickRandom(Q.DONE_QUOTES, "Tamamlandı ✓"), 4000);
+          playPetChime("yay");
+        } else if (t === "error") {
+          st.aiRunning = false;
+          st.aiMode = "idle";
+          st.aiStep = "";
+          st.aiCount = Math.max(0, (st.aiCount || 1) - 1);
+          syncClones(st.aiCount);
+          flash("error", "Hata oluştu!", 4500);
+          playPetChime("oops");
+        } else if (t === "guard_pending") {
+          st.guardPending = typeof msg.count === "number" ? msg.count : (msg.pending ? 1 : 0);
+          render();
+        } else if (t === "guard_approval") {
+          st.guardPending = (st.guardPending || 0) + 1;
+          render();
+        } else if (t === "guard_approval_done") {
+          st.guardPending = Math.max(0, (st.guardPending || 0) - 1);
+          render();
+          fetch("/api/pet/state").then(r => r.ok ? r.json() : null).then(applyServerState).catch(() => {});
+        }
+      };
+      es.onerror = () => {
+        try { es.close(); } catch (_) {}
+        setTimeout(connectEvents, 3000);
+      };
+    } catch (_) {}
+  }
+  connectEvents();
+
+  /* ---------- Multi-Pet Cloning & Social Engine ---------- */
+  const GREET_LINES = Array.isArray(Q.SWARM_GREET) && Q.SWARM_GREET.length ? Q.SWARM_GREET : ["Selam! 👋", "Kolay gelsin!", "Bip bip! o/", "Merhaba!"];
+  const YIELD_LINES = Array.isArray(Q.SWARM_YIELD) && Q.SWARM_YIELD.length ? Q.SWARM_YIELD : ["Buyur geç", "Pardon!", "Sen önden~"];
+  const ANGRY_LINES = Array.isArray(Q.SWARM_ANGRY) && Q.SWARM_ANGRY.length ? Q.SWARM_ANGRY : ["Yol ver! ⚡", "Ben geçicem!", "Grr! 😠", "Çekil!"];
+
+  const swarm = [
+    { id: 0, el: mainUnit, bubbleEl: mainMiniBubble, x: 0, vx: 0.9, dir: "right", social: "", socialUntil: 0, cooldownUntil: 0, removing: false }
+  ];
+
+  function createCloneUnit(id) {
+    const unit = document.createElement("div");
+    unit.className = "pet-unit is-clone spawning";
+    unit.setAttribute("data-dir", id % 2 === 0 ? "right" : "left");
+
+    const mb = document.createElement("div");
+    mb.className = "mini-bubble";
+    unit.appendChild(mb);
+
+    const flashEl = document.createElement("div");
+    flashEl.className = "clone-flash";
+    unit.appendChild(flashEl);
+
+    const wrap = document.createElement("div");
+    wrap.className = "bot-wrap";
+    const flip = document.createElement("div");
+    flip.className = "bot-flip";
+    flip.appendChild(mainSvg.cloneNode(true));
+    wrap.appendChild(flip);
+    unit.appendChild(wrap);
+
+    const pad = document.createElement("div");
+    pad.className = "shadow-pad";
+    unit.appendChild(pad);
+
+    petArena.appendChild(unit);
+    setTimeout(() => unit.classList.remove("spawning"), 600);
+
+    const side = id % 2 === 1 ? -1 : 1;
+    return {
+      id,
+      el: unit,
+      bubbleEl: mb,
+      x: side * (22 + id * 14),
+      vx: -side * (0.9 + Math.random() * 0.6),
+      dir: side > 0 ? "left" : "right",
+      social: "",
+      socialUntil: 0,
+      cooldownUntil: Date.now() + 900,
+      removing: false,
+    };
+  }
+
+  function setUnitSocial(u, kind, text, ms) {
+    u.social = kind;
+    u.socialUntil = Date.now() + ms;
+    u.cooldownUntil = Date.now() + ms + 1600;
+    if (kind) {
+      u.el.setAttribute("data-social", kind);
+    } else {
+      u.el.removeAttribute("data-social");
+    }
+    if (text && u.bubbleEl) {
+      u.bubbleEl.textContent = text;
+      u.bubbleEl.classList.add("show");
+    } else if (u.bubbleEl) {
+      u.bubbleEl.classList.remove("show");
+    }
+  }
+
+  function syncClones(targetCount) {
+    const desired = Math.max(1, Math.min(4, targetCount || 1));
+    const active = swarm.filter(u => !u.removing);
+    if (active.length < desired) {
+      if (active.length === 1) {
+        mainUnit.classList.add("spawning");
+        setTimeout(() => mainUnit.classList.remove("spawning"), 600);
+      }
+      for (let i = active.length; i < desired; i++) {
+        swarm.push(createCloneUnit(Date.now() + i));
+      }
+    } else if (active.length > desired) {
+      let toRemove = active.length - desired;
+      for (let i = swarm.length - 1; i >= 1 && toRemove > 0; i--) {
+        const u = swarm[i];
+        if (u.removing) continue;
+        u.removing = true;
+        toRemove--;
+        u.el.classList.add("merging");
+        setTimeout(() => {
+          try { u.el.remove(); } catch (_) {}
+          const idx = swarm.indexOf(u);
+          if (idx > 0) swarm.splice(idx, 1);
+        }, 380);
+      }
+      if (desired === 1) {
+        mainUnit.x = 0;
+        swarm[0].x = 0;
+        swarm[0].el.style.transform = "translateX(-50%)";
+        setUnitSocial(swarm[0], "", "", 0);
+      }
+    }
+    if (has3D) window.AgyPet3D.setSwarm(swarm);
+  }
+
+  function stepSwarmSocial(now) {
+    if (swarm.length <= 1) {
+      if (swarm[0].x !== 0) {
+        swarm[0].x = 0;
+        swarm[0].el.style.transform = "translateX(-50%)";
+      }
+      if (swarm[0].social && now >= swarm[0].socialUntil) {
+        setUnitSocial(swarm[0], "", "", 0);
+      }
+      if (has3D) window.AgyPet3D.setSwarm(swarm);
+      return;
+    }
+
+    const bound = 72;
+    for (const u of swarm) {
+      if (u.removing) continue;
+      if (u.social && now >= u.socialUntil) {
+        setUnitSocial(u, "", "", 0);
+        if (Math.abs(u.vx) < 0.4) {
+          u.vx = (u.dir === "left" ? -1 : 1) * (0.85 + Math.random() * 0.55);
+        }
+      }
+      if (!u.social) {
+        u.x += u.vx;
+        if (u.x < -bound) { u.x = -bound; u.vx = Math.abs(u.vx); }
+        if (u.x > bound) { u.x = bound; u.vx = -Math.abs(u.vx); }
+        u.dir = u.vx < 0 ? "left" : "right";
+        u.el.setAttribute("data-dir", u.dir);
+        u.el.classList.toggle("walking", Math.abs(u.vx) > 0.25);
+      } else {
+        u.el.classList.remove("walking");
+      }
+      u.el.style.transform = "translateX(calc(-50% + " + Math.round(u.x) + "px))";
+    }
+
+    // Check pairwise encounters
+    for (let i = 0; i < swarm.length; i++) {
+      const a = swarm[i];
+      if (a.removing || a.social || now < a.cooldownUntil) continue;
+      for (let j = i + 1; j < swarm.length; j++) {
+        const b = swarm[j];
+        if (b.removing || b.social || now < b.cooldownUntil) continue;
+        const dist = Math.abs(a.x - b.x);
+        if (dist < 34) {
+          // Face each other
+          a.dir = a.x < b.x ? "right" : "left";
+          b.dir = b.x < a.x ? "right" : "left";
+          a.el.setAttribute("data-dir", a.dir);
+          b.el.setAttribute("data-dir", b.dir);
+
+          const roll = Math.random();
+          if (roll < 0.45) {
+            // Greet each other!
+            const g1 = GREET_LINES[Math.floor(Math.random() * GREET_LINES.length)];
+            const g2 = GREET_LINES[Math.floor(Math.random() * GREET_LINES.length)];
+            setUnitSocial(a, "greet", g1, 1100);
+            setUnitSocial(b, "greet", g2, 1100);
+            a.vx = a.x < b.x ? -1.0 : 1.0;
+            b.vx = -a.vx;
+          } else if (roll < 0.80) {
+            // One politely yields!
+            const yText = YIELD_LINES[Math.floor(Math.random() * YIELD_LINES.length)];
+            setUnitSocial(a, "yield", yText, 950);
+            a.x += a.x < b.x ? -10 : 10;
+            b.cooldownUntil = now + 1300;
+          } else {
+            // Stubborn! Neither yields -> angry standoff!
+            const t1 = ANGRY_LINES[Math.floor(Math.random() * ANGRY_LINES.length)];
+            const t2 = ANGRY_LINES[Math.floor(Math.random() * ANGRY_LINES.length)];
+            setUnitSocial(a, "angry", t1, 1450);
+            setUnitSocial(b, "angry", t2, 1450);
+            a.vx = a.x < b.x ? -1.15 : 1.15;
+            b.vx = -a.vx;
+          }
+          break;
+        }
+      }
+    }
+    if (has3D) window.AgyPet3D.setSwarm(swarm);
+  }
+
+  let climbResetTimer = null;
+  window.__petClimb = function(edge, active) {
+    if (climbResetTimer) { clearTimeout(climbResetTimer); climbResetTimer = null; }
+    if (active && edge && edge !== "none") {
+      st.climbEdge = edge;
+      st.climbUntil = Date.now() + (edge === "perched" ? 1800 : 1200);
+      climbTextCache = edge === "perched"
+        ? pickRandom(Q.PERCHED_QUOTES, "Zirve! ✨")
+        : pickRandom(Q.CLIMB_QUOTES, "Tırmanıyorum! 🧗");
+      stage.setAttribute("data-climb", edge);
+      if (has3D && edge === "perched") {
+        window.AgyPet3D.triggerBounce(1.25);
+        window.AgyPet3D.triggerBurst(null, 8);
+      }
+      render();
+      if (edge === "perched") {
+        climbResetTimer = setTimeout(() => {
+          st.climbEdge = "none";
+          climbTextCache = "";
+          stage.setAttribute("data-climb", "none");
+          render();
+        }, 1750);
+      }
+    } else {
+      st.climbEdge = "none";
+      climbTextCache = "";
+      stage.setAttribute("data-climb", "none");
+      render();
+    }
+  };
+
+  /* ---------- Desktop Roaming Engine ---------- */
+  let walking = false;
+  let walkVx = -1.6;
+  let walkVy = 0.0;
+  let accX = 0;
+  let accY = 0;
+  let phaseUntil = Date.now() + 2600;
+
+  function canWalkNow() {
+    if (!petVisible || hovered || dragging) return false;
+    const m = currentMood();
+    return m === "idle" || m === "pomo" || m === "thinking";
+  }
+
+  function pickWalkVector() {
+    const dirX = Math.random() < 0.5 ? -1 : 1;
+    const speedX = 1.2 + Math.random() * 1.1; // ~30-55 px/s at 25Hz
+    const speedY = (Math.random() - 0.5) * 0.95; // gentle vertical wander
+    walkVx = dirX * speedX;
+    walkVy = speedY;
+    const dir = walkVx < 0 ? "left" : "right";
+    stage.setAttribute("data-dir", dir);
+    if (has3D) window.AgyPet3D.setState({ dir });
+  }
+
+  window.__petEdge = function(hitX, hitY) {
+    if (hitX) {
+      walkVx = -walkVx;
+      const dir = walkVx < 0 ? "left" : "right";
+      stage.setAttribute("data-dir", dir);
+      if (has3D) window.AgyPet3D.setState({ dir });
+    }
+    if (hitY) {
+      walkVy = -walkVy;
+    }
+  };
+
+  window.__setPetVisible = function(vis) {
+    petVisible = !!vis;
+    if (!petVisible) {
+      walking = false;
+      stage.classList.remove("walking");
+    }
+    if (has3D) window.AgyPet3D.setState({ visible: petVisible, walking });
+  };
+
+  setInterval(() => {
+    const now = Date.now();
+    stepSwarmSocial(now);
+    if (!canWalkNow() || (st.climbEdge !== "none" && now < st.climbUntil)) {
+      if (walking) {
+        walking = false;
+        stage.classList.remove("walking");
+        if (has3D) window.AgyPet3D.setState({ walking: false });
+      }
+      return;
+    }
+
+    if (now >= phaseUntil) {
+      walking = !walking;
+      if (walking) {
+        pickWalkVector();
+        phaseUntil = now + 2600 + Math.random() * 3400; // walk 2.6 - 6.0s
+      } else {
+        phaseUntil = now + 3800 + Math.random() * 5200; // rest 3.8 - 9.0s
+      }
+      stage.classList.toggle("walking", walking);
+      if (has3D) window.AgyPet3D.setState({ walking });
+    }
+
+    if (!walking) return;
+
+    accX += walkVx;
+    accY += walkVy;
+    const stepX = Math.trunc(accX);
+    const stepY = Math.trunc(accY);
+    if (stepX !== 0 || stepY !== 0) {
+      accX -= stepX;
+      accY -= stepY;
+      try {
+        window.ipc.postMessage("pet_step:" + stepX + "," + stepY);
+      } catch (_) {}
+    }
+  }, 40);
+
+  /* ---------- Pointer & Window Controls ---------- */
+  botWrap.addEventListener("mouseenter", () => { hovered = true; render(); });
+  botWrap.addEventListener("mouseleave", () => { hovered = false; render(); });
+  if (has3D) {
+    stage.addEventListener("mousemove", (e) => {
+      const r = stage.getBoundingClientRect();
+      const nx = ((e.clientX - r.left) / Math.max(1, r.width)) * 2 - 1;
+      const ny = -(((e.clientY - r.top) / Math.max(1, r.height)) * 2 - 1);
+      window.AgyPet3D.setPointer(nx, ny, true);
+    });
+    stage.addEventListener("mouseleave", () => {
+      window.AgyPet3D.setPointer(0, 0, false);
+    });
+  }
+
+  const DRAG_SHAKE_QUOTES = Array.isArray(Q.DRAG_SHAKE_QUOTES) && Q.DRAG_SHAKE_QUOTES.length
+    ? Q.DRAG_SHAKE_QUOTES
+    : ["ooooo bırak beni başım döndü! 😵‍💫"];
+  const DRAG_SHAKE_BY_VOICE = (Q.DRAG_SHAKE_BY_VOICE && typeof Q.DRAG_SHAKE_BY_VOICE === "object")
+    ? Q.DRAG_SHAKE_BY_VOICE
+    : {};
+  let dragPollTimer = null;
+  let lastDragReactAt = 0;
+  let lastDragQuoteText = "";
+
+  function stopDragShakeMonitor() {
+    if (dragPollTimer) {
+      clearInterval(dragPollTimer);
+      dragPollTimer = null;
+    }
+    dragging = false;
+    if (has3D) window.AgyPet3D.setState({ dragging: false });
+  }
+
+  function triggerDragShakeReaction() {
+    if (!petVisible || st.dikteActive) return;
+    const voiceLines = DRAG_SHAKE_BY_VOICE[st.petVoice] || [];
+    const useClonedMinionShake = st.petVoice === "minion" && _minionManifest.cloned && voiceLines.length > 0;
+    const pool = useClonedMinionShake
+      ? voiceLines
+      : (voiceLines.length && Math.random() < 0.45 ? voiceLines : DRAG_SHAKE_QUOTES);
+    let idx = Math.floor(Math.random() * pool.length);
+    let line = pool[idx] || DRAG_SHAKE_QUOTES[0];
+    if (pool.length > 1 && line === lastDragQuoteText) {
+      idx = (idx + 1) % pool.length;
+      line = pool[idx];
+    }
+    lastDragQuoteText = line;
+    flash("dizzy", line, 4400);
+    if (useClonedMinionShake) {
+      speakPetText(line, "shake0" + (idx + 1));
+    } else {
+      playPetChime("dizzy");
+      speakPetText(line);
+    }
+  }
+
+  function startDragShakeMonitor() {
+    stopDragShakeMonitor();
+    dragging = true;
+    if (has3D) window.AgyPet3D.setState({ dragging: true, walking: false });
+    const startedAt = Date.now();
+    let lastMoveAt = startedAt;
+    let lastSx = window.screenX;
+    let lastSy = window.screenY;
+    let runDir = 0;
+    let runDist = 0;
+    let shakeReversals = [];
+
+    dragPollTimer = setInterval(() => {
+      if (!petVisible || walking || st.climbEdge !== "none") {
+        stopDragShakeMonitor();
+        return;
+      }
+      const now = Date.now();
+      const sx = window.screenX;
+      const sy = window.screenY;
+      const dx = sx - lastSx;
+      const dy = sy - lastSy;
+
+      if (dx !== 0 || dy !== 0) {
+        lastSx = sx;
+        lastSy = sy;
+        lastMoveAt = now;
+
+        if (Math.abs(dx) >= 2) {
+          const dir = dx > 0 ? 1 : -1;
+          if (runDir === 0) {
+            runDir = dir;
+            runDist = Math.abs(dx);
+          } else if (dir === runDir) {
+            runDist += Math.abs(dx);
+          } else {
+            if (runDist >= 16) {
+              shakeReversals.push(now);
+            }
+            runDir = dir;
+            runDist = Math.abs(dx);
+          }
+        }
+
+        shakeReversals = shakeReversals.filter((t) => now - t <= 1100);
+        if (shakeReversals.length >= 2 && now - lastDragReactAt > 4200) {
+          lastDragReactAt = now;
+          shakeReversals = [];
+          triggerDragShakeReaction();
+        }
+      } else if (now - startedAt > 600 && now - lastMoveAt > 700) {
+        stopDragShakeMonitor();
+      }
+    }, 32);
+  }
+
+  let downX = 0, downY = 0, downAt = 0, lastClickAt = 0;
+  botWrap.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    downX = e.screenX;
+    downY = e.screenY;
+    downAt = Date.now();
+    dragging = false;
+    const onMove = (me) => {
+      const dx = Math.abs(me.screenX - downX);
+      const dy = Math.abs(me.screenY - downY);
+      if (!dragging && (dx > 4 || dy > 4)) {
+        stage.classList.remove("walking");
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        startDragShakeMonitor();
+        try { window.ipc.postMessage("pet_drag"); } catch (_) {}
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      if (!dragging && Date.now() - downAt < 450) {
+        const now = Date.now();
+        const isDbl = now - lastClickAt < 340;
+        lastClickAt = now;
+        if (isDbl && has3D && !st.dikteActive) {
+          window.AgyPet3D.triggerTrick();
+          const minionTricks = (st.petVoice === "minion" && _minionManifest.cloned && Array.isArray(Q.MINION_TRICK_QUOTES) && Q.MINION_TRICK_QUOTES.length)
+            ? Q.MINION_TRICK_QUOTES
+            : null;
+          if (minionTricks) {
+            const mt = pickRandom(minionTricks, minionTricks[0]);
+            flash("quip", mt.text, 4600);
+            speakPetText(mt.text, mt.id);
+          } else {
+            playPetChime("yay");
+            const trickLine = pickRandom(Q.TRICK_QUOTES, "360° baykuş manevrası! 🌀✨");
+            flash("quip", trickLine, 4600);
+            speakPetText(trickLine, null);
+          }
+          scheduleNextQuip();
+          dragging = false;
+          return;
+        }
+        if (has3D) {
+          if (st.petVoice === "minion") window.AgyPet3D.triggerGiggle(1.0);
+          else window.AgyPet3D.triggerBounce(1.15);
+        }
+        if (activeQuipMeta && now < activeQuipMeta.until) {
+          boostQuipTaste(activeQuipMeta.tags);
+          activeQuipMeta = null;
+        }
+        if (!st.aiRunning && !st.dikteActive) {
+          const q = pickNextQuote();
+          activeQuipMeta = { tags: q.tags, until: now + 5800 };
+          flash("quip", q.text, 5500);
+          if (st.petVoice === "chibi") {
+            playPetChime("giggle");
+          }
+          speakPetText(q.text, q.id);
+          scheduleNextQuip();
+        } else {
+          playPetChime("chirp");
+        }
+        try { window.ipc.postMessage("pet_focus:" + activeTarget()); } catch (_) {}
+      }
+      dragging = false;
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  });
+
+  botWrap.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    try { window.ipc.postMessage("pet_hide"); } catch (_) {}
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
