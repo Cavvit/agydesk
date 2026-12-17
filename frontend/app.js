@@ -6975,9 +6975,11 @@ function isEmptyAiWelcome(id){
   return Boolean(s&&!hasChatActivity(s)&&!s.running&&!s.pending);
 }
 function aiHeroHtml(){
+  const nm=(_obProfile?.name||'').trim();
+  const greet=nm?`Tekrar hoş geldin, ${escHtml(nm)}`:'Tekrar hoş geldin';
   return `<div class="ai-hero">
     <div class="ai-hero-mark" aria-hidden="true">◆</div>
-    <h1 class="ai-hero-title">Tekrar hoş geldin, Cavit</h1>
+    <h1 class="ai-hero-title">${greet}</h1>
     <p class="ai-hero-sub">CLI çalışma alanı · Kaynak eklemek için sol panelden dosya sürükleyip bırak</p>
   </div>`;
 }
@@ -7943,9 +7945,21 @@ let MODEL_PREFS=[
   {id:'gemini-hydrogen',short:'Hydrogen',label:'Gemini 4 Hydrogen',tip:'Hızlı ve ekonomik günlük model',efforts:['low','medium','high','xhigh'],restricted_allowed:true},
   {id:'gemini-neon',short:'Neon',label:'Gemini 4 Neon',tip:'Güçlü akıl yürütme ve analiz',efforts:['low','medium','high','xhigh'],restricted_allowed:true},
   {id:'gemini-carbon',short:'Carbon',label:'Gemini 4 Carbon',tip:'Yüksek kapasiteli Gemini modeli',efforts:['low','medium','high'],restricted_allowed:false},
+  {id:'claude-haiku',short:'Haiku',label:'Claude Haiku 4.5',tip:'Hızlı ve ekonomik Claude modeli (genel sohbet)',efforts:['low','medium','high'],restricted_allowed:true},
   {id:'claude-sonnet',short:'Sonnet',label:'Claude Sonnet 5.5',tip:'Kodlama ve analiz (Claude kotası)',efforts:['low','medium','high'],restricted_allowed:false},
   {id:'claude-opus',short:'Opus',label:'Claude Opus 5.5',tip:'Derin mimari ve karmaşık görevler',efforts:['low','medium','high'],restricted_allowed:false}
 ];
+const CLI_ENGINE_KEY='agydesk_cli_engine';
+let curCliEngine=(function(){try{const v=localStorage.getItem(CLI_ENGINE_KEY)||'auto';return['auto','agy','claude'].includes(v)?v:'auto';}catch(e){return 'auto';}})();
+function setCliEngine(eng){
+  curCliEngine=['auto','agy','claude'].includes(eng)?eng:'auto';
+  try{ localStorage.setItem(CLI_ENGINE_KEY,curCliEngine); }catch(e){}
+  if(typeof renderSettingsPop==='function'&&$('#spop')?.classList.contains('show')) renderSettingsPop();
+  if(typeof toast==='function'){
+    const lbl=curCliEngine==='claude'?'Claude Code (claude)':curCliEngine==='agy'?'Antigravity (agy)':'Otomatik';
+    toast('AI CLI Motoru: '+lbl);
+  }
+}
 const AI_PREFS_KEY='agydesk_ai_prefs';
 let curModelPref=localStorage.getItem('agydesk_model_pref')||'auto';
 if(curModelPref==='gemini-argon') curModelPref='gemini-carbon';
@@ -8452,6 +8466,7 @@ async function aiSend(id,text,skill,ok,resume,explicitImgs,extraOpts){
       active_note:actNote,
       memory_enabled:memoryEnabled,
       force_provider:(extraOpts&&extraOpts.force_provider)||(sessModel!=='auto'?sessModel:null),
+      cli_engine:curCliEngine||'auto',
       model_approved:Boolean(extraOpts&&extraOpts.model_approved),
       avoid_scarce:Boolean(extraOpts&&extraOpts.avoid_scarce),
       win_id:WIN_ID
@@ -18728,6 +18743,17 @@ function renderSettingsPop(){
   const lights=THEME_CARDS.filter(c=>c.cat==='light');
   pop.innerHTML=`
     <div class="tpop-head"><span>⚙ Ayarlar</span><span style="font-size:10.5px;color:var(--cu)">${cur.name}</span></div>
+    <div class="tpop-sec">👤 Profil &amp; İsim (AgyPet &amp; Karşılama)</div>
+    <div style="display:flex;gap:5px;align-items:center;margin-bottom:8px">
+      <input id="spopUserNameInp" type="text" maxlength="40" placeholder="Adın (ör. Ahmet)" value="${escHtml(_obProfile?.name||'')}" style="flex:1;font:12px var(--sans);padding:5px 8px;border-radius:6px;border:1px solid var(--line);background:var(--bg2);color:var(--tx)">
+      <button type="button" class="spop-sys-btn" style="flex:0 0 auto;padding:5px 10px" onclick="saveSettingsUserName()">Kaydet</button>
+    </div>
+    <div class="tpop-sec">🤖 AI CLI Motoru</div>
+    <div class="bat-seg" style="margin-bottom:8px">
+      <button type="button" class="${curCliEngine==='auto'?'active':''}" onclick="setCliEngine('auto')" title="agy varsa agy, yoksa otomatik Claude Code">Otomatik</button>
+      <button type="button" class="${curCliEngine==='agy'?'active':''}" onclick="setCliEngine('agy')" title="Antigravity CLI (agy)">Antigravity</button>
+      <button type="button" class="${curCliEngine==='claude'?'active':''}" onclick="setCliEngine('claude')" title="Claude Code CLI (claude)">Claude Code</button>
+    </div>
     <div class="tpop-sec">Kaydırma akışı (Fare tekerleği)</div>
     <div class="sgrid">${Object.entries(SCROLL_PRESETS).map(([k,p])=>
       `<button class="sbtn ${k===SCROLL_CFG.mode?'active':''}" onclick="setScrollMode('${k}')">${p.name}<small>${p.sub}</small></button>`
@@ -20924,8 +20950,8 @@ function closeOnboardModal(markDone=false){
   const inSetup=document.body.classList.contains('setup-mode');
   if(markDone || inSetup){
     saveObProfile();
-    try{ localStorage.setItem(OB_DONE_KEY,'1'); }catch(e){}
-    fetch('/api/ui_state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({onboarding_done:'1'})}).catch(()=>{});
+    try{ localStorage.setItem(OB_DONE_KEY,'1'); localStorage.setItem(V220_SETUP_KEY,'1'); }catch(e){}
+    fetch('/api/ui_state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({onboarding_done:'1',v220_setup_seen:'1'})}).catch(()=>{});
   }
   $('#onboardModal')?.classList.remove('show');
   if(inSetup){
@@ -21029,6 +21055,53 @@ async function triggerOnboardingAuth(){
 function setObName(v){
   _obProfile.name=String(v||'').trim().slice(0,40);
   saveObProfile();
+}
+
+function saveSettingsUserName(){
+  const inp=$('#spopUserNameInp');
+  if(!inp) return;
+  const nm=String(inp.value||'').trim().slice(0,40);
+  _obProfile.name=nm;
+  saveObProfile();
+  try{
+    document.querySelectorAll('.ai-hero-title').forEach(el=>{
+      el.textContent=nm?`Tekrar hoş geldin, ${nm}`:'Tekrar hoş geldin';
+    });
+  }catch(e){}
+  if(typeof toast==='function') toast(nm?`İsmin güncellendi: ${nm}`:'İsim temizlendi');
+}
+
+async function triggerOneClickClaudeInstall(){
+  try{
+    const r=await fetch('/api/system/install-claude',{method:'POST'});
+    if(!r.ok){
+      if(typeof toast==='function') toast('Güncel AgyDesk.exe gerekli (HTTP '+r.status+')');
+      return;
+    }
+    const d=await r.json();
+    if(d&&d.ok){
+      if(typeof toast==='function') toast('Claude Code kurulum terminali açıldı — Enter\'a basın');
+    }else{
+      if(typeof toast==='function') toast('Kurulum penceresi açılamadı: '+(d?.error||'Bilinmeyen hata'));
+    }
+  }catch(e){
+    if(typeof toast==='function') toast('Kurulum isteği başarısız');
+  }
+}
+
+async function triggerClaudeLogin(){
+  try{
+    const r=await fetch('/api/auth/claude-login',{method:'POST'});
+    const d=await r.json();
+    if(d&&d.ok){
+      if(typeof toast==='function') toast('Claude Code giriş terminali açıldı');
+      setTimeout(()=>refreshOnboardingStatus(),3500);
+    }else{
+      if(typeof toast==='function') toast('Giriş başlatılamadı: '+(d?.error||'Hata'));
+    }
+  }catch(e){
+    if(typeof toast==='function') toast('Giriş başlatılamadı');
+  }
 }
 
 function selectObRole(roleId){
@@ -21138,8 +21211,10 @@ function renderOnboardingModal(){
     : _obSimMode==='no-auth'
       ? {...live, agy_installed:true, agy_version:live.agy_version||'1.5.22', auth_needed:true}
       : live;
-  const cliOk=!!st.agy_installed;
-  const authOk=cliOk && !st.auth_needed;
+  const agyOk=!!st.agy_installed;
+  const claudeOk=!!st.claude_installed;
+  const cliOk=agyOk || claudeOk;
+  const authOk=(agyOk && !st.auth_needed) || (claudeOk && !st.claude_auth_needed);
   const nameGreet=_obProfile.name?`, ${_obEsc(_obProfile.name)}`:'';
   const stepNames=['Tanışalım','AI & Giriş','Görünüm','Hazırsın'];
 
@@ -21164,49 +21239,54 @@ function renderOnboardingModal(){
     const showStudentPromo=_obProfile.role==='student' && !_obProfile.hasGeminiPlan;
     bodyHtml=`
       <div class="ob-steps">
-        <div class="ob-step ${cliOk?'ok':'warn'}">
+        <div class="ob-step ${agyOk?'ok':(claudeOk?'':'warn')}">
           <div class="ob-step-top">
-            <div class="ob-step-name"><span class="ob-num">${cliOk?'✓':'1'}</span>Antigravity CLI (<code>agy</code>) Kurulumu</div>
-            <span class="ob-badge ${cliOk?'ok':'warn'}">${cliOk?('Kurulu'+(st.agy_version?' · v'+_obEsc(st.agy_version):'')):'Kurulum Gerekli'}</span>
+            <div class="ob-step-name"><span class="ob-num">${agyOk?'✓':'1A'}</span>Antigravity CLI (<code>agy</code>)</div>
+            <span class="ob-badge ${agyOk?'ok':'warn'}">${agyOk?('Kurulu'+(st.agy_version?' · v'+_obEsc(st.agy_version):'')):'Kurulu Değil'}</span>
           </div>
-          ${cliOk
-            ? `<p class="ob-step-desc">Harika! Bilgisayarında <code>agy</code> bulundu. AI sohbeti ve belge analizi için motor hazır.</p>`
-            : `<p class="ob-step-desc">Kopyala-yapıştır yok. Butona basınca PowerShell komut hazır şekilde açılır — sana sadece <b>Enter</b>'a basmak kalır. Bitince <b>Tekrar Kontrol Et</b>'e tıkla.</p>
+          ${agyOk
+            ? `<p class="ob-step-desc">Bilgisayarında <code>agy</code> bulundu. ${st.auth_needed?'Google oturumu bekleniyor.':'Oturum hazır!'}</p>
+               ${st.auth_needed?`<div class="ob-actions"><button type="button" class="ob-btn pri" onclick="triggerOnboardingAuth()">🔑 Google ile Giriş Yap</button><button type="button" class="ob-btn" onclick="refreshOnboardingStatus()">🔄 Yenile</button></div>`:''}`
+            : `<p class="ob-step-desc">Google AI / Antigravity kullanacaksan tek tıkla kur. Claude Code CLI kullanacaksan 1B adımına geçebilirsin.</p>
                <div class="ob-actions">
-                 <button type="button" class="ob-btn pri" onclick="triggerOneClickAgyInstall()">⚡ Terminali Aç (Sadece Enter'a Bas)</button>
+                 <button type="button" class="ob-btn pri" onclick="triggerOneClickAgyInstall()">⚡ agy Kur (Enter'a Bas)</button>
                  <button type="button" class="ob-btn" onclick="refreshOnboardingStatus()">🔄 Tekrar Kontrol Et</button>
                </div>
                <details class="ob-manual-cmd"><summary>Manuel komutu göster</summary><div class="ob-cmd-box"><code>${_obEsc(AGY_INSTALL_CMD)}</code><button type="button" class="ob-copy" onclick="copyAgyInstallCmd()">Kopyala</button></div></details>`
           }
         </div>
 
-        ${showStudentPromo?`
+        <div class="ob-step ${claudeOk&&!st.claude_auth_needed?'ok':(claudeOk?'warn':'')}">
+          <div class="ob-step-top">
+            <div class="ob-step-name"><span class="ob-num">${claudeOk?'✓':'1B'}</span>Claude Code CLI (<code>claude</code>)</div>
+            <span class="ob-badge ${claudeOk?(st.claude_auth_needed?'warn':'ok'):'mut'}">${claudeOk?(st.claude_auth_needed?'Giriş Bekleniyor':'Hazır'+(st.claude_version?' · '+_obEsc(st.claude_version):'')):'İsteğe Bağlı'}</span>
+          </div>
+          ${claudeOk
+            ? `<p class="ob-step-desc">Bilgisayarında <code>claude</code> bulundu. ${st.claude_auth_needed?'Devam etmek için Claude hesabınla giriş yap.':'Claude Code motoru kullanıma hazır!'}</p>
+               <div class="ob-actions">
+                 ${st.claude_auth_needed?`<button type="button" class="ob-btn pri" onclick="triggerClaudeLogin()">🔑 Claude ile Giriş Yap</button>`:''}
+                 <button type="button" class="ob-btn" onclick="refreshOnboardingStatus()">🔄 Durumu Yenile</button>
+               </div>`
+            : `<p class="ob-step-desc">Claude Pro/Max veya Anthropic API kullanıyorsan tek tıkla kurabilirsin.</p>
+               <div class="ob-actions">
+                 <button type="button" class="ob-btn" onclick="triggerOneClickClaudeInstall()">⚡ claude Kur (Enter'a Bas)</button>
+                 <button type="button" class="ob-btn" onclick="refreshOnboardingStatus()">🔄 Tekrar Kontrol Et</button>
+               </div>`
+          }
+        </div>
+
+        ${showStudentPromo&&!claudeOk?`
         <div class="ob-step student">
           <div class="ob-step-top">
             <div class="ob-step-name"><span class="ob-num">🎓</span>Google AI Öğrenci Planı Fırsatı</div>
             <span class="ob-badge warn">Üniversitelilere Özel</span>
           </div>
-          <p class="ob-step-desc">Mevcut bir Google AI / Gemini paketin yoksa üniversite öğrencisi doğrulamasıyla avantajlı <b>Google AI Öğrenci Planı</b>na geçebilir, AgyDesk'te çok daha yüksek limitlerle çalışabilirsin.</p>
+          <p class="ob-step-desc">Mevcut bir Google AI / Gemini paketin yoksa üniversite öğrencisi doğrulamasıyla avantajlı <b>Google AI Öğrenci Planı</b>na geçebilirsin.</p>
           <div class="ob-actions">
             <button type="button" class="ob-btn pri" onclick="openExternalUrl('${GEMINI_STUDENT_URL}')">🎓 Öğrenci Planına Bak</button>
             <button type="button" class="ob-btn" onclick="markObHasGeminiPlan()">Zaten Paketim Var</button>
           </div>
         </div>`:''}
-
-        <div class="ob-step ${authOk?'ok':(cliOk?'warn':'')}">
-          <div class="ob-step-top">
-            <div class="ob-step-name"><span class="ob-num">${authOk?'✓':'2'}</span>Google Hesabıyla Oturum Aç</div>
-            <span class="ob-badge ${authOk?'ok':(cliOk?'warn':'mut')}">${authOk?'Bağlı':(cliOk?'Giriş Bekleniyor':'Önce Adım 1')}</span>
-          </div>
-          ${authOk
-            ? `<p class="ob-step-desc">Oturum profilin hazır. Sağ paneldeki <b>AI</b> sekmesinden hemen soru sorabilirsin.</p>`
-            : `<p class="ob-step-desc">API anahtarı gerekmez. Butona basınca tarayıcıda Google giriş ekranı açılır, onaylayınca AgyDesk otomatik bağlanır.</p>
-               <div class="ob-actions">
-                 <button type="button" class="ob-btn ${cliOk?'pri':''}" ${cliOk?'':'disabled'} onclick="triggerOnboardingAuth()">🔑 Tarayıcıda Google ile Giriş Yap</button>
-                 <button type="button" class="ob-btn" onclick="refreshOnboardingStatus()">🔄 Durumu Yenile</button>
-               </div>`
-          }
-        </div>
       </div>`;
   } else if(_obStep===2){
     const curScale=typeof curTz==='number'?curTz:1;
@@ -21312,10 +21392,80 @@ async function openOnboardingModal(simMode='live',startStep=0){
   renderOnboardingModal();
 }
 
+const V220_SETUP_KEY='agydesk_v220_setup_seen';
+function markV220SetupSeen(){
+  try{ localStorage.setItem(V220_SETUP_KEY,'1'); }catch(e){}
+  fetch('/api/ui_state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({v220_setup_seen:'1'})}).catch(()=>{});
+}
+function closeV220SetupModal(){
+  const inp=$('#v220NameInp');
+  if(inp){
+    const nm=String(inp.value||'').trim().slice(0,40);
+    _obProfile.name=nm;
+    saveObProfile();
+    try{
+      document.querySelectorAll('.ai-hero-title').forEach(el=>{
+        el.textContent=nm?`Tekrar hoş geldin, ${nm}`:'Tekrar hoş geldin';
+      });
+    }catch(e){}
+  }
+  markV220SetupSeen();
+  $('#onboardModal')?.classList.remove('show');
+}
+async function openV220UpdateSetupModal(refresh=true){
+  if(refresh) await refreshOnboardingStatus();
+  const box=$('#onboardModalBox');
+  if(!box) return;
+  _obModalMode='v220_update';
+  const st=_obStatus||{};
+  const claudeOk=!!st.claude_installed;
+  const authNeeded=!!st.claude_auth_needed;
+  box.innerHTML=`
+    <div class="ob-head">
+      <div>
+        <h3 class="ob-title">✨ AgyDesk v2.2.0 Güncelleme Kontrolü</h3>
+        <p class="ob-sub">Claude Code CLI desteği ve kişisel profilin için hızlı kontrol</p>
+      </div>
+      <button class="ob-close" onclick="closeV220SetupModal()" title="Kapat">✕</button>
+    </div>
+    <div class="ob-steps">
+      <div class="ob-field">
+        <label for="v220NameInp">AgyPet ve karşılama ekranında nasıl hitap edelim? <small>İsteğe bağlı (Ayarlar'dan her zaman değiştirilebilir)</small></label>
+        <input id="v220NameInp" class="ob-input" type="text" maxlength="40" placeholder="Adın (ör. Ahmet)" value="${_obEsc(_obProfile?.name||'')}" oninput="setObName(this.value)">
+      </div>
+      <div class="ob-step ${claudeOk&&!authNeeded?'ok':(claudeOk?'warn':'')}">
+        <div class="ob-step-top">
+          <div class="ob-step-name"><span class="ob-num">${claudeOk?'✓':'⚡'}</span>Claude Code CLI (<code>claude</code>) Kontrolü</div>
+          <span class="ob-badge ${claudeOk?(authNeeded?'warn':'ok'):'mut'}">${claudeOk?(authNeeded?'Giriş Bekleniyor':'Hazır'+(st.claude_version?' · '+_obEsc(st.claude_version):'')):'Kurulu Değil'}</span>
+        </div>
+        ${claudeOk
+          ? `<p class="ob-step-desc">Bilgisayarında <code>claude</code> bulundu! ${authNeeded?'Kullanmaya başlamak için Claude hesabınla oturum aç.':'AgyDesk otomatik olarak Claude Code CLI ile çalışmaya hazır.'}</p>
+             <div class="ob-actions">
+               ${authNeeded?`<button type="button" class="ob-btn pri" onclick="triggerClaudeLogin()">🔑 Claude ile Giriş Yap</button>`:''}
+               <button type="button" class="ob-btn" onclick="openV220UpdateSetupModal(true)">🔄 Tekrar Kontrol Et</button>
+             </div>`
+          : `<p class="ob-step-desc">Artık AgyDesk'i <b>Claude Code CLI</b> ile de kullanabilirsin. Claude Pro/Max veya Anthropic API hesabın varsa aşağıdaki butonla kurulumu başlatabilirsin (istemiyorsan atlayabilirsin).</p>
+             <div class="ob-actions">
+               <button type="button" class="ob-btn pri" onclick="triggerOneClickClaudeInstall()">⚡ Claude Code Kur (Enter'a Bas)</button>
+               <button type="button" class="ob-btn" onclick="openV220UpdateSetupModal(true)">🔄 Tekrar Kontrol Et</button>
+             </div>
+             <details class="ob-manual-cmd"><summary>Manuel kurulum komutu</summary><div class="ob-cmd-box"><code>irm https://claude.ai/install.ps1 | iex</code></div></details>`
+        }
+      </div>
+    </div>
+    <div class="ob-foot">
+      <span class="ob-foot-note">Bu ekran yalnızca v2.2.0 güncellemesi için bir kez gösterilir.</span>
+      <div class="ob-actions">
+        <button type="button" class="ob-btn pri" onclick="closeV220SetupModal()">Kaydet ve Devam Et</button>
+      </div>
+    </div>`;
+  $('#onboardModal')?.classList.add('show');
+}
+
 function initOnboardingAndUpdates(){
   const bg=$('#onboardModal');
   if(bg){
-    bg.addEventListener('click',e=>{ if(e.target===bg && !document.body.classList.contains('setup-mode')) closeOnboardModal(_obModalMode==='onboard'); });
+    bg.addEventListener('click',e=>{ if(e.target===bg && !document.body.classList.contains('setup-mode')){ if(_obModalMode==='v220_update') closeV220SetupModal(); else closeOnboardModal(_obModalMode==='onboard'); } });
   }
   const qp=new URLSearchParams(location.search);
   const forceOb=qp.get('onboarding');
@@ -21329,14 +21479,30 @@ function initOnboardingAndUpdates(){
     setTimeout(async ()=>{
       let seen=false;
       try{ seen=localStorage.getItem(OB_DONE_KEY)==='1'; }catch(e){}
-      if(seen) return;
-      try{
-        const ui=await fetch('/api/ui_state').then(r=>r.ok?r.json():null);
-        if(ui && ui.onboarding_done==='1'){
-          try{ localStorage.setItem(OB_DONE_KEY,'1'); }catch(e){}
-          return;
+      if(!seen){
+        try{
+          const ui=await fetch('/api/ui_state').then(r=>r.ok?r.json():null);
+          if(ui && ui.onboarding_done==='1'){
+            seen=true;
+            try{ localStorage.setItem(OB_DONE_KEY,'1'); }catch(e){}
+          }
+        }catch(e){}
+      }
+      if(seen){
+        let v220Seen=false;
+        try{ v220Seen=localStorage.getItem(V220_SETUP_KEY)==='1'; }catch(e){}
+        if(!v220Seen){
+          try{
+            const ui=await fetch('/api/ui_state').then(r=>r.ok?r.json():null);
+            if(ui && ui.v220_setup_seen==='1'){
+              v220Seen=true;
+              try{ localStorage.setItem(V220_SETUP_KEY,'1'); }catch(e){}
+            }
+          }catch(e){}
         }
-      }catch(e){}
+        if(!v220Seen) await openV220UpdateSetupModal(true);
+        return;
+      }
       await refreshOnboardingStatus();
       _obStep=0;
       renderOnboardingModal();

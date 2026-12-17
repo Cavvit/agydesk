@@ -17,6 +17,7 @@ pub struct ProviderSpec {
 pub const PROVIDERS: &[ProviderSpec] = &[
     ProviderSpec { id: "claude-opus",     label: "Claude Opus 5.5",   limit: Some(40),  window_h: 5,  cloud: true },
     ProviderSpec { id: "claude-sonnet",   label: "Claude Sonnet 5.5", limit: Some(150), window_h: 5,  cloud: true },
+    ProviderSpec { id: "claude-haiku",    label: "Claude Haiku 4.5",  limit: Some(300), window_h: 5,  cloud: true },
     ProviderSpec { id: "gemini-argon",    label: "Gemini 4 Carbon",   limit: Some(100), window_h: 5,  cloud: true },
     ProviderSpec { id: "gemini-neon",     label: "Gemini 4 Neon",     limit: Some(300), window_h: 24, cloud: true },
     ProviderSpec { id: "gemini-hydrogen", label: "Gemini 4 Hydrogen", limit: Some(500), window_h: 24, cloud: true },
@@ -198,6 +199,39 @@ pub static AGY_BIN: Lazy<String> = Lazy::new(|| {
     "agy".to_string()
 });
 
+pub static CLAUDE_BIN: Lazy<String> = Lazy::new(|| {
+    if let Ok(b) = env::var("CLAUDE_BIN") {
+        if !b.trim().is_empty() {
+            return b;
+        }
+    }
+    if let Ok(up) = env::var("USERPROFILE") {
+        let home = Path::new(&up);
+        let candidates = [
+            home.join(r".local\bin\claude.exe"),
+            home.join(r"AppData\Roaming\npm\claude.cmd"),
+            home.join(r"AppData\Local\Programs\claude\claude.exe"),
+            home.join(r"AppData\Local\claude\claude.exe"),
+        ];
+        for c in candidates {
+            if c.exists() {
+                return c.to_string_lossy().to_string();
+            }
+        }
+    }
+    if let Ok(path_var) = env::var("PATH") {
+        for dir in env::split_paths(&path_var) {
+            for name in ["claude.exe", "claude.cmd", "claude.bat"] {
+                let p = dir.join(name);
+                if p.exists() {
+                    return p.to_string_lossy().to_string();
+                }
+            }
+        }
+    }
+    "claude".to_string()
+});
+
 pub static FALLBACK_THRESHOLD: Lazy<u32> = Lazy::new(|| {
     env::var("AIWS_FALLBACK_PCT")
         .ok()
@@ -207,6 +241,11 @@ pub static FALLBACK_THRESHOLD: Lazy<u32> = Lazy::new(|| {
 
 pub static OLLAMA_URL: Lazy<String> = Lazy::new(|| {
     env::var("OLLAMA_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".to_string())
+});
+
+/// llama.cpp `llama-server` (OpenAI-compatible) – used as local backend when running.
+pub static LLAMA_URL: Lazy<String> = Lazy::new(|| {
+    env::var("LLAMA_URL").unwrap_or_else(|_| "http://127.0.0.1:8081".to_string())
 });
 
 pub fn normalize_effort(effort: &str) -> &'static str {
@@ -306,6 +345,7 @@ pub fn model_for(provider: &str, effort: &str) -> String {
         "gemini-argon" | "gemini-carbon" => ("AGY_ARGON_MODEL", "gemini-4-carbon"),
         "claude-sonnet" => ("AGY_SONNET_MODEL", "claude-sonnet-5-5"),
         "claude-opus" => ("AGY_OPUS_MODEL", "claude-opus-5-5"),
+        "claude-haiku" => ("AGY_HAIKU_MODEL", "claude-haiku-4-5"),
         other => {
             if other.contains('-') && !other.is_empty() {
                 return format!("{}-{}", other, eff);
@@ -319,6 +359,15 @@ pub fn model_for(provider: &str, effort: &str) -> String {
         }
     }
     format!("{}-{}", base, eff)
+}
+
+/// Maps AgyDesk provider IDs to Claude Code CLI `--model` aliases (`opus`, `sonnet`, `haiku`).
+pub fn claude_model_for(provider: &str) -> &'static str {
+    match provider {
+        "claude-opus" => "opus",
+        "claude-sonnet" | "gemini-neon" | "gemini-argon" | "gemini-carbon" => "sonnet",
+        _ => "haiku",
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -588,7 +637,7 @@ pub fn resolve_provider_choice(id: &str, restricted: bool) -> Option<(String, St
         }
     }
     let allowed = match id {
-        "gemini-hydrogen" | "gemini-neon" => true,
+        "gemini-hydrogen" | "gemini-neon" | "claude-haiku" => true,
         "gemini-argon" | "gemini-carbon" | "claude-sonnet" | "claude-opus" => !restricted,
         _ => false,
     };

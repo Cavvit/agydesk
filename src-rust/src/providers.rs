@@ -1,7 +1,7 @@
 use crate::config::{
-    effective_effort, is_restricted_session, is_study_session, model_for, provider_spec,
-    resolve_live_model, AGY_BIN, CLI_WORKSPACE, DRIVE_DIR, OLLAMA_URL, PERSONAL_DIRS, VAULT_DIR,
-    WORKSPACE,
+    claude_model_for, effective_effort, is_restricted_session, is_study_session, model_for,
+    provider_spec, resolve_live_model, AGY_BIN, CLAUDE_BIN, CLI_WORKSPACE, DRIVE_DIR,
+    LLAMA_URL, OLLAMA_URL, PERSONAL_DIRS, VAULT_DIR, WORKSPACE,
 };
 use crate::router::CLOUD_CHAIN;
 use crate::store;
@@ -175,7 +175,48 @@ pub fn agy_available() -> bool {
     Path::new(bin).exists() || bin == "agy"
 }
 
+pub fn agy_installed_exact() -> bool {
+    Path::new(&*AGY_BIN).is_file()
+}
+
+pub fn claude_available() -> bool {
+    let bin = &*CLAUDE_BIN;
+    if Path::new(bin).is_file() {
+        return true;
+    }
+    if bin == "claude" {
+        if let Ok(out) = Command::new("where.exe")
+            .arg("claude")
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            return out.status.success();
+        }
+    }
+    false
+}
+
+pub async fn llama_alive() -> bool {
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(Duration::from_millis(900))
+        .build()
+    else {
+        return false;
+    };
+    client
+        .get(format!("{}/health", &*LLAMA_URL))
+        .send()
+        .await
+        .map(|r| r.status().is_success())
+        .unwrap_or(false)
+}
+
+/// True when any local backend (llama-server or Ollama) is reachable.
 pub async fn ollama_alive() -> bool {
+    llama_alive().await || ollama_alive_ollama().await
+}
+
+async fn ollama_alive_ollama() -> bool {
     let Ok(client) = reqwest::Client::builder()
         .timeout(Duration::from_millis(900))
         .build()
@@ -386,7 +427,42 @@ fn encode_base64(input: &[u8]) -> String {
     out
 }
 
+async fn llama_complete(prompt: &str) -> Option<(String, i64)> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(180))
+        .build()
+        .ok()?;
+    let body = json!({
+        "messages": [{"role": "user", "content": format!("/no_think {}", prompt)}],
+        "stream": false
+    });
+    let resp = client
+        .post(format!("{}/v1/chat/completions", &*LLAMA_URL))
+        .json(&body)
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let j = resp.json::<Value>().await.ok()?;
+    let text = j["choices"][0]["message"]["content"].as_str()?.to_string();
+    // Strip empty/leftover <think> block if the model emits one.
+    let text = match (text.find("<think>"), text.find("</think>")) {
+        (Some(a), Some(b)) if b > a => format!("{}{}", &text[..a], &text[b + 8..]).trim().to_string(),
+        _ => text,
+    };
+    let tokens = j["usage"]["completion_tokens"].as_i64().unwrap_or(0);
+    Some((text, tokens))
+}
+
 async fn local_complete(prompt: &str, image_paths: &[PathBuf]) -> (String, i64, bool, Option<String>) {
+    // llama-server is text-only here; images still go to Ollama when present.
+    if image_paths.is_empty() && llama_alive().await {
+        if let Some((text, tokens)) = llama_complete(prompt).await {
+            return (text, tokens, true, None);
+        }
+    }
     let Ok(client) = reqwest::Client::builder()
         .timeout(Duration::from_secs(120))
         .build()
@@ -1595,6 +1671,264 @@ where
     res
 }
 
+enum ClaudeStreamEvent {
+    SessionId(String),
+    Delta(String),
+    Step(String),
+    Result {
+        text: String,
+        tokens: i64,
+        session_id: Option<String>,
+        is_error: bool,
+    },
+}
+
+fn parse_claude_stream_line(line: &str) -> Option<ClaudeStreamEvent> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || !trimmed.starts_with('{') {
+        return None;
+    }
+    let v: Value = serde_json::from_str(trimmed).ok()?;
+    let typ = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
+    match typ {
+        "system" => {
+            let sid = v.get("session_id").and_then(|s| s.as_str())?;
+            Some(ClaudeStreamEvent::SessionId(sid.to_string()))
+        }
+        "stream_event" => {
+            let ev = v.get("event")?;
+            if ev.get("type").and_then(|t| t.as_str()) == Some("content_block_delta") {
+                let delta = ev.get("delta")?;
+                if delta.get("type").and_then(|t| t.as_str()) == Some("text_delta") {
+                    if let Some(txt) = delta.get("text").and_then(|t| t.as_str()) {
+                        if !txt.is_empty() {
+                            return Some(ClaudeStreamEvent::Delta(txt.to_string()));
+                        }
+                    }
+                }
+            }
+            None
+        }
+        "assistant" => {
+            let content = v.get("message")?.get("content")?.as_array()?;
+            for item in content {
+                if item.get("type").and_then(|t| t.as_str()) == Some("tool_use") {
+                    let name = item.get("name").and_then(|n| n.as_str()).unwrap_or("tool");
+                    return Some(ClaudeStreamEvent::Step(format!("🔧 {} çalışıyor…", name)));
+                }
+            }
+            None
+        }
+        "result" => {
+            let text = v
+                .get("result")
+                .and_then(|r| r.as_str())
+                .unwrap_or("")
+                .to_string();
+            let is_error = v.get("is_error").and_then(|b| b.as_bool()).unwrap_or(false);
+            let session_id = v
+                .get("session_id")
+                .and_then(|s| s.as_str())
+                .map(|s| s.to_string());
+            let usage = v.get("usage");
+            let in_tok = usage
+                .and_then(|u| u.get("input_tokens"))
+                .and_then(|n| n.as_i64())
+                .unwrap_or(0);
+            let out_tok = usage
+                .and_then(|u| u.get("output_tokens"))
+                .and_then(|n| n.as_i64())
+                .unwrap_or(0);
+            Some(ClaudeStreamEvent::Result {
+                text,
+                tokens: in_tok + out_tok,
+                session_id,
+                is_error,
+            })
+        }
+        _ => None,
+    }
+}
+
+fn run_claude_sync<F, FD>(
+    session: &str,
+    provider: &str,
+    prompt: &str,
+    image_paths: &[PathBuf],
+    mode: &str,
+    conv_id: Option<&str>,
+    on_step: &F,
+    on_delta: &FD,
+) -> Result<(String, i64, bool, Option<String>), String>
+where
+    F: Fn(String) + Send + Sync + Clone + 'static,
+    FD: Fn(String) + Send + Sync,
+{
+    let restricted = is_restricted_session(session);
+    let cwd = resolve_session_work_dir(session, restricted);
+    let claude_model = claude_model_for(provider);
+
+    let mut full_prompt = String::new();
+    if !image_paths.is_empty() {
+        full_prompt.push_str("Ekli görsel dosyalarını Read aracıyla incele:\n");
+        for p in image_paths {
+            full_prompt.push_str(&format!("- {}\n", p.to_string_lossy()));
+        }
+        full_prompt.push('\n');
+    }
+    full_prompt.push_str(prompt);
+
+    let mut cmd = Command::new(&*CLAUDE_BIN);
+    cmd.current_dir(&cwd)
+        .args([
+            "-p",
+            &full_prompt,
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--model",
+            claude_model,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW);
+
+    if let Some(cid) = conv_id {
+        if let Some(uuid) = cid.strip_prefix("claude:") {
+            if !uuid.trim().is_empty() {
+                cmd.args(["--resume", uuid.trim()]);
+            }
+        }
+    }
+
+    if restricted {
+        cmd.args([
+            "--permission-mode",
+            if mode == "ask" { "plan" } else { "acceptEdits" },
+            "--allowedTools",
+            "Read,Glob,Grep,Edit,Write",
+            "--disallowedTools",
+            "Bash,WebFetch,WebSearch",
+            "--add-dir",
+            &VAULT_DIR.to_string_lossy(),
+        ]);
+        if let Some(drv) = DRIVE_DIR.as_ref() {
+            cmd.args(["--add-dir", &drv.to_string_lossy()]);
+        }
+    } else if mode == "ask" {
+        cmd.args(["--permission-mode", "plan"]);
+    } else {
+        cmd.args(["--permission-mode", "bypassPermissions"]);
+    }
+
+    on_step(format!("🤖 Claude Code ({}) başlatılıyor…", claude_model));
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Claude Code CLI başlatılamadı: {}", e))?;
+    let pid = child.id();
+    if let Ok(mut pm) = PROCS.lock() {
+        pm.insert(session.to_string(), pid);
+    }
+
+    let stderr_lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    if let Some(err_pipe) = child.stderr.take() {
+        let err_buf = Arc::clone(&stderr_lines);
+        std::thread::spawn(move || {
+            let reader = BufReader::new(err_pipe);
+            for line in reader.lines().map_while(Result::ok) {
+                if let Ok(mut v) = err_buf.lock() {
+                    if v.len() < 40 {
+                        v.push(line);
+                    }
+                }
+            }
+        });
+    }
+
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Claude stdout alınamadı".to_string())?;
+    let reader = BufReader::new(stdout);
+
+    let mut streamed = String::new();
+    let mut final_result: Option<(String, i64, bool)> = None;
+    let mut captured_sid: Option<String> = None;
+
+    for line in reader.lines().map_while(Result::ok) {
+        if let Some(ev) = parse_claude_stream_line(&line) {
+            match ev {
+                ClaudeStreamEvent::SessionId(sid) => {
+                    captured_sid = Some(sid);
+                }
+                ClaudeStreamEvent::Delta(d) => {
+                    streamed.push_str(&d);
+                    on_delta(d);
+                }
+                ClaudeStreamEvent::Step(s) => {
+                    on_step(s);
+                }
+                ClaudeStreamEvent::Result {
+                    text,
+                    tokens,
+                    session_id,
+                    is_error,
+                } => {
+                    if session_id.is_some() {
+                        captured_sid = session_id;
+                    }
+                    final_result = Some((text, tokens, is_error));
+                }
+            }
+        }
+    }
+
+    let status = child.wait().map_err(|e| e.to_string())?;
+    if let Ok(mut pm) = PROCS.lock() {
+        if pm.get(session).copied() == Some(pid) {
+            pm.remove(session);
+        }
+    }
+
+    if let Some((res_text, tokens, is_error)) = final_result {
+        if is_error {
+            return Err(if res_text.trim().is_empty() {
+                "Claude Code CLI hata döndürdü".to_string()
+            } else {
+                res_text
+            });
+        }
+        let out_text = if !streamed.is_empty() {
+            streamed
+        } else {
+            res_text
+        };
+        let next_conv = captured_sid.map(|s| format!("claude:{}", s));
+        return Ok((out_text, tokens, true, next_conv));
+    }
+
+    if !streamed.is_empty() {
+        let next_conv = captured_sid.map(|s| format!("claude:{}", s));
+        return Ok((streamed, 0, true, next_conv));
+    }
+
+    let err_tail = stderr_lines
+        .lock()
+        .map(|v| v.join("\n"))
+        .unwrap_or_default();
+    if !status.success() {
+        return Err(if err_tail.trim().is_empty() {
+            format!("Claude Code CLI çıkış kodu: {:?}", status.code())
+        } else {
+            err_tail
+        });
+    }
+    Err("Claude Code CLI boş yanıt döndürdü".to_string())
+}
+
 pub async fn complete<FS, FD, FF>(
     mut provider: String,
     prompt: String,
@@ -1603,6 +1937,7 @@ pub async fn complete<FS, FD, FF>(
     mode: String,
     effort: String,
     conv_id: Option<String>,
+    cli_engine: String,
     on_step: FS,
     on_delta: FD,
     mut on_failover: FF,
@@ -1625,6 +1960,40 @@ where
         } else {
             return Ok(local_complete(&prompt, &image_paths).await);
         }
+    }
+
+    let use_claude = match cli_engine.trim().to_ascii_lowercase().as_str() {
+        "claude" => true,
+        "agy" => false,
+        _ => !agy_installed_exact() && claude_available(),
+    };
+
+    if use_claude {
+        if !claude_available() {
+            return Ok(mock_reply(&provider, &prompt, "claude CLI bulunamadı").await);
+        }
+        let sess_c = session.clone();
+        let prov_c = provider.clone();
+        let prompt_c = prompt.clone();
+        let imgs_c = image_paths.clone();
+        let mode_c = mode.clone();
+        let conv_c = conv_id.clone();
+        let step_cb = on_step.clone();
+        let delta_cb = on_delta.clone();
+        return tokio::task::spawn_blocking(move || {
+            run_claude_sync(
+                &sess_c,
+                &prov_c,
+                &prompt_c,
+                &imgs_c,
+                &mode_c,
+                conv_c.as_deref(),
+                &step_cb,
+                &delta_cb,
+            )
+        })
+        .await
+        .map_err(|e| e.to_string())?;
     }
 
     if !agy_available() {
@@ -1728,5 +2097,43 @@ mod tests {
         let hint = detect_auth_hint("Open your browser to sign in: https://accounts.google.com/o/oauth2/auth?foo=1");
         assert!(hint.as_deref().unwrap_or("").contains("https://accounts.google.com/o/oauth2/auth?foo=1"));
         assert!(detect_auth_hint("normal info line").is_none());
+    }
+
+    #[test]
+    fn claude_stream_json_parses_events() {
+        use super::{parse_claude_stream_line, ClaudeStreamEvent};
+
+        match parse_claude_stream_line(r#"{"type":"system","subtype":"init","session_id":"abc-123"}"#) {
+            Some(ClaudeStreamEvent::SessionId(s)) => assert_eq!(s, "abc-123"),
+            _ => panic!("expected SessionId"),
+        }
+        match parse_claude_stream_line(
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Merhaba"}}}"#,
+        ) {
+            Some(ClaudeStreamEvent::Delta(d)) => assert_eq!(d, "Merhaba"),
+            _ => panic!("expected Delta"),
+        }
+        match parse_claude_stream_line(
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read"}]}}"#,
+        ) {
+            Some(ClaudeStreamEvent::Step(s)) => assert!(s.contains("Read")),
+            _ => panic!("expected Step"),
+        }
+        match parse_claude_stream_line(
+            r#"{"type":"result","is_error":false,"result":"Tamam","session_id":"abc-123","usage":{"input_tokens":12,"output_tokens":8}}"#,
+        ) {
+            Some(ClaudeStreamEvent::Result {
+                text,
+                tokens,
+                session_id,
+                is_error,
+            }) => {
+                assert_eq!(text, "Tamam");
+                assert_eq!(tokens, 20);
+                assert_eq!(session_id.as_deref(), Some("abc-123"));
+                assert!(!is_error);
+            }
+            _ => panic!("expected Result"),
+        }
     }
 }

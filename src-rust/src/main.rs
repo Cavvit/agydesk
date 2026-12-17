@@ -573,12 +573,6 @@ fn hydrate_pet_state(ps: &mut PetState) {
             .and_then(|v| v.as_str())
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
-            .or_else(|| {
-                std::env::var("USERNAME")
-                    .ok()
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-            })
             .unwrap_or_default();
     }
     if ps.pet_sound.is_none() {
@@ -810,6 +804,12 @@ struct RunReq {
     avoid_scarce: bool,
     #[serde(default = "default_true")]
     memory_enabled: bool,
+    #[serde(default = "default_cli_engine")]
+    cli_engine: String,
+}
+
+fn default_cli_engine() -> String {
+    "auto".to_string()
 }
 
 fn default_true() -> bool {
@@ -1019,6 +1019,7 @@ async fn health_ep(State(st): State<AppState>) -> Json<Value> {
         "engine": "rust-native",
         "version": env!("CARGO_PKG_VERSION"),
         "agy": providers::agy_available(),
+        "claude": providers::claude_available(),
         "ollama": ollama,
         "git_checkpoints": checkpoints::available(&WORKSPACE),
         "vault": VAULT_DIR.to_string_lossy(),
@@ -1135,6 +1136,69 @@ fn detect_agy_live() -> (bool, String, String) {
     (true, bin_path.to_string_lossy().to_string(), ver)
 }
 
+fn detect_claude_live() -> (bool, String, String, bool) {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    let cfg_bin = &*config::CLAUDE_BIN;
+    if !cfg_bin.is_empty() && cfg_bin != "claude" {
+        candidates.push(PathBuf::from(cfg_bin));
+    }
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        let home = PathBuf::from(&profile);
+        candidates.push(home.join(".local").join("bin").join("claude.exe"));
+        candidates.push(home.join("AppData").join("Roaming").join("npm").join("claude.cmd"));
+        candidates.push(home.join("AppData").join("Local").join("Programs").join("claude").join("claude.exe"));
+    }
+    let mut found: Option<PathBuf> = candidates.into_iter().find(|p| p.is_file());
+    if found.is_none() {
+        #[cfg(target_os = "windows")]
+        {
+            let mut cmd = std::process::Command::new("where.exe");
+            cmd.arg("claude");
+            cmd.creation_flags(0x08000000);
+            if let Ok(out) = cmd.output() {
+                if out.status.success() {
+                    if let Some(first) = String::from_utf8_lossy(&out.stdout).lines().next() {
+                        let p = PathBuf::from(first.trim());
+                        if p.is_file() {
+                            found = Some(p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let Some(bin_path) = found else {
+        return (false, String::new(), String::new(), true);
+    };
+    let mut ver = String::new();
+    let mut cmd = std::process::Command::new(&bin_path);
+    cmd.arg("--version");
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x08000000);
+    if let Ok(out) = cmd.output() {
+        if out.status.success() {
+            ver = String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+        }
+    }
+    let has_auth = std::env::var("ANTHROPIC_API_KEY")
+        .map(|k| !k.trim().is_empty())
+        .unwrap_or(false)
+        || std::env::var("USERPROFILE")
+            .or_else(|_| std::env::var("HOME"))
+            .map(|h| {
+                let home = PathBuf::from(h);
+                home.join(".claude").join(".credentials.json").exists()
+                    || home.join(".claude.json").exists()
+            })
+            .unwrap_or(false);
+    (true, bin_path.to_string_lossy().to_string(), ver, !has_auth)
+}
+
 fn parse_semver_tuple(s: &str) -> (u32, u32, u32) {
     let cleaned = s.trim().trim_start_matches(['v', 'V']);
     let mut parts = cleaned
@@ -1152,6 +1216,10 @@ async fn system_setup_status_ep(State(st): State<AppState>) -> Json<Value> {
         tokio::task::spawn_blocking(detect_agy_live)
             .await
             .unwrap_or((false, String::new(), String::new()));
+    let (claude_installed, claude_path, claude_version, claude_auth_needed) =
+        tokio::task::spawn_blocking(detect_claude_live)
+            .await
+            .unwrap_or((false, String::new(), String::new(), true));
     let ollama = providers::ollama_alive().await;
     let has_cli_profile = std::env::var("USERPROFILE")
         .or_else(|_| std::env::var("HOME"))
@@ -1164,11 +1232,82 @@ async fn system_setup_status_ep(State(st): State<AppState>) -> Json<Value> {
         "agy_installed": agy_installed,
         "agy_path": agy_path,
         "agy_version": agy_version,
+        "claude_installed": claude_installed,
+        "claude_path": claude_path,
+        "claude_version": claude_version,
+        "claude_auth_needed": claude_auth_needed,
         "auth_needed": auth_needed,
         "auth_running": st.auth_running.load(Ordering::Relaxed),
         "ollama": ollama,
         "repo_url": format!("https://github.com/{}", GITHUB_REPO),
     }))
+}
+
+async fn system_install_claude_ep() -> Json<Value> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_CONSOLE: u32 = 0x00000010;
+        let script = concat!(
+            "$Host.UI.RawUI.WindowTitle = 'AgyDesk - Claude Code CLI Kurulumu'; ",
+            "Clear-Host; ",
+            "Write-Host '========================================================' -ForegroundColor Cyan; ",
+            "Write-Host '   AgyDesk - Claude Code CLI (claude) Kolay Kurulum' -ForegroundColor Cyan; ",
+            "Write-Host '========================================================' -ForegroundColor Cyan; ",
+            "Write-Host ''; ",
+            "Write-Host 'Hazir komut:' -ForegroundColor Gray; ",
+            "Write-Host '  > irm https://claude.ai/install.ps1 | iex' -ForegroundColor Yellow; ",
+            "Write-Host ''; ",
+            "Read-Host 'Kurulumu baslatmak icin sadece ENTER tusuna basin (iptal icin pencereyi kapatin)' | Out-Null; ",
+            "Write-Host ''; ",
+            "Write-Host 'Kurulum baslatiliyor...' -ForegroundColor Cyan; ",
+            "irm https://claude.ai/install.ps1 | iex; ",
+            "Write-Host ''; ",
+            "Write-Host 'Kurulum tamamlandi! Giris yapmak icin: claude auth login yazabilirsiniz.' -ForegroundColor Green"
+        );
+        let res = std::process::Command::new("powershell.exe")
+            .args(["-NoExit", "-ExecutionPolicy", "Bypass", "-Command", script])
+            .creation_flags(CREATE_NEW_CONSOLE)
+            .spawn();
+        match res {
+            Ok(_) => {
+                store::add_log("setup", "⚡ Claude Code CLI (claude) PowerShell kurulum penceresi açıldı", "ok");
+                return Json(json!({ "ok": true }));
+            }
+            Err(e) => {
+                return Json(json!({ "ok": false, "error": e.to_string() }));
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Json(json!({ "ok": false, "error": "Otomatik kurulum penceresi yalnızca Windows'ta desteklenir." }))
+    }
+}
+
+async fn auth_claude_login_ep() -> Json<Value> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_CONSOLE: u32 = 0x00000010;
+        let bin = config::CLAUDE_BIN.clone();
+        let script = format!(
+            "$Host.UI.RawUI.WindowTitle = 'AgyDesk - Claude Code Oturum Acma'; Write-Host 'Claude Code giris ekrani aciliyor...' -ForegroundColor Cyan; & '{}' auth login; Write-Host 'Giris tamamlandiysa bu pencereyi kapatip AgyDesk icinde Durumu Yenile butonuna basin.' -ForegroundColor Green",
+            bin.replace('\'', "''")
+        );
+        let res = std::process::Command::new("powershell.exe")
+            .args(["-NoExit", "-ExecutionPolicy", "Bypass", "-Command", &script])
+            .creation_flags(CREATE_NEW_CONSOLE)
+            .spawn();
+        match res {
+            Ok(_) => return Json(json!({ "ok": true })),
+            Err(e) => return Json(json!({ "ok": false, "error": e.to_string() })),
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Json(json!({ "ok": false, "error": "Yalnızca Windows'ta desteklenir." }))
+    }
 }
 
 async fn system_install_agy_ep() -> Json<Value> {
@@ -2574,6 +2713,7 @@ async fn run_job(st: AppState, r: RunReq, mut dec: router::Decision) {
         r.mode.clone(),
         resolved_effort.to_string(),
         conv_id,
+        r.cli_engine.clone(),
         on_step,
         on_delta,
         |new_p, why| {
@@ -2760,15 +2900,22 @@ async fn run_ep(State(st): State<AppState>, Json(r): Json<RunReq>) -> Response {
         st.emit("log", json!({}));
         return Json(json!({ "status": "approval", "risk": risk })).into_response();
     }
+    let use_claude_cli = match r.cli_engine.trim().to_ascii_lowercase().as_str() {
+        "claude" => true,
+        "agy" => false,
+        _ => !providers::agy_installed_exact() && providers::claude_available(),
+    };
     let dec = if let Some(fp) = r.force_provider.as_deref().filter(|s| !s.trim().is_empty()) {
         let restricted = config::is_restricted_session(&r.session);
-        if let Some((canon_id, label)) = config::resolve_provider_choice(fp, restricted) {
+        if let Some((canon_id, label)) = config::resolve_provider_choice(fp, restricted && !use_claude_cli) {
             router::Decision {
                 provider: canon_id.clone(),
                 label: label.clone(),
                 reason: format!("Kullanıcı {} modelini seçti", label),
                 fallback: canon_id == "local",
             }
+        } else if use_claude_cli {
+            router::route_for_claude(&r.session, &r.text, r.skill.as_deref(), store::used_pct)
         } else {
             router::route_for_session(
                 &r.session,
@@ -2778,6 +2925,8 @@ async fn run_ep(State(st): State<AppState>, Json(r): Json<RunReq>) -> Response {
                 store::used_pct,
             )
         }
+    } else if use_claude_cli {
+        router::route_for_claude(&r.session, &r.text, r.skill.as_deref(), store::used_pct)
     } else {
         if providers::agy_available() {
             tokio::spawn(async {
@@ -3215,6 +3364,7 @@ async fn compact_ep(State(st): State<AppState>, Json(r): Json<CompactReq>) -> Re
         "y".to_string(),
         "low".to_string(),
         conv_id,
+        "auto".to_string(),
         |_| {},
         |_| {},
         |new_p, why| {
@@ -7491,8 +7641,10 @@ fn build_router() -> Router {
         .route("/api/system/battery", get(system_battery_ep))
         .route("/api/system/setup-status", get(system_setup_status_ep))
         .route("/api/system/install-agy", post(system_install_agy_ep))
+        .route("/api/system/install-claude", post(system_install_claude_ep))
         .route("/api/system/update-check", get(system_update_check_ep))
         .route("/api/auth/login", post(auth_login_ep))
+        .route("/api/auth/claude-login", post(auth_claude_login_ep))
         .route("/api/ui_state", get(get_ui_state_ep).post(set_ui_state_ep))
         .route("/api/vault", get(get_vault_ep))
         .route("/api/vault/summary", get(get_vault_summary_ep))

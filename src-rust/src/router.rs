@@ -222,6 +222,58 @@ where
     }
 }
 
+/// Auto-routing specifically for Claude Code CLI (`claude`):
+/// general chat → Haiku, coding/math/deep study → Sonnet, critical architecture → Opus (unrestricted only).
+pub fn route_for_claude<F>(
+    session: &str,
+    text: &str,
+    skill: Option<&str>,
+    pct_of: F,
+) -> Decision
+where
+    F: Fn(&str) -> u32,
+{
+    let restricted = is_restricted_session(session);
+    let (prov, reason) = if let Some(s) = skill {
+        if OPUS_SKILLS.contains(&s) && !restricted {
+            ("claude-opus", format!("skill '{}' ağır akıl yürütme → Opus", s))
+        } else if OPUS_SKILLS.contains(&s) || SONNET_SKILLS.contains(&s) {
+            ("claude-sonnet", format!("skill '{}' → Sonnet", s))
+        } else {
+            ("claude-haiku", format!("skill '{}' → Haiku", s))
+        }
+    } else if HARD_RE.is_match(text) && !restricted {
+        ("claude-opus", "mimari/kritik analiz → Opus".to_string())
+    } else if MATH_RE.is_match(text)
+        || HARD_RE.is_match(text)
+        || ARGON_RE.is_match(text)
+        || CODE_RE.is_match(text)
+    {
+        ("claude-sonnet", "derin çalışma/kodlama → Sonnet".to_string())
+    } else {
+        ("claude-haiku", "genel sohbet → Haiku".to_string())
+    };
+
+    let spec = provider_spec(prov);
+    let threshold = *FALLBACK_THRESHOLD;
+    if pct_of(prov) >= threshold && prov != "claude-haiku" && pct_of("claude-haiku") < threshold {
+        let alt = provider_spec("claude-haiku");
+        return Decision {
+            provider: "claude-haiku".to_string(),
+            label: alt.label.to_string(),
+            reason: format!("{} kotası dolu → {}", spec.label, alt.label),
+            fallback: true,
+        };
+    }
+
+    Decision {
+        provider: prov.to_string(),
+        label: spec.label.to_string(),
+        reason,
+        fallback: false,
+    }
+}
+
 #[allow(dead_code)]
 pub fn route<F>(text: &str, skill: Option<&str>, has_images: bool, pct_of: F) -> Decision
 where
@@ -287,5 +339,20 @@ mod tests {
             if p.starts_with("gemini-") { 100 } else { 0 }
         }, Some("Claude Opus 5.5"));
         assert_eq!(d_full.provider, "local");
+    }
+
+    #[test]
+    fn claude_auto_routes_haiku_sonnet_opus() {
+        let chat = route_for_claude("side_ai", "merhaba nasılsın", None, |_| 0);
+        assert_eq!(chat.provider, "claude-haiku");
+
+        let study = route_for_claude("src_ai", "bu python kodunu düzelt", None, |_| 0);
+        assert_eq!(study.provider, "claude-sonnet");
+
+        let study_hard = route_for_claude("side_ai", "kritik mimari tasarım", None, |_| 0);
+        assert_eq!(study_hard.provider, "claude-sonnet");
+
+        let full_hard = route_for_claude("ai1", "kritik mimari tasarım", None, |_| 0);
+        assert_eq!(full_hard.provider, "claude-opus");
     }
 }
