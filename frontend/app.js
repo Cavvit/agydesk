@@ -13627,27 +13627,16 @@ const isLightTheme=()=>{
 };
 const gcalInk=k=>(isLightTheme()?k.solid:k.color);
 
-// Sabit Haftalık EEM Ders Programı (Pzt=1 .. Cum=5)
-const EEM_WEEKLY_SCHEDULE=[
-  {dow:1,start:'13:00',end:'14:00',title:'Egzersiz ve Beslenme (ÜSD)',kasa:'Universite_Secmeli_Beslenme',loc:'Çevrimiçi',desc:'Doç. Dr. Halil İbrahim CEYLAN · Online ÜSD'},
-  {dow:2,start:'12:00',end:'15:00',title:'Yüksek Gerilim Tekniği ve Tesisi (MEL407)',kasa:'Yuksek_Gerilim_Teknigi',loc:'D5',desc:'Doç. Dr. Muhammed Fatih ÇORAPSIZ'},
-  {dow:3,start:'09:00',end:'11:00',title:'Katıhal Elektroniği (MEL451)',kasa:'Katihal_Elektronigi',loc:'D11',desc:'Prof. Dr. Hasan EFEOĞLU'},
-  {dow:3,start:'14:00',end:'17:00',title:'Kontrol Sistemlerine Giriş (MEL303)',kasa:'Kontrol_Sistemlerine_Giris',loc:'D4',desc:'Dr. Öğr. Üyesi Kaan CAN'},
-  {dow:4,start:'08:00',end:'11:00',title:'Seçmeli Tasarım I (MUH107)',kasa:'Secmeli_Tasarim',loc:'Çevrimiçi',desc:'Doç. Dr. Muhammed Fatih ÇORAPSIZ'},
-  {dow:4,start:'12:00',end:'15:00',title:'Mikrodalga Tekniği (MEL401)',kasa:'Mikrodalga',loc:'D3',desc:'Doç. Dr. Gökhan ÖZTÜRK'},
-  {dow:5,start:'09:00',end:'12:00',title:'Diferansiyel Denklemler (FMT171-H)',kasa:'Difransiyel_Denklemler',loc:'OBS (Mühendislik)',desc:'Doç. Dr. Sıdıka Şule ŞENER KILIÇ'},
-  {dow:5,start:'10:00',end:'12:00',title:'İş Sağlığı ve Güvenliği I (ISG101-B)',kasa:'Is_Sagligi_ve_Guvenligi',loc:'Çevrimiçi',desc:'Doç. Dr. Yunus Emre BENKLİ (FMT171 ile çakışıyor)'}
-];
+// Haftalık Ders Programı (varsayılan boş; her kullanıcı kendi takvimini oluşturur)
+const EEM_WEEKLY_SCHEDULE=(function(){
+  try{
+    const raw=localStorage.getItem('agydesk_weekly_schedule');
+    if(raw){ const arr=JSON.parse(raw); if(Array.isArray(arr)) return arr; }
+  }catch(e){}
+  return [];
+})();
 
-const SEED_META_DEFAULTS={
-  3:{start:'19:00',end:'21:00',loc:'Çalışma Masası',desc:'Blok diyagram indirgeme, Mason kazanç formülü ve Routh-Hurwitz soru çözümü.'},
-  6:{start:'13:30',end:'16:00',loc:'Elektrik Makineleri Lab',desc:'3 fazlı transformatör bağlantı grupları (Dy11/Yy0), boşta ve kısa devre deney föyü.'},
-  9:{start:'15:00',end:'17:00',loc:'Proje Atölyesi',desc:'İHA itki sistemi, BLDC motor-ESC seçimi ve güç bütçesi ara raporu teslimi.'},
-  12:{start:'14:00',end:'16:00',loc:'D-204 / Kütüphane',desc:'Townsend & Streamer mekanizmaları, Paschen yasası ve kısmi deşarj (PD) not tekrarı.'},
-  18:{start:'10:00',end:'12:00',loc:'Amfi B-102',desc:'VİZE SINAVI: Transfer fonksiyonu, Routh-Hurwitz kararlılık kriteri, kararlı hal hatası ve köklerin yer eğrisi.'},
-  20:{start:'14:00',end:'16:00',loc:'Amfi A-201',desc:'VİZE SINAVI: Gazlarda/sıvılarda/katılarda delinme, küre elektrotlar, darbe gerilimi üreteçleri.'},
-  24:{start:'10:30',end:'12:00',loc:'EM Laboratuvarı',desc:'Tek fazlı ve 3 fazlı transformatör eşdeğer devre, fazör diyagramı ve verim/regülasyon sözlü sınavı.'}
-};
+const SEED_META_DEFAULTS={};
 
 const GCAL={
   view:localStorage.getItem('agydesk_gcal_view')||'month', // 'day' | 'week' | 'month' | 'agenda' | 'semester'
@@ -14773,7 +14762,7 @@ async function renderCal(m,fetchApi=true,opts={}){
           <div class="gcal-sec-hd"><span>TAKVİMLERİM (KATEGORİLER)</span></div>
           ${Object.values(GCAL_KINDS).map(k=>{
             const on=GCAL.kinds[k.id]!==false;
-            const cnt=k.id==='lecture'?EEM_WEEKLY_SCHEDULE.length+' ders/hf':calEvents.filter(e=>e.kind===k.id).length;
+            const cnt=(k.id==='lecture'&&EEM_WEEKLY_SCHEDULE.length)?EEM_WEEKLY_SCHEDULE.length+' ders/hf':calEvents.filter(e=>e.kind===k.id).length;
             return `<div class="gcal-flt ${on?'':'off'}" data-kind="${k.id}" onclick="gcalToggleKind('${k.id}')">
               <span class="chk" style="background:${k.color}">✓</span>
               <span style="flex:1">${k.icon} ${k.label}</span>
