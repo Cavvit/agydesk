@@ -9076,7 +9076,13 @@ function startEvents(){
         lastHealthData.auth_needed=true; renderHealthBar(lastHealthData);
         const sidAttr=escAttr(d.session);
         const locBtn=d.ollama_available?`<button class="hb" onclick="retryLastAi('${sidAttr}',true)">⚡ Yerel Ollama ile Yanıtla</button>`:'';
-        s.msgs.push({w:'a',authCard:true,h:`<div class="appr"><b>🔑 Google / agy Oturumu Gerekli</b><div>Tarayıcıdaki oturum açma tamamlanmadı veya süresi doldu:<br><code>${errEsc}</code></div><div class="ab" style="margin-top:8px;flex-wrap:wrap"><button class="btn" onclick="triggerAgyLogin()">🔑 Chrome'da Oturum Aç</button><button class="hb" onclick="retryLastAi('${sidAttr}',false)">↻ Tekrar Gönder</button>${locBtn}</div></div>`});
+        const isClaudeAuth=d.auth_provider==='claude';
+        const authTitle=isClaudeAuth?'🔑 Claude Code Oturumu Gerekli':'🔑 Google / agy Oturumu Gerekli';
+        const authSub=isClaudeAuth?'Claude Code oturumu açılmadı veya süresi doldu:':'Tarayıcıdaki oturum açma tamamlanmadı veya süresi doldu:';
+        const authBtn=isClaudeAuth
+          ?`<button class="btn" onclick="triggerClaudeLogin()">🔑 Claude ile Giriş Yap</button>`
+          :`<button class="btn" onclick="triggerAgyLogin()">🔑 Chrome'da Oturum Aç</button>`;
+        s.msgs.push({w:'a',authCard:true,h:`<div class="appr"><b>${authTitle}</b><div>${authSub}<br><code>${errEsc}</code></div><div class="ab" style="margin-top:8px;flex-wrap:wrap">${authBtn}<button class="hb" onclick="retryLastAi('${sidAttr}',false)">↻ Tekrar Gönder</button>${locBtn}</div></div>`});
       }else{
         s.msgs.push({w:'a',ts:nowMsgTs(),h:'⚠ Sağlayıcı hatası: '+errEsc});
       }
@@ -20989,10 +20995,30 @@ function openUpdateModal(customInfo=null){
           <button class="ob-btn" onclick="snoozeUpdate(3)">3 Gün Sonra Hatırlat</button>
           <button class="ob-btn" onclick="dismissUpdate('${_obEsc(info.latest)}')">Bu Sürümü Atla</button>
         `}
-        <button class="ob-btn pri" onclick="openExternalUrl('${_obEsc(info.html_url||'https://github.com/Cavvit/agydesk/releases')}')">⬇ GitHub'dan İndir</button>
+        <button class="ob-btn" onclick="openExternalUrl('${_obEsc(info.html_url||'https://github.com/Cavvit/agydesk/releases')}')">GitHub'da Gör</button>
+        ${info.simulated?'':`<button class="ob-btn pri" id="updSelfBtn" onclick="triggerSelfUpdate(this)">⚡ Şimdi Güncelle ve Yeniden Başlat</button>`}
       </div>
     </div>`;
   $('#onboardModal')?.classList.add('show');
+}
+
+async function triggerSelfUpdate(btn){
+  if(btn){ btn.disabled=true; btn.textContent='⬇ İndiriliyor ve kuruluyor…'; }
+  if(typeof toast==='function') toast('Güncelleme indiriliyor, lütfen bekleyin…');
+  try{
+    const r=await fetch('/api/system/self-update',{method:'POST'});
+    const d=await r.json();
+    if(d&&d.ok){
+      if(btn) btn.textContent='🔄 Yeniden başlatılıyor…';
+      if(typeof toast==='function') toast(`AgyDesk v${d.version||''} kuruldu, yeniden başlatılıyor…`);
+    }else{
+      if(btn){ btn.disabled=false; btn.textContent='⚡ Şimdi Güncelle ve Yeniden Başlat'; }
+      if(typeof toast==='function') toast('Güncelleme hatası: '+(d?.error||'Bilinmeyen hata'));
+    }
+  }catch(e){
+    if(btn){ btn.disabled=false; btn.textContent='⚡ Şimdi Güncelle ve Yeniden Başlat'; }
+    if(typeof toast==='function') toast('Güncelleme başlatılamadı');
+  }
 }
 
 function snoozeUpdate(days=3){
@@ -21475,7 +21501,7 @@ function initOnboardingAndUpdates(){
     refreshOnboardingStatus().then(()=>{ if(document.body.classList.contains('setup-mode')) renderOnboardingModal(); });
   } else if(forceOb){
     setTimeout(()=>openOnboardingModal(forceOb==='1'?'live':forceOb,0),400);
-  } else if(!window.ipc){
+  } else {
     setTimeout(async ()=>{
       let seen=false;
       try{ seen=localStorage.getItem(OB_DONE_KEY)==='1'; }catch(e){}
@@ -21488,7 +21514,7 @@ function initOnboardingAndUpdates(){
           }
         }catch(e){}
       }
-      if(seen){
+      if(seen || window.ipc){
         let v220Seen=false;
         try{ v220Seen=localStorage.getItem(V220_SETUP_KEY)==='1'; }catch(e){}
         if(!v220Seen){

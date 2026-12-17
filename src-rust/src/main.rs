@@ -1352,6 +1352,25 @@ async fn system_install_agy_ep() -> Json<Value> {
     }
 }
 
+fn extract_zip_asset_from_release(body: &Value) -> Option<(String, u64)> {
+    let assets = body.get("assets")?.as_array()?;
+    for a in assets {
+        let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let url = a
+            .get("browser_download_url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let size = a.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+        if name.to_ascii_lowercase().ends_with(".zip")
+            && (url.starts_with("https://github.com/")
+                || url.starts_with("https://objects.githubusercontent.com/"))
+        {
+            return Some((url.to_string(), size));
+        }
+    }
+    None
+}
+
 async fn system_update_check_ep() -> Json<Value> {
     let url = format!("https://api.github.com/repos/{}/releases/latest", GITHUB_REPO);
     let client = match reqwest::Client::builder()
@@ -1388,6 +1407,9 @@ async fn system_update_check_ep() -> Json<Value> {
             let tag = body.get("tag_name").and_then(|v| v.as_str()).unwrap_or("").trim();
             let latest = tag.trim_start_matches(['v', 'V']);
             let has_update = !latest.is_empty() && parse_semver_tuple(latest) > parse_semver_tuple(APP_VERSION);
+            let (zip_url, zip_size) = extract_zip_asset_from_release(&body)
+                .map(|(u, s)| (Some(u), s))
+                .unwrap_or((None, 0));
             Json(json!({
                 "ok": true,
                 "current": APP_VERSION,
@@ -1398,6 +1420,8 @@ async fn system_update_check_ep() -> Json<Value> {
                 "notes": body.get("body").and_then(|v| v.as_str()).unwrap_or(""),
                 "html_url": body.get("html_url").and_then(|v| v.as_str()).unwrap_or(&format!("https://github.com/{}/releases", GITHUB_REPO)),
                 "published_at": body.get("published_at").and_then(|v| v.as_str()).unwrap_or(""),
+                "zip_url": zip_url,
+                "zip_size": zip_size,
             }))
         }
         Ok(r) => Json(json!({
@@ -1413,6 +1437,165 @@ async fn system_update_check_ep() -> Json<Value> {
             "has_update": false,
             "error": e.to_string(),
         })),
+    }
+}
+
+async fn system_self_update_ep() -> Json<Value> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        return Json(json!({ "ok": false, "error": "Otomatik güncelleme yalnızca Windows'ta desteklenir." }));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+        let url = format!("https://api.github.com/repos/{}/releases/latest", GITHUB_REPO);
+        let client = match reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(120))
+            .build()
+        {
+            Ok(c) => c,
+            Err(e) => return Json(json!({ "ok": false, "error": e.to_string() })),
+        };
+        let resp = match client
+            .get(&url)
+            .header("User-Agent", format!("AgyDesk/{}", APP_VERSION))
+            .header("Accept", "application/vnd.github+json")
+            .send()
+            .await
+        {
+            Ok(r) if r.status().is_success() => r,
+            Ok(r) => {
+                return Json(json!({ "ok": false, "error": format!("GitHub HTTP {}", r.status().as_u16()) }));
+            }
+            Err(e) => return Json(json!({ "ok": false, "error": e.to_string() })),
+        };
+        let body: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+        let tag = body.get("tag_name").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let latest = tag.trim_start_matches(['v', 'V']);
+        let Some((zip_url, _)) = extract_zip_asset_from_release(&body) else {
+            return Json(json!({ "ok": false, "error": "Release içinde Windows zip paketi bulunamadı." }));
+        };
+
+        let zip_resp = match client
+            .get(&zip_url)
+            .header("User-Agent", format!("AgyDesk/{}", APP_VERSION))
+            .send()
+            .await
+        {
+            Ok(r) if r.status().is_success() => r,
+            Ok(r) => {
+                return Json(json!({ "ok": false, "error": format!("Zip indirilemedi (HTTP {})", r.status().as_u16()) }));
+            }
+            Err(e) => return Json(json!({ "ok": false, "error": format!("İndirme hatası: {}", e) })),
+        };
+        let bytes = match zip_resp.bytes().await {
+            Ok(b) if !b.is_empty() => b,
+            Ok(_) => return Json(json!({ "ok": false, "error": "İndirilen güncelleme paketi boş." })),
+            Err(e) => return Json(json!({ "ok": false, "error": e.to_string() })),
+        };
+
+        let tmp = std::env::temp_dir();
+        let safe_ver = if latest.is_empty() { "latest" } else { latest }
+            .replace(|c: char| !c.is_ascii_alphanumeric() && c != '.', "_");
+        let zip_path = tmp.join(format!("agydesk_upd_{}.zip", safe_ver));
+        let stage_dir = tmp.join(format!("agydesk_upd_{}", safe_ver));
+        if let Err(e) = std::fs::write(&zip_path, &bytes) {
+            return Json(json!({ "ok": false, "error": format!("Geçici zip yazılamadı: {}", e) }));
+        }
+        let _ = std::fs::remove_dir_all(&stage_dir);
+
+        let zip_s = zip_path.to_string_lossy().to_string();
+        let stage_s = stage_dir.to_string_lossy().to_string();
+        let expand = tokio::task::spawn_blocking(move || {
+            std::process::Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-Command",
+                    &format!(
+                        "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+                        zip_s.replace('\'', "''"),
+                        stage_s.replace('\'', "''")
+                    ),
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+        })
+        .await;
+
+        match expand {
+            Ok(Ok(out)) if out.status.success() => {}
+            Ok(Ok(out)) => {
+                let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                return Json(json!({ "ok": false, "error": format!("Zip açılamadı: {}", msg) }));
+            }
+            Ok(Err(e)) => return Json(json!({ "ok": false, "error": e.to_string() })),
+            Err(e) => return Json(json!({ "ok": false, "error": e.to_string() })),
+        }
+
+        if !stage_dir.join("AgyDesk.exe").is_file() {
+            return Json(json!({ "ok": false, "error": "Güncelleme paketinde AgyDesk.exe bulunamadı." }));
+        }
+
+        let pid = std::process::id();
+        let root_dir = ROOT.to_string_lossy().to_string();
+        let exe_path = ROOT.join("AgyDesk.exe").to_string_lossy().to_string();
+        let ps1_path = tmp.join("agydesk_apply_upd.ps1");
+        let ps1_body = format!(
+            "$pidToWait = {pid}\n\
+             $stage = '{stage}'\n\
+             $dest = '{dest}'\n\
+             $zipFile = '{zip}'\n\
+             $exe = '{exe}'\n\
+             for ($i = 0; $i -lt 40; $i++) {{\n\
+               if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) {{ break }}\n\
+               Start-Sleep -Milliseconds 250\n\
+             }}\n\
+             if (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue) {{\n\
+               Stop-Process -Id $pidToWait -Force -ErrorAction SilentlyContinue\n\
+               Start-Sleep -Milliseconds 300\n\
+             }}\n\
+             Copy-Item -Path (Join-Path $stage '*') -Destination $dest -Recurse -Force\n\
+             Start-Process -FilePath $exe -WorkingDirectory $dest\n\
+             Remove-Item -LiteralPath $zipFile -Force -ErrorAction SilentlyContinue\n\
+             Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue\n\
+             Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\n",
+            pid = pid,
+            stage = stage_dir.to_string_lossy().replace('\'', "''"),
+            dest = root_dir.replace('\'', "''"),
+            zip = zip_path.to_string_lossy().replace('\'', "''"),
+            exe = exe_path.replace('\'', "''"),
+        );
+        if let Err(e) = std::fs::write(&ps1_path, ps1_body) {
+            return Json(json!({ "ok": false, "error": format!("Güncelleme betiği yazılamadı: {}", e) }));
+        }
+
+        let spawn_res = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-File",
+                &ps1_path.to_string_lossy(),
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+        if let Err(e) = spawn_res {
+            return Json(json!({ "ok": false, "error": format!("Güncelleyici başlatılamadı: {}", e) }));
+        }
+
+        store::add_log("setup", &format!("🔄 AgyDesk v{} güncellemesi uygulanıyor…", latest), "ok");
+        tokio::spawn(async {
+            tokio::time::sleep(std::time::Duration::from_millis(450)).await;
+            providers::kill_all_procs();
+            std::process::exit(0);
+        });
+        Json(json!({ "ok": true, "version": latest }))
     }
 }
 
@@ -2846,6 +3029,16 @@ async fn run_job(st: AppState, r: RunReq, mut dec: router::Decision) {
                     "session": sess,
                     "error": e,
                     "code": if auth_req { "auth_required" } else { "provider_error" },
+                    "auth_provider": if r.cli_engine.eq_ignore_ascii_case("claude")
+                        || (!r.cli_engine.eq_ignore_ascii_case("agy")
+                            && !providers::agy_installed_exact()
+                            && providers::claude_available())
+                        || e.contains("/login")
+                    {
+                        "claude"
+                    } else {
+                        "agy"
+                    },
                     "ollama_available": ollama_ok,
                     "quota": cached_quota
                 }),
@@ -7643,6 +7836,7 @@ fn build_router() -> Router {
         .route("/api/system/install-agy", post(system_install_agy_ep))
         .route("/api/system/install-claude", post(system_install_claude_ep))
         .route("/api/system/update-check", get(system_update_check_ep))
+        .route("/api/system/self-update", post(system_self_update_ep))
         .route("/api/auth/login", post(auth_login_ep))
         .route("/api/auth/claude-login", post(auth_claude_login_ep))
         .route("/api/ui_state", get(get_ui_state_ep).post(set_ui_state_ep))
