@@ -161,6 +161,20 @@ fn is_allowed_browser_mcp_schema(target_norm: &str) -> bool {
         && !low.contains("..")
 }
 
+fn is_allowed_gemini_brain_image(target_norm: &str) -> bool {
+    let low = target_norm.replace('/', "\\").to_ascii_lowercase();
+    if low.contains("..") {
+        return false;
+    }
+    let in_brain = low.contains(r"\.gemini\antigravity-cli\brain\")
+        || low.contains(r"\.gemini\antigravity\brain\");
+    if !in_brain {
+        return false;
+    }
+    const IMAGE_EXTS: &[&str] = &[".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg"];
+    IMAGE_EXTS.iter().any(|ext| low.ends_with(ext))
+}
+
 fn match_personal_dir(target_norm: &str, policy: &GuardPolicy) -> Option<(String, String)> {
     for (key, label, dir) in &policy.personal_dirs {
         if is_under(target_norm, dir) {
@@ -437,6 +451,9 @@ pub fn evaluate_hook_decision(payload: &Value, scope: &str, policy: &GuardPolicy
         };
         let norm = normalize_win(Path::new(&pstr), &cwd);
         if allow_personal && is_allowed_browser_mcp_schema(&norm) {
+            return GuardDecision::Allow;
+        }
+        if matches!(name, "read_file" | "view_file") && is_allowed_gemini_brain_image(&norm) {
             return GuardDecision::Allow;
         }
         if touches_forbidden_dir(&norm, policy) {
@@ -836,7 +853,10 @@ fn validate_file_op_paths(
 ) -> Option<(PathBuf, PathBuf, Option<(String, String)>)> {
     let src_norm = normalize_win(Path::new(src_raw), cwd);
     let dst_norm = normalize_win(Path::new(dst_raw), cwd);
-    if touches_forbidden_dir(&src_norm, policy) || touches_forbidden_dir(&dst_norm, policy) {
+    let src_brain_image = mode == "--copy" && is_allowed_gemini_brain_image(&src_norm);
+    if (!src_brain_image && touches_forbidden_dir(&src_norm, policy))
+        || touches_forbidden_dir(&dst_norm, policy)
+    {
         return None;
     }
     // Reject copying/moving/syncing a directory into itself
@@ -861,7 +881,8 @@ fn validate_file_op_paths(
 
     // `--move` modifies source (removes it), so auto-allow only if writable (VAULT_DIR or DRIVE_VAULT_DIR)
     let src_auto = match mode {
-        "--copy" | "--sync" => src_in_vault || src_in_drive,
+        "--copy" => src_in_vault || src_in_drive || src_brain_image,
+        "--sync" => src_in_vault || src_in_drive,
         "--move" => src_in_vault || src_in_drive_vault,
         _ => false,
     };
@@ -1468,6 +1489,15 @@ pub fn run_file_op(mode: &str, src_arg: &str, dst_arg: &str) -> i32 {
     if !src_path.exists() {
         eprintln!("HATA: Kaynak bulunamadı: {}", src_path.display());
         return 3;
+    }
+    if is_allowed_gemini_brain_image(&normalize_win(&src_path, &cwd)) {
+        let is_sym = std::fs::symlink_metadata(&src_path)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(true);
+        if is_sym || src_path.is_dir() {
+            eprintln!("HATA: Brain kaynağından yalnızca düzenli görsel dosyası kopyalanabilir.");
+            return 2;
+        }
     }
 
     match mode {
@@ -3774,6 +3804,82 @@ mod tests {
             json!({ "ServerName": "graphify", "ToolName": "query_graph", "Arguments": {} }),
         );
         assert_eq!(evaluate_hook(&graph_call, "study", &p)["decision"], "deny");
+    }
+
+    #[test]
+    fn allows_gemini_brain_images_read_and_copy_but_blocks_non_images_and_writes() {
+        let p = test_policy();
+        let brain_png = r"C:\Users\demo\.gemini\antigravity-cli\brain\conv-123\diagram.png";
+        let brain_webp = r"C:\Users\demo\.gemini\antigravity\brain\conv-123\photo.webp";
+        let brain_jsonl = r"C:\Users\demo\.gemini\antigravity-cli\brain\conv-123\transcript.jsonl";
+
+        // Reading generated images in brain is auto-allowed in both study and restricted
+        assert_eq!(
+            evaluate_hook(&hook_call("read_file", json!({ "Path": brain_png })), "study", &p)["decision"],
+            "allow"
+        );
+        assert_eq!(
+            evaluate_hook(&hook_call("read_file", json!({ "Path": brain_png })), "restricted", &p)["decision"],
+            "allow"
+        );
+        assert_eq!(
+            evaluate_hook(&hook_call("view_file", json!({ "Path": brain_webp })), "study", &p)["decision"],
+            "allow"
+        );
+
+        // Non-image files in brain and writes to brain remain strictly denied
+        assert_eq!(
+            evaluate_hook(&hook_call("read_file", json!({ "Path": brain_jsonl })), "study", &p)["decision"],
+            "deny"
+        );
+        assert_eq!(
+            evaluate_hook(&hook_call("write_file", json!({ "Path": brain_png })), "study", &p)["decision"],
+            "deny"
+        );
+        assert_eq!(
+            evaluate_hook(&hook_call("list_dir", json!({ "Path": r"C:\Users\demo\.gemini\antigravity-cli\brain\conv-123" })), "study", &p)["decision"],
+            "deny"
+        );
+
+        // Copying generated brain image into Vault via agydesk-guard --copy is auto-allowed
+        let ok_copy = format!(
+            r#"C:\Users\demo\ai-workstation\agydesk-guard.exe --copy "{}" "C:\Users\demo\Desktop\AgyDesk_Belgeler\Alanlar\Mikrodalga\_gorseller\diagram.png""#,
+            brain_png
+        );
+        assert_eq!(
+            evaluate_hook(&hook_call("run_command", json!({ "CommandLine": ok_copy })), "study", &p)["decision"],
+            "allow"
+        );
+        assert_eq!(
+            evaluate_hook(&hook_call("run_command", json!({ "CommandLine": ok_copy })), "restricted", &p)["decision"],
+            "allow"
+        );
+
+        // --move from brain, --copy of non-image from brain, and --copy INTO brain are denied
+        let bad_move = format!(
+            r#"C:\Users\demo\ai-workstation\agydesk-guard.exe --move "{}" "C:\Users\demo\Desktop\AgyDesk_Belgeler\diagram.png""#,
+            brain_png
+        );
+        assert_eq!(
+            evaluate_hook(&hook_call("run_command", json!({ "CommandLine": bad_move })), "study", &p)["decision"],
+            "deny"
+        );
+        let bad_non_img = format!(
+            r#"C:\Users\demo\ai-workstation\agydesk-guard.exe --copy "{}" "C:\Users\demo\Desktop\AgyDesk_Belgeler\leak.txt""#,
+            brain_jsonl
+        );
+        assert_eq!(
+            evaluate_hook(&hook_call("run_command", json!({ "CommandLine": bad_non_img })), "study", &p)["decision"],
+            "deny"
+        );
+        let bad_dst_brain = format!(
+            r#"C:\Users\demo\ai-workstation\agydesk-guard.exe --copy "C:\Users\demo\Desktop\AgyDesk_Belgeler\a.png" "{}""#,
+            brain_png
+        );
+        assert_eq!(
+            evaluate_hook(&hook_call("run_command", json!({ "CommandLine": bad_dst_brain })), "study", &p)["decision"],
+            "deny"
+        );
     }
 
     #[test]

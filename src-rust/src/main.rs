@@ -776,7 +776,7 @@ fn ws_hint_for(session: &str) -> String {
 İkili Office/Simulink belgelerini (.docx, .doc, .pptx, .ppsx, .ppt, .pps, .xlsx, .xls, .odt, .ods, .odp, .slx) okumak için run_command ile: {guard_str} --read-doc \"<dosya>\" çalıştır. \
 Klasör içeriğini en yeniden eskiye listelemek için run_command ile: {guard_str} --list \"<klasor>\" çalıştır. \
 PDF oluşturmak için önce kasaya .md veya .html yaz, sonra run_command ile: {guard_str} --md-to-pdf \"<girdi.md>\" \"<cikti.pdf>\" (veya --html-to-pdf) çalıştır. \
-İkili dosya (PDF, görsel, PPTX, DOCX vb.) veya klasör kopyalamak/taşımak/Drive'a yedeklemek için run_command ile: {guard_str} --copy \"<kaynak>\" \"<hedef>\" (veya --move, --sync) çalıştır. \
+İkili dosya (PDF, görsel, PPTX, DOCX vb.) veya klasör kopyalamak/taşımak/Drive'a yedeklemek için run_command ile: {guard_str} --copy \"<kaynak>\" \"<hedef>\" (veya --move, --sync) çalıştır. image-generator ile üretilen `.gemini/.../brain/...` görsellerini `read_file` ile inceleyip `{guard_str} --copy \"<gorsel>\" \"<kasa_hedef>\"` ile doğrudan kasaya kopyalayabilirsin. \
 Not açmak için [[Dosya_Adi]] yaz. Matematik: $...$/$$...$$. ASCII çizme; devre için ```sema trafo-esdeger|trafo-bosta|trafo-kisadevre|trafo-baglanti|dc-sont```, akış için ```mermaid``` (alt çizgisiz etiket) kullan.]\n\n"
     )
 }
@@ -2484,12 +2484,14 @@ async fn run_job(st: AppState, r: RunReq, mut dec: router::Decision) {
         || trimmed_req
             .to_ascii_lowercase()
             .starts_with("/browser");
-    let browser_ctx = if is_browser_cmd && config::is_study_session(&sess) {
-        if let Ok(mut grants) = st.guard_grants.lock() {
-            grants
-                .entry(sess.clone())
-                .or_default()
-                .insert("browser".to_string());
+    let browser_ctx = if is_browser_cmd {
+        if config::is_study_session(&sess) {
+            if let Ok(mut grants) = st.guard_grants.lock() {
+                grants
+                    .entry(sess.clone())
+                    .or_default()
+                    .insert("browser".to_string());
+            }
         }
         "[AÇIK CHROME TARAYICI MODU (/browser aktif — oturum izni verildi): Kullanıcının şu an açık olan Chrome penceresine `chrome-devtools` MCP araçlarıyla bağlan (`list_pages` ile açık sekmeleri gör, ilgili sekmeyi `select_page` ile seç, `take_snapshot` / `take_screenshot` / `evaluate_script` / `click` / `fill` / `navigate_page` kullan). Yeni izole tarayıcı açma, kullanıcının açık Chrome penceresini kullan.]\n\n"
     } else {
@@ -2930,6 +2932,235 @@ async fn clear_ep(State(st): State<AppState>, Json(r): Json<SessionReq>) -> Json
     Json(json!({ "cleared": true }))
 }
 
+fn clean_win_path(p: &std::path::Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(stripped) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(stripped)
+    } else {
+        p.to_path_buf()
+    }
+}
+
+fn resolve_user_path(base: &std::path::Path, raw: &str) -> PathBuf {
+    let t = raw.trim().trim_matches('"').trim_matches('\'');
+    if t.is_empty() || t == "~" {
+        return config::CLI_WORKSPACE.clone();
+    }
+    if let Some(rest) = t.strip_prefix("~/").or_else(|| t.strip_prefix(r"~\")) {
+        return config::CLI_WORKSPACE.join(rest.replace('/', r"\"));
+    }
+    let normalized = t.replace('/', r"\");
+    let p = PathBuf::from(&normalized);
+    if p.is_absolute() {
+        p
+    } else {
+        base.join(p)
+    }
+}
+
+#[derive(Deserialize)]
+struct SessionCwdQuery {
+    #[serde(default)]
+    session: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SessionCwdSetReq {
+    session: String,
+    #[serde(default)]
+    path: String,
+}
+
+#[derive(Deserialize)]
+struct FsDirsQuery {
+    #[serde(default)]
+    session: Option<String>,
+    #[serde(default)]
+    input: Option<String>,
+}
+
+async fn session_cwd_get_ep(Query(q): Query<SessionCwdQuery>) -> Json<Value> {
+    let default_cwd = clean_win_path(&config::CLI_WORKSPACE)
+        .to_string_lossy()
+        .to_string();
+    if let Some(sess) = q.session.filter(|s| !s.trim().is_empty()) {
+        let cur = clean_win_path(&providers::resolve_session_work_dir(&sess, false));
+        let cur_str = cur.to_string_lossy().to_string();
+        let is_default = cur_str.eq_ignore_ascii_case(&default_cwd);
+        return Json(json!({
+            "session": sess,
+            "cwd": cur_str,
+            "default_cwd": default_cwd,
+            "is_default": is_default,
+            "is_git": cur.join(".git").exists(),
+            "has_graphify": cur.join("graphify-out").exists(),
+        }));
+    }
+    Json(json!({
+        "default_cwd": default_cwd,
+        "cwds": store::get_all_session_cwds(),
+    }))
+}
+
+async fn session_cwd_set_ep(
+    State(st): State<AppState>,
+    Json(r): Json<SessionCwdSetReq>,
+) -> Response {
+    let sess = r.session.trim().to_string();
+    if sess.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Oturum kimliği boş" })),
+        )
+            .into_response();
+    }
+    let prev_cwd = clean_win_path(&providers::resolve_session_work_dir(&sess, false));
+    let raw_target = resolve_user_path(&prev_cwd, &r.path);
+    let canon = match std::fs::canonicalize(&raw_target) {
+        Ok(c) => clean_win_path(&c),
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "error": format!("Klasör bulunamadı: {}", raw_target.display())
+                })),
+            )
+                .into_response();
+        }
+    };
+    if !canon.is_dir() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "error": format!("Bu yol bir klasör değil: {}", canon.display())
+            })),
+        )
+            .into_response();
+    }
+    let default_cwd = clean_win_path(&config::CLI_WORKSPACE);
+    let canon_str = canon.to_string_lossy().to_string();
+    let default_str = default_cwd.to_string_lossy().to_string();
+    let is_default = canon_str.eq_ignore_ascii_case(&default_str);
+    if is_default {
+        store::set_session_cwd(&sess, None);
+    } else {
+        store::set_session_cwd(&sess, Some(&canon_str));
+    }
+    // Restart warm process on next turn so agy launches in the new cwd (keeps conv_id intact).
+    providers::kill_session_proc(&sess);
+    store::add_log(&sess, &format!("📂 Çalışma dizini: {}", canon_str), "m");
+    st.emit("log", json!({}));
+    Json(json!({
+        "ok": true,
+        "session": sess,
+        "cwd": canon_str,
+        "prev_cwd": prev_cwd.to_string_lossy().to_string(),
+        "default_cwd": default_str,
+        "is_default": is_default,
+        "is_git": canon.join(".git").exists(),
+        "has_graphify": canon.join("graphify-out").exists(),
+    }))
+    .into_response()
+}
+
+async fn fs_dirs_ep(Query(q): Query<FsDirsQuery>) -> Json<Value> {
+    let sess = q.session.unwrap_or_default();
+    let cur_cwd = clean_win_path(&if sess.trim().is_empty() {
+        config::CLI_WORKSPACE.clone()
+    } else {
+        providers::resolve_session_work_dir(&sess, false)
+    });
+    let default_cwd = clean_win_path(&config::CLI_WORKSPACE);
+    let raw_in = q.input.unwrap_or_default();
+    let trimmed = raw_in.trim_start();
+
+    // Split typed input into (base_dir, filter, prefix_text) so chained completion works seamlessly.
+    let (base_dir, filter, prefix_text): (PathBuf, String, String) = if trimmed.is_empty() {
+        (cur_cwd.clone(), String::new(), String::new())
+    } else if trimmed == "~" {
+        (default_cwd.clone(), String::new(), "~/".to_string())
+    } else if let Some(sep_idx) = trimmed.rfind(|c| c == '/' || c == '\\') {
+        let dir_part = &trimmed[..=sep_idx];
+        let leaf = &trimmed[sep_idx + 1..];
+        let resolved = resolve_user_path(&cur_cwd, dir_part);
+        let canon = std::fs::canonicalize(&resolved)
+            .map(|c| clean_win_path(&c))
+            .unwrap_or(resolved);
+        (canon, leaf.to_string(), dir_part.to_string())
+    } else {
+        (cur_cwd.clone(), trimmed.to_string(), String::new())
+    };
+
+    let parent_str = base_dir
+        .parent()
+        .map(|p| clean_win_path(p).to_string_lossy().to_string());
+    let filter_low = filter.to_lowercase();
+    let show_hidden = filter_low.starts_with('.');
+
+    let mut entries: Vec<(u8, bool, String, PathBuf, bool, bool)> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(&base_dir) {
+        for ent in rd.flatten() {
+            let Ok(ft) = ent.file_type() else { continue };
+            if !ft.is_dir() {
+                continue;
+            }
+            let name = ent.file_name().to_string_lossy().to_string();
+            if name.is_empty() || name.starts_with('$') {
+                continue;
+            }
+            if name.starts_with('.') && !show_hidden {
+                continue;
+            }
+            let low = name.to_lowercase();
+            let tier: u8 = if filter_low.is_empty() {
+                0
+            } else if low.starts_with(&filter_low) {
+                0
+            } else if low.contains(&filter_low) {
+                1
+            } else {
+                continue;
+            };
+            let full = clean_win_path(&ent.path());
+            let is_git = full.join(".git").exists();
+            let has_graphify = full.join("graphify-out").exists();
+            let is_proj = is_git || has_graphify;
+            entries.push((tier, is_proj, name, full, is_git, has_graphify));
+        }
+    }
+
+    entries.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.2.to_lowercase().cmp(&b.2.to_lowercase()))
+    });
+    entries.truncate(40);
+
+    let dirs: Vec<Value> = entries
+        .into_iter()
+        .map(|(_, _, name, full, is_git, has_graphify)| {
+            let insert = format!("{}{}", prefix_text, name);
+            json!({
+                "name": name,
+                "path": full.to_string_lossy().to_string(),
+                "insert": insert,
+                "is_git": is_git,
+                "has_graphify": has_graphify,
+            })
+        })
+        .collect();
+
+    Json(json!({
+        "cwd": cur_cwd.to_string_lossy().to_string(),
+        "default_cwd": default_cwd.to_string_lossy().to_string(),
+        "base": base_dir.to_string_lossy().to_string(),
+        "parent": parent_str,
+        "prefix_text": prefix_text,
+        "filter": filter,
+        "dirs": dirs,
+    }))
+}
+
 const COMPACT_PROMPT: &str = "Bu sohbeti yeni ve temiz bir oturuma aktarmak için sıkıştırılmış teknik özet çıkar. Sadece şunları kısa maddeler halinde yaz: (1) Ana amaç ve çözülen konular, (2) Alınan kararlar ve değiştirilen dosya/sembol adları, (3) Açık kalan işler veya önemli kısıtlar. Gereksiz sohbet cümlelerini atla.";
 
 async fn compact_ep(State(st): State<AppState>, Json(r): Json<CompactReq>) -> Response {
@@ -3337,6 +3568,7 @@ fn is_agydesk_foreground() -> bool {
 }
 
 #[cfg(target_os = "windows")]
+#[allow(dead_code)]
 fn send_windows_toast(title: String, body: String) {
     std::thread::spawn(move || {
         let ps = r#"
@@ -3360,6 +3592,7 @@ $appId = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershe
 }
 
 #[cfg(not(target_os = "windows"))]
+#[allow(dead_code)]
 fn send_windows_toast(_title: String, _body: String) {}
 
 fn cancel_guard_approvals_for_session(st: &AppState, session: &str) {
@@ -3507,26 +3740,6 @@ async fn guard_approve_ep(State(st): State<AppState>, Json(r): Json<GuardApprove
     }
 
     st.emit("guard_approval", payload);
-
-    if !is_agydesk_foreground() && !has_focused_client(&st) {
-        let title = if r.root_key == "shell" {
-            "AgyStudy · Terminal Komutu Onayı".to_string()
-        } else if r.root_key == "browser" {
-            "AgyStudy · Chrome Erişim Onayı".to_string()
-        } else {
-            format!(
-                "AgyStudy · Erişim Onayı ({})",
-                if r.root_label.is_empty() { "Klasör" } else { &r.root_label }
-            )
-        };
-        let detail = if !r.path.is_empty() {
-            let short: String = r.path.chars().take(110).collect();
-            format!("{} — {} ({} sn içinde onay bekliyor)", r.action, short, timeout_sec)
-        } else {
-            format!("{} ({} sn içinde onay bekliyor)", r.action, timeout_sec)
-        };
-        send_windows_toast(title, detail);
-    }
 
     match tokio::time::timeout(Duration::from_secs(timeout_sec), rx).await {
         Ok(Ok(true)) => {
@@ -4988,6 +5201,8 @@ enum WinCmd {
     FinishSetup,
     PetDrag,
     PetStep(i32, i32),
+    PetScale(f32),
+    PetCenter,
     PetFocusMain(String),
     PetToggle,
     PetShow(bool),
@@ -5281,6 +5496,8 @@ fn make_hwnd_frameless_overlay(hwnd: isize, x: i32, y: i32, w: i32, h: i32) {
     const DWMWCP_DONOTROUND: u32 = 1;
     const DWMWA_BORDER_COLOR: u32 = 34;
     const DWMWA_COLOR_NONE: u32 = 0xFFFFFFFE;
+    const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
+    const DWMSBT_NONE: u32 = 1;
 
     if hwnd == 0 {
         return;
@@ -5304,6 +5521,13 @@ fn make_hwnd_frameless_overlay(hwnd: isize, x: i32, y: i32, w: i32, h: i32) {
             &border_none as *const u32,
             std::mem::size_of::<u32>() as u32,
         );
+        let backdrop_none = DWMSBT_NONE;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            &backdrop_none as *const u32,
+            std::mem::size_of::<u32>() as u32,
+        );
 
         let _ = SetWindowPos(
             hwnd,
@@ -5314,6 +5538,40 @@ fn make_hwnd_frameless_overlay(hwnd: isize, x: i32, y: i32, w: i32, h: i32) {
             h.max(80),
             SWP_NOACTIVATE | SWP_FRAMECHANGED,
         );
+    }
+}
+
+fn apply_dark_window_backdrop(hwnd: isize, _r: u8, _g: u8, _b: u8) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn InvalidateRect(hwnd: isize, lp_rect: *const std::ffi::c_void, b_erase: i32) -> i32;
+    }
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: isize,
+            dw_attribute: u32,
+            pv_attribute: *const u32,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+
+    if hwnd == 0 {
+        return;
+    }
+    // Note: Do NOT call SetClassLongPtrW(GCLP_HBRBACKGROUND) here — tao shares one Win32
+    // window class across main + transparent AgyPet windows, so mutating the class brush
+    // paints a translucent box behind the transparent AgyPet overlay.
+    unsafe {
+        let dark: u32 = 1;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &dark as *const u32,
+            std::mem::size_of::<u32>() as u32,
+        );
+        let _ = InvalidateRect(hwnd, std::ptr::null(), 1);
     }
 }
 
@@ -5408,6 +5666,33 @@ fn move_hwnd_no_activate(hwnd: isize, x: i32, y: i32) {
 
 #[cfg(not(target_os = "windows"))]
 fn move_hwnd_no_activate(_hwnd: isize, _x: i32, _y: i32) {}
+
+#[cfg(target_os = "windows")]
+fn resize_move_hwnd_no_activate(hwnd: isize, x: i32, y: i32, w: i32, h: i32) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetWindowPos(
+            hwnd: isize,
+            hwnd_insert_after: isize,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            u_flags: u32,
+        ) -> i32;
+    }
+    const HWND_TOPMOST: isize = -1;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    if hwnd == 0 {
+        return;
+    }
+    unsafe {
+        let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, w.max(120), h.max(100), SWP_NOACTIVATE);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn resize_move_hwnd_no_activate(_hwnd: isize, _x: i32, _y: i32, _w: i32, _h: i32) {}
 
 #[cfg(target_os = "windows")]
 fn step_pet_climb_over_foreground(
@@ -6324,11 +6609,11 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>, owns_server: bool) {
         .build(&event_loop)
         .expect("Win32 penceresi oluşturulamadı");
 
+    apply_dark_window_backdrop(window.hwnd(), 15, 17, 16);
     set_hwnd_outer_rect(window.hwnd(), init_x, init_y, init_w, init_h);
     if init_max {
         window.set_maximized(true);
     }
-    window.set_visible(true);
 
     let make_ipc = |p: tao::event_loop::EventLoopProxy<WinCmd>| {
         move |req: wry::http::Request<String>| {
@@ -6402,6 +6687,7 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>, owns_server: bool) {
     let mut web_context = WebContext::new(Some(primary_dir));
     let build_primary = WebViewBuilder::new(&window)
         .with_web_context(&mut web_context)
+        .with_background_color((15, 17, 16, 255))
         .with_additional_browser_args(WEBVIEW_ARGS)
         .with_initialization_script(&init_auth_js)
         .with_url(&url)
@@ -6439,6 +6725,7 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>, owns_server: bool) {
             let mut fb_ctx = WebContext::new(Some(fallback_dir));
             let wv = WebViewBuilder::new(&window)
                 .with_web_context(&mut fb_ctx)
+                .with_background_color((15, 17, 16, 255))
                 .with_additional_browser_args(WEBVIEW_ARGS)
                 .with_initialization_script(&init_auth_js)
                 .with_url(&url)
@@ -6472,6 +6759,7 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>, owns_server: bool) {
         }
     };
     let mut webview_opt = Some(webview);
+    window.set_visible(true);
     let mut last_hmon: isize = 0;
     let mut bounds_dirty = false;
 
@@ -6531,6 +6819,14 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>, owns_server: bool) {
                             let _ = pet_proxy.send_event(WinCmd::PetStep(dx.clamp(-24, 24), dy.clamp(-24, 24)));
                         }
                     }
+                } else if let Some(rest) = body.strip_prefix("pet_scale:") {
+                    if let Ok(sc) = rest.trim().parse::<f32>() {
+                        if sc.is_finite() {
+                            let _ = pet_proxy.send_event(WinCmd::PetScale(sc.clamp(1.0, 2.0)));
+                        }
+                    }
+                } else if body == "pet_center" {
+                    let _ = pet_proxy.send_event(WinCmd::PetCenter);
                 } else if body == "pet_hide" {
                     let _ = pet_proxy.send_event(WinCmd::PetShow(false));
                 } else if let Some(target) = body.strip_prefix("pet_focus:") {
@@ -6734,6 +7030,38 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>, owns_server: bool) {
                         }
                     }
                 }
+                WinCmd::PetScale(scale) => {
+                    if pet_visible && !in_setup_mode {
+                        if let Some(ref pw) = pet_window_opt {
+                            let cur_mon = monitor_work_box_for_hwnd(pw.hwnd(), pw.scale_factor())
+                                .unwrap_or(primary);
+                            let sc = scale.clamp(1.0, 2.0);
+                            let new_w = ((pet_w as f32) * sc).round() as i32;
+                            let new_h = ((pet_h as f32) * sc).round() as i32;
+                            let max_x = (cur_mon.x + cur_mon.w - new_w).max(cur_mon.x);
+                            let max_y = (cur_mon.y + cur_mon.h - new_h).max(cur_mon.y);
+                            let nx = pet_pos.0.clamp(cur_mon.x, max_x);
+                            let ny = pet_pos.1.clamp(cur_mon.y, max_y);
+                            resize_move_hwnd_no_activate(pw.hwnd(), nx, ny, new_w, new_h);
+                            pet_pos = (nx, ny);
+                        }
+                    }
+                }
+                WinCmd::PetCenter => {
+                    if pet_visible && !in_setup_mode {
+                        if let Some(ref pw) = pet_window_opt {
+                            let cur_mon = monitor_work_box_for_hwnd(pw.hwnd(), pw.scale_factor())
+                                .unwrap_or(primary);
+                            let cur_sz = pw.inner_size();
+                            let cw = (cur_sz.width as i32).max(120);
+                            let ch = (cur_sz.height as i32).max(100);
+                            let nx = cur_mon.x + (cur_mon.w - cw) / 2;
+                            let ny = cur_mon.y + (cur_mon.h - ch) / 2;
+                            resize_move_hwnd_no_activate(pw.hwnd(), nx, ny, cw, ch);
+                            pet_pos = (nx, ny);
+                        }
+                    }
+                }
                 WinCmd::PetFocusMain(target) => {
                     if window.is_minimized() {
                         window.set_minimized(false);
@@ -6888,6 +7216,10 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>, owns_server: bool) {
                             pet_pos_dirty = false;
                         }
                         providers::kill_all_procs();
+                    }
+                    window.set_visible(false);
+                    if let Some(ref pw) = pet_window_opt {
+                        pw.set_visible(false);
                     }
                     drop(pet_webview_opt.take());
                     drop(webview_opt.take());
@@ -7058,6 +7390,10 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>, owns_server: bool) {
                     }
                     providers::kill_all_procs();
                 }
+                window.set_visible(false);
+                if let Some(ref pw) = pet_window_opt {
+                    pw.set_visible(false);
+                }
                 drop(pet_webview_opt.take());
                 drop(webview_opt.take());
                 shutdown_media_on_exit(is_main_window, owns_server, &mut media_cleaned);
@@ -7075,6 +7411,10 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>, owns_server: bool) {
                         bounds_dirty = false;
                     }
                     providers::kill_all_procs();
+                }
+                window.set_visible(false);
+                if let Some(ref pw) = pet_window_opt {
+                    pw.set_visible(false);
                 }
                 drop(webview_opt.take());
                 shutdown_media_on_exit(is_main_window, owns_server, &mut media_cleaned);
@@ -7140,6 +7480,9 @@ fn build_router() -> Router {
             let _ = tokio::task::spawn_blocking(config::refresh_model_catalog_from_cli).await;
         }
     });
+    tokio::spawn(async {
+        let _ = tokio::task::spawn_blocking(vault::prune_old_chat_images).await;
+    });
 
     let frontend_dir = ROOT.join("frontend");
     Router::new()
@@ -7188,6 +7531,11 @@ fn build_router() -> Router {
         .route("/api/run", post(run_ep))
         .route("/api/stop", post(stop_ep))
         .route("/api/clear", post(clear_ep))
+        .route(
+            "/api/session/cwd",
+            get(session_cwd_get_ep).post(session_cwd_set_ep),
+        )
+        .route("/api/fs/dirs", get(fs_dirs_ep))
         .route("/api/compact", post(compact_ep))
         .route("/api/undo", post(undo_ep))
         .route("/api/guard/pending", get(guard_pending_ep))

@@ -631,6 +631,59 @@ pub fn pop_compact_ctx(session: &str) -> Option<String> {
     Some(val)
 }
 
+pub fn get_session_cwd(session: &str) -> Option<String> {
+    let c = open_conn().ok()?;
+    let key = format!("session_cwd:{}", session);
+    let val: String = c
+        .query_row("SELECT val FROM ui_state WHERE key=?1", params![key], |r| {
+            r.get(0)
+        })
+        .ok()?;
+    let trimmed = val.trim().to_string();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed)
+    }
+}
+
+pub fn set_session_cwd(session: &str, cwd: Option<&str>) {
+    let Ok(c) = open_conn() else { return };
+    let key = format!("session_cwd:{}", session);
+    match cwd.map(|s| s.trim()) {
+        None | Some("") => {
+            let _ = c.execute("DELETE FROM ui_state WHERE key=?1", params![key]);
+        }
+        Some(path) => {
+            let _ = c.execute(
+                "INSERT INTO ui_state(key,val,updated_ts) VALUES(?1,?2,?3)
+                 ON CONFLICT(key) DO UPDATE SET val=excluded.val, updated_ts=excluded.updated_ts",
+                params![key, path, now_ts()],
+            );
+        }
+    }
+}
+
+pub fn get_all_session_cwds() -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let Ok(c) = open_conn() else { return out };
+    let Ok(mut st) = c.prepare("SELECT key, val FROM ui_state WHERE key LIKE 'session_cwd:%'") else {
+        return out;
+    };
+    let Ok(rows) = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) else {
+        return out;
+    };
+    for row in rows.flatten() {
+        if let Some(sess) = row.0.strip_prefix("session_cwd:") {
+            let v = row.1.trim().to_string();
+            if !v.is_empty() {
+                out.insert(sess.to_string(), v);
+            }
+        }
+    }
+    out
+}
+
 pub fn record_usage(provider: &str, tokens: i64, real: bool) {
     if let Ok(c) = open_conn() {
         let _ = c.execute(

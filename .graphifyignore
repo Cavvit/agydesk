@@ -1,0 +1,6 @@
+# 3rd-party minified libraries & binary media assets (keep graph focused on project code)
+frontend/vendor/
+frontend/pet_voices/
+docs/screenshots/
+*.min.js
+*.min.css

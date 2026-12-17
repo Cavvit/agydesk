@@ -47,6 +47,7 @@ struct WarmAgyProc {
     mode: String,
     guard_backed: bool,
     restricted: bool,
+    cwd: PathBuf,
     conv_id: Option<String>,
     last_used: Instant,
     stderr_lines: Arc<Mutex<Vec<String>>>,
@@ -113,6 +114,7 @@ struct WarmAcpProc {
     session_id: String,
     current_model: String,
     restricted: bool,
+    cwd: PathBuf,
     cumulative_tokens: i64,
     next_rpc_id: u64,
     last_used: Instant,
@@ -153,6 +155,19 @@ fn parse_reset_s(err: &str) -> i64 {
     let mn: i64 = cap.get(2).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
     let s: i64 = cap.get(3).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
     (h * 3600 + mn * 60 + s).max(60)
+}
+
+pub fn resolve_session_work_dir(session: &str, restricted: bool) -> PathBuf {
+    if restricted {
+        return VAULT_DIR.clone();
+    }
+    if let Some(custom) = crate::store::get_session_cwd(session) {
+        let p = PathBuf::from(&custom);
+        if p.is_dir() {
+            return p;
+        }
+    }
+    CLI_WORKSPACE.clone()
 }
 
 pub fn agy_available() -> bool {
@@ -548,6 +563,7 @@ fn spawn_warm_proc(
     ]);
 
     let mut guard_backed = false;
+    let work_dir = resolve_session_work_dir(session, restricted);
     if restricted {
         // Hard security boundary is enforced by PreToolUse hook (agydesk-guard.exe, matcher="*").
         // Fail-closed: only pass --dangerously-skip-permissions when the guard binary exists
@@ -577,7 +593,7 @@ fn spawn_warm_proc(
                 }
             }
         }
-        cmd.current_dir(&*VAULT_DIR);
+        cmd.current_dir(&work_dir);
     } else {
         let cli_scope = crate::vault_guard::mode_to_cli_scope(mode);
         let guard_installed = crate::vault_guard::ensure_cli_guard_installed().is_ok();
@@ -603,15 +619,21 @@ fn spawn_warm_proc(
             }
             cmd.env("AGYDESK_SCOPE", cli_scope);
         }
-        if !is_same_or_inside(&VAULT_DIR, &CLI_WORKSPACE) && VAULT_DIR.exists() {
+        if !is_same_or_inside(&CLI_WORKSPACE, &work_dir) && CLI_WORKSPACE.exists() {
+            cmd.arg("--add-dir").arg(&*CLI_WORKSPACE);
+        }
+        if !is_same_or_inside(&VAULT_DIR, &work_dir)
+            && !is_same_or_inside(&VAULT_DIR, &CLI_WORKSPACE)
+            && VAULT_DIR.exists()
+        {
             cmd.arg("--add-dir").arg(&*VAULT_DIR);
         }
         if let Some(ref drive) = *DRIVE_DIR {
-            if drive.exists() {
+            if drive.exists() && !is_same_or_inside(drive, &work_dir) {
                 cmd.arg("--add-dir").arg(drive);
             }
         }
-        cmd.current_dir(&*CLI_WORKSPACE);
+        cmd.current_dir(&work_dir);
     }
     if let Some(cid) = conv_id {
         if !cid.is_empty() {
@@ -680,6 +702,7 @@ fn spawn_warm_proc(
         mode: mode.to_string(),
         guard_backed,
         restricted,
+        cwd: work_dir,
         conv_id: conv_id.map(|s| s.to_string()),
         last_used: Instant::now(),
         stderr_lines,
@@ -1008,7 +1031,8 @@ fn spawn_acp_proc(
 ) -> Result<WarmAcpProc, String> {
     let mut cmd = agy_command();
     cmd.args(["acp", "--stdio", "--dangerously-skip-permissions"]);
-    let work_dir: &Path = if restricted {
+    let work_dir = resolve_session_work_dir(session, restricted);
+    if restricted {
         // Hard security boundary is enforced by PreToolUse hook (agydesk-guard.exe, matcher="*").
         if crate::vault_guard::ensure_vault_guard_installed().is_err() {
             return Err("vault guard kurulu değil".to_string());
@@ -1033,7 +1057,6 @@ fn spawn_acp_proc(
                 }
             }
         }
-        &*VAULT_DIR
     } else {
         if crate::vault_guard::ensure_cli_guard_installed().is_err() {
             return Err("guard kurulu değil".to_string());
@@ -1046,17 +1069,22 @@ fn spawn_acp_proc(
             "AGYDESK_GUARD_TOKEN",
             &crate::config::AUTH_TOKENS.guard_req_token,
         );
-        if !is_same_or_inside(&VAULT_DIR, &CLI_WORKSPACE) && VAULT_DIR.exists() {
+        if !is_same_or_inside(&CLI_WORKSPACE, &work_dir) && CLI_WORKSPACE.exists() {
+            cmd.arg("--add-dir").arg(&*CLI_WORKSPACE);
+        }
+        if !is_same_or_inside(&VAULT_DIR, &work_dir)
+            && !is_same_or_inside(&VAULT_DIR, &CLI_WORKSPACE)
+            && VAULT_DIR.exists()
+        {
             cmd.arg("--add-dir").arg(&*VAULT_DIR);
         }
         if let Some(ref drive) = *DRIVE_DIR {
-            if drive.exists() {
+            if drive.exists() && !is_same_or_inside(drive, &work_dir) {
                 cmd.arg("--add-dir").arg(drive);
             }
         }
-        &*CLI_WORKSPACE
-    };
-    cmd.current_dir(work_dir)
+    }
+    cmd.current_dir(&work_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1115,6 +1143,7 @@ fn spawn_acp_proc(
         session_id: String::new(),
         current_model: String::new(),
         restricted,
+        cwd: work_dir.clone(),
         cumulative_tokens: 0,
         next_rpc_id: 1,
         last_used: Instant::now(),
@@ -1170,6 +1199,11 @@ fn spawn_acp_proc(
                 return Err(e);
             }
         }
+    }
+
+    // Persist session_id immediately so stopping a turn mid-flight never loses conversation context.
+    if !wp.session_id.is_empty() {
+        crate::store::set_conv_id(session, Some(&wp.session_id));
     }
 
     if let Some(ref res) = sess_res {
@@ -1421,6 +1455,7 @@ where
     F: Fn(String) + Send + Sync + Clone + 'static,
     FD: Fn(String) + Send + Sync,
 {
+    let target_cwd = resolve_session_work_dir(session, restricted);
     let mut reused = false;
     let mut wp = if let Some(mut existing) = WARM_ACP_PROCS
         .lock()
@@ -1431,7 +1466,11 @@ where
             .filter(|s| !s.is_empty())
             .map(|cid| existing.session_id == cid)
             .unwrap_or(false);
-        if conv_match && existing.restricted == restricted && existing.is_alive() {
+        if conv_match
+            && existing.restricted == restricted
+            && existing.cwd == target_cwd
+            && existing.is_alive()
+        {
             reused = true;
             existing
         } else {
@@ -1499,6 +1538,7 @@ where
             session, model, mode, restricted, prompt, conv_id, on_step, on_delta,
         );
     }
+    let target_cwd = resolve_session_work_dir(session, restricted);
     let mut reused = false;
 
     let mut wp = if let Some(mut existing) = WARM_PROCS.lock().ok().and_then(|mut m| m.remove(session)) {
@@ -1507,6 +1547,7 @@ where
             && existing.effort == effort
             && mode_ok
             && existing.restricted == restricted
+            && existing.cwd == target_cwd
             && conv_id.is_some()
             && existing.conv_id.as_deref() == conv_id;
         if config_match && existing.is_alive() {

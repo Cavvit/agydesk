@@ -857,8 +857,8 @@ function mdToHtml(md,base){
     return `@@MATH_${i}@@`;
   });
   s=s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-  s=s.replace(/!\[\[([^\]|]+\.(?:png|jpe?g|gif|webp|bmp|svg|avif))(?:\|([^\]]*))?\]\]/gi,(_,t,a)=>imgPh(t,a||''));
-  s=s.replace(/!?\[\[([^\]|]+\.(?:pdf|docx?|pptx?|xlsx?|csv|txt))(?:\|([^\]]*))?\]\]/gi,(_,t,a)=>docPh(t,a||''));
+  s=s.replace(/!\[\[\s*([^\]|]+\.(?:png|jpe?g|gif|webp|bmp|svg|avif))\s*(?:\|([^\]]*))?\]\]/gi,(_,t,a)=>imgPh(t,a||''));
+  s=s.replace(/!?\[\[\s*([^\]|]+\.(?:pdf|docx?|pptx?|xlsx?|csv|txt))\s*(?:\|([^\]]*))?\]\]/gi,(_,t,a)=>docPh(t,a||''));
   s=s.replace(/!\[([^\]]*)\]\(([^)\n]+\.(?:pdf|docx?|pptx?|xlsx?|csv|txt))\)/gi,(_,a,t)=>docPh(t,a));
   s=s.replace(/!\[([^\]]*)\]\(([^)\n]+)\)/g,(_,a,t)=>imgPh(t,a));
   s=s.replace(/\[\[([^\]]+)\]\]/g,(_,inner)=>{
@@ -996,6 +996,7 @@ const NOTE_SCROLL_KEY='agydesk_note_scrolls_v1';
 const IMG_ROT_KEY='agydesk_img_rot_v1';
 const AI_META_KEY='agydesk_ai_meta_v1';
 const AI_DRAWER_KEY='agydesk_ai_drawer_v1';
+const STUDY_SOURCES_KEY='agydesk_study_sources_v1';
 const UI_SYNC_KEYS=[
   'agydesk_theme',
   'agydesk_theme_alts',
@@ -1008,6 +1009,7 @@ const UI_SYNC_KEYS=[
   IMG_ROT_KEY,
   AI_META_KEY,
   AI_DRAWER_KEY,
+  STUDY_SOURCES_KEY,
   'agydesk_font',
   'agydesk_tz',
   'agydesk_fullw',
@@ -1039,6 +1041,43 @@ try{
   const rawSc=JSON.parse(localStorage.getItem(NOTE_SCROLL_KEY)||'{}');
   if(rawSc&&typeof rawSc==='object') noteScrollMap=rawSc;
 }catch(e){}
+let studySourcesMap={};
+try{
+  const rawSs=JSON.parse(localStorage.getItem(STUDY_SOURCES_KEY)||'{}');
+  if(rawSs&&typeof rawSs==='object'&&!Array.isArray(rawSs)) studySourcesMap=rawSs;
+}catch(e){}
+let _studySourcesDirty=false;
+let _activeStudySourcesSid=null;
+function studySourceKey(kasaKey=currentKasa){
+  const k=(kasaKey&&kasaKey!=='all')?String(kasaKey):'';
+  return k?'src_ai__'+k:'src_ai';
+}
+function hasSavedStudySources(sid=studySourceKey()){
+  return Object.prototype.hasOwnProperty.call(studySourcesMap,sid)&&Array.isArray(studySourcesMap[sid]);
+}
+function persistStudySourcesMap(){
+  _studySourcesDirty=true;
+  try{ persistUiState({[STUDY_SOURCES_KEY]:JSON.stringify(studySourcesMap)},false); }catch(e){}
+}
+function saveCheckedSourcesForActiveStudy(sid=studySourceKey()){
+  _activeStudySourcesSid=sid;
+  studySourcesMap[sid]=[...checkedSources];
+  persistStudySourcesMap();
+}
+function syncCheckedSourcesForStudySession(sid=studySourceKey(),force=false){
+  if(!force&&_activeStudySourcesSid===sid) return;
+  _activeStudySourcesSid=sid;
+  checkedSources.clear();
+  if(hasSavedStudySources(sid)){
+    studySourcesMap[sid].forEach(r=>{ if(typeof r==='string'&&r) checkedSources.add(r); });
+  }
+}
+function ensureCheckedSource(rel){
+  if(!rel) return;
+  syncCheckedSourcesForStudySession(studySourceKey(),false);
+  checkedSources.add(rel);
+  saveCheckedSourcesForActiveStudy();
+}
 let _mountedNoteScrollId=null;
 let _pendingScrollRestore=null;
 let _noteScrollSaveTimer=null;
@@ -2167,6 +2206,7 @@ document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&_agyDropKind) clos
 window.addEventListener('resize',()=>{ if(_agyDropKind) closeAgyDrop(); });
 setTimeout(()=>{ const lb=$('#leftBody'); if(lb) lb.addEventListener('scroll',()=>{ if(_agyDropKind==='kasa') closeAgyDrop(); },{passive:true}); },0);
 function rebuildTreeAndSources(){
+  syncCheckedSourcesForStudySession(studySourceKey(),false);
   renderSpaceSidebar();
   const lt=$('#leftTitle');
   if(lt&&typeof curMode!=='undefined'&&curMode!=='ai'&&curMode!=='study'&&curMode!=='plan'){
@@ -2343,13 +2383,17 @@ function syncSourcesSelectionHeader(){
   }
 }
 function onSourceCheck(rel,chk){
+  syncCheckedSourcesForStudySession(studySourceKey(),false);
   if(chk) checkedSources.add(rel); else checkedSources.delete(rel);
+  saveCheckedSourcesForActiveStudy();
   syncSourcesSelectionHeader();
   updateSideAiCtx();
 }
 function toggleAllSources(chk){
+  syncCheckedSourcesForStudySession(studySourceKey(),false);
   const srcs=scopedSources();
   srcs.forEach(s=>{ if(chk) checkedSources.add(s.rel); else checkedSources.delete(s.rel); });
+  saveCheckedSourcesForActiveStudy();
   const sh=$('#sources');
   if(sh) sh.querySelectorAll('input[type="checkbox"][data-src]').forEach(el=>{ el.checked=!!chk; });
   syncSourcesSelectionHeader();
@@ -2458,9 +2502,7 @@ function enterKasa(kasaKey,targetMode='write'){
   const kObj=kasalarData.find(x=>x.key===kasaKey);
   if(kObj&&kObj.space) currentSpace=kObj.space;
   renderKasaFilterSelect();
-  allSources.forEach(s=>{
-    if(s.kasa===kasaKey && (s.rel.includes('00_')||s.rel.includes('TEK_PARCA')||s.ext==='.md')) checkedSources.add(s.rel);
-  });
+  syncCheckedSourcesForStudySession(studySourceKey(kasaKey),true);
   rebuildTreeAndSources();
   layoutMode(targetMode);
   if(kObj&&kObj.index_id){
@@ -2581,9 +2623,7 @@ async function loadVault(){
     }
     allSources=v.sources||[];
     backlinksMap=v.backlinks||{};
-    if(!checkedSources.size){
-      allSources.forEach(s=>{ if(s.checked) checkedSources.add(s.rel); });
-    }
+    syncCheckedSourcesForStudySession(studySourceKey(),true);
     renderKasaFilterSelect();
     rebuildTreeAndSources();
     const sameNoteMounted=String(active).startsWith('note:')&&Boolean($('#doc'))&&notionState.noteId===active;
@@ -2871,6 +2911,16 @@ function remapMovedState(oldRel,newRel){
   checkedSources.forEach(r=>nextChecked.add(remapRelValue(r,oldRel,newRel)));
   checkedSources.clear();
   nextChecked.forEach(r=>checkedSources.add(r));
+  let studySrcChanged=false;
+  Object.keys(studySourcesMap).forEach(sid=>{
+    if(!Array.isArray(studySourcesMap[sid])) return;
+    const mapped=[...new Set(studySourcesMap[sid].map(r=>remapRelValue(r,oldRel,newRel)))];
+    if(JSON.stringify(mapped)!==JSON.stringify(studySourcesMap[sid])){
+      studySourcesMap[sid]=mapped;
+      studySrcChanged=true;
+    }
+  });
+  if(studySrcChanged) persistStudySourcesMap();
   Object.keys(TREE_OPEN).forEach(k=>{
     const nk=remapRelValue(k,oldRel,newRel);
     if(nk!==k){
@@ -6700,7 +6750,7 @@ function gemComposerHtml(opts){
   const curM=(ai[opts.sessId]&&ai[opts.sessId].mode)||'y';
   const showMode=Boolean(opts.showMode);
   const effControl=`<button type="button" class="gem-eff-pill gem-unified-pill" data-msess="${sid}" data-showmode="${showMode?'1':'0'}" onclick="toggleGemModelMenu(this,'${sid}',${showMode})" title="${showMode?'Model, düşünme derinliği & İzin modu (Shift+Tab)':'Model & Düşünme Derinliği (Effort)'}"><span class="gem-u-eff">${currentModelPrefLabel(opts.sessId)} · ${currentEffortLabel(opts.sessId)}</span>${showMode?`<span class="gem-u-sep">·</span><span class="gem-u-mode mode-${curM}">${(MODES[curM]&&MODES[curM].n)||'Akıllı'}</span>`:''}<svg class="gem-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>`;
-  return `<div class="gem-wrap"><div class="${cls}" data-gem-sess="${sid}">
+  return `<div class="gem-wrap"><div class="chat-queue" data-queue-for="${sid}"></div><div class="${cls}" data-gem-sess="${sid}">
     ${att}
     <textarea id="${opts.inputId}" rows="1" placeholder="${escAttr(opts.placeholder||"AgyDesk'e sorun…")}"></textarea>
     <button class="gem-ic gem-plus" type="button" title="Ekle: Görsel, Skill veya Bağlam" onclick="toggleGemPlusMenu(this,'${sid}','${opts.inputId}')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -6748,9 +6798,107 @@ function syncGemBoxState(inputEl){
   box.classList.toggle('exp',isMulti);
   if(wasExp!==isMulti) autoGrow(inputEl);
   const running=Boolean(s&&(s.running||s.pending));
-  box.classList.toggle('is-running',running);
+  const showStop=running&&!hasVal;
+  box.classList.toggle('is-running',showStop);
+  box.classList.toggle('is-queueing',running&&hasVal);
   const sendBtn=box.querySelector('.gem-send');
-  if(sendBtn) sendBtn.title=running?'Durdur':'Gönder (Enter)';
+  if(sendBtn) sendBtn.title=showStop?'Durdur (Esc)':(running?'Sıraya ekle (Enter)':'Gönder (Enter)');
+  if(typeof syncGemMathPreview==='function') syncGemMathPreview(inputEl);
+}
+function enqueueChatReq(id,text,skill){
+  const s=ai[id]; if(!s) return;
+  const raw=String(text||'').trim();
+  const imgs=[...(s.attachments||[])];
+  const srcs=[...(s.sources||[])];
+  if(!raw&&!imgs.length&&!srcs.length) return;
+  s.attachments=[];
+  s.sources=[];
+  renderChatAttachments(id);
+  if(!Array.isArray(s.queue)) s.queue=[];
+  s.queue.push({
+    id:'q_'+Date.now()+'_'+Math.random().toString(36).slice(2,6),
+    text:raw,
+    skill:skill||null,
+    images:imgs,
+    sources:srcs
+  });
+  renderChatQueue(id);
+  syncAllGemBoxes();
+}
+function renderChatQueue(id){
+  const s=ai[id];
+  const q=(s&&Array.isArray(s.queue))?s.queue:[];
+  const hosts=document.querySelectorAll(`.chat-queue[data-queue-for="${CSS.escape(id)}"]`);
+  hosts.forEach(host=>{
+    if(!q.length){
+      host.classList.remove('show');
+      host.innerHTML='';
+      return;
+    }
+    const isBusy=Boolean(s&&(s.running||s.pending));
+    const sidEsc=escAttr(id);
+    const rows=q.map((item,idx)=>{
+      const label=item.text||(item.images&&item.images.length?'[Görsel]':'[Kaynak]');
+      const extraCnt=(item.images?item.images.length:0)+(item.sources?item.sources.length:0);
+      const attBadge=extraCnt?`<span class="cq-att">+${extraCnt} ek</span>`:'';
+      return `<div class="cq-row"><span class="cq-idx">#${idx+1}</span><span class="cq-txt" title="${escAttr(label)}">${escHtml(label)}</span>${attBadge}<span class="cq-act"><button type="button" title="Kutuya geri al" onclick="editQueuedReq('${sidEsc}','${escAttr(item.id)}')">✎</button><button type="button" class="del" title="Sıradan çıkar" onclick="removeQueuedReq('${sidEsc}','${escAttr(item.id)}')">×</button></span></div>`;
+    }).join('');
+    const runBtn=!isBusy?`<button type="button" onclick="drainChatQueue('${sidEsc}')" title="Sıradaki isteği şimdi gönder">▶ Gönder</button>`:'';
+    const clrBtn=q.length>1?`<button type="button" onclick="clearChatQueue('${sidEsc}')">Temizle</button>`:'';
+    host.innerHTML=`<div class="cq-head"><span>⏳ Sırada ${q.length} istek</span><span class="cq-sp"></span>${runBtn}${clrBtn}</div>${rows}`;
+    host.classList.add('show');
+  });
+}
+function removeQueuedReq(id,qid){
+  const s=ai[id]; if(!s||!Array.isArray(s.queue)) return;
+  s.queue=s.queue.filter(x=>x.id!==qid);
+  renderChatQueue(id);
+}
+function editQueuedReq(id,qid){
+  const s=ai[id]; if(!s||!Array.isArray(s.queue)) return;
+  const idx=s.queue.findIndex(x=>x.id===qid);
+  if(idx<0) return;
+  const [item]=s.queue.splice(idx,1);
+  renderChatQueue(id);
+  const inp=id==='side_ai'?$('#chatIn'):(isStudySessId(id)?$('#scIn'):$('#aiInput'));
+  if(inp){
+    inp.value=item.text||'';
+    inp.focus();
+    inp.setSelectionRange(inp.value.length,inp.value.length);
+    autoGrow(inp);
+    syncGemBoxState(inp);
+  }
+  if(item.images&&item.images.length) s.attachments=[...(s.attachments||[]),...item.images];
+  if(item.sources&&item.sources.length) s.sources=[...(s.sources||[]),...item.sources];
+  renderChatAttachments(id);
+}
+function clearChatQueue(id){
+  const s=ai[id]; if(!s) return;
+  s.queue=[];
+  renderChatQueue(id);
+}
+function drainChatQueue(id){
+  const s=ai[id];
+  if(!s||s.running||s.pending||!Array.isArray(s.queue)||!s.queue.length) return;
+  const next=s.queue.shift();
+  renderChatQueue(id);
+  setTimeout(()=>{
+    if(!ai[id]||ai[id].running||ai[id].pending) return;
+    aiSend(id,next.text,next.skill,false,false,next.images||[],{sources:next.sources||[]});
+  },60);
+}
+function getActiveRunningChatSession(target){
+  if(target&&target.closest&&target.closest('#rb-ai')){
+    return (ai.side_ai&&(ai.side_ai.running||ai.side_ai.pending))?'side_ai':null;
+  }
+  if(active==='studychat'){
+    const sid=getStudySessId();
+    return (ai[sid]&&(ai[sid].running||ai[sid].pending))?sid:null;
+  }
+  if(isAI(active)){
+    return (ai[active]&&(ai[active].running||ai[active].pending))?active:null;
+  }
+  return null;
 }
 function syncAllGemBoxes(){
   $$('.gem-box textarea').forEach(syncGemBoxState);
@@ -7995,16 +8143,82 @@ function setMode2(id,m){
   renderTabs();
 }
 function cycleMode(id){ const o=['g','y','r']; setMode2(id,o[(o.indexOf(ai[id].mode)+1)%3]); }
+const sessionCwds={};
+let defaultCliCwd='';
+async function loadSessionCwds(){
+  try{
+    const r=await api('/api/session/cwd');
+    if(r&&r.default_cwd) defaultCliCwd=r.default_cwd;
+    if(r&&r.cwds&&typeof r.cwds==='object'){
+      Object.keys(sessionCwds).forEach(k=>{ if(!(k in r.cwds)) delete sessionCwds[k]; });
+      Object.entries(r.cwds).forEach(([k,v])=>{ sessionCwds[k]=v; });
+    }
+    if(typeof active!=='undefined'&&isAI(active)) aiHead(active);
+  }catch(_){}
+}
+function getSessionCwdInfo(id){
+  const full=sessionCwds[id]||defaultCliCwd||'';
+  const isCustom=Boolean(sessionCwds[id]&&(!defaultCliCwd||sessionCwds[id].toLowerCase()!==defaultCliCwd.toLowerCase()));
+  let label='~';
+  if(isCustom&&full){
+    const clean=full.replace(/[\\/]+$/,'');
+    const parts=clean.split(/[\\/]/).filter(Boolean);
+    label=parts.length?parts[parts.length-1]:full;
+  }
+  return {full:full||'~',label,isCustom};
+}
+function openCdCommand(id){
+  const inp=$('#aiInput');
+  if(!inp) return;
+  inp.value='/cd ';
+  inp.focus();
+  inp.setSelectionRange(inp.value.length,inp.value.length);
+  autoGrow(inp);
+  syncGemBoxState(inp);
+  syncAiSlash(inp);
+}
+async function aiCdCommand(id,targetPath){
+  const s=ai[id]; if(!s) return;
+  if(isSideId(id)){
+    s.msgs.push({w:'a',ts:nowMsgTs(),h:'🔒 Not/Ders sohbeti kasa klasörüne sabit; <code>/cd</code> ana AgyAI sohbetlerinde çalışır.'});
+    aiRefresh(id);
+    return;
+  }
+  const shownCmd=targetPath?`/cd ${targetPath}`:'/cd ~';
+  s.msgs.push({w:'me',ts:nowMsgTs(),h:escHtml(shownCmd),raw:shownCmd});
+  try{
+    const r=await api('/api/session/cwd',{session:id,path:targetPath||''});
+    if(r.is_default) delete sessionCwds[id];
+    else sessionCwds[id]=r.cwd;
+    if(r.default_cwd) defaultCliCwd=r.default_cwd;
+    const badges=[];
+    if(r.is_git) badges.push('<span class="ai-slash-tag git" style="margin-left:6px">git</span>');
+    if(r.has_graphify) badges.push('<span class="ai-slash-tag graph" style="margin-left:4px">graphify</span>');
+    s.msgs.push({
+      w:'a',
+      ts:nowMsgTs(),
+      h:`📂 <b>Çalışma dizini güncellendi:</b> <code>${escHtml(r.cwd)}</code>${badges.join('')}<div style="font-size:11.5px;color:var(--mut);margin-top:4px">Yeni mesajlar bu klasörde hızlıca çalışır; diğer klasörlere erişim kısıtlanmaz.</div>`
+    });
+    aiHead(id);
+    aiRefresh(id);
+  }catch(e){
+    s.msgs.push({w:'a',ts:nowMsgTs(),h:`⚠️ Dizin değiştirilemedi: ${escHtml(e.message||'bilinmeyen hata')}`});
+    aiRefresh(id);
+  }
+}
 function aiHead(id){
   const h=$('#aihead'); if(!h)return; const s=ai[id]; if(!s) return;
   const savedCnt=getSortedAiSessions(false).length;
   const title=getAiSessionTitle(id);
   const leftOpen=!app.classList.contains('no-left');
+  const cwdInfo=getSessionCwdInfo(id);
+  const cwdBtn=!isSideId(id)?`<button class="hb ai-cwd-pill${cwdInfo.isCustom?' custom':''}" onclick="openCdCommand('${escAttr(id)}')" title="Çalışma dizini: ${escAttr(cwdInfo.full)} · Değiştirmek için tıkla (/cd veya .cd)">📂 <span>${escHtml(cwdInfo.label)}</span></button>`:'';
   h.innerHTML=`<button class="hb ai-drawer-tog${leftOpen?' on':''}" id="aiDrawerTog" onclick="toggleAiDrawer()" title="Sol paneli (sohbetler & notlar) aç/kapat (Ctrl+B)">
      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path class="pane-fill" d="M5.5 4H9.5V20H5.5A2.5 2.5 0 0 1 3 17.5V6.5A2.5 2.5 0 0 1 5.5 4Z" fill="currentColor" stroke="none"/><rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="9.5" y1="4" x2="9.5" y2="20"/></svg>
      <span>Sohbetler</span>${savedCnt?`<span class="ai-cnt-pill" id="aiHeadCount">${savedCnt}</span>`:`<span class="ai-cnt-pill" id="aiHeadCount" style="display:none"></span>`}
    </button>
    <button class="ai-title-btn" onclick="if(app.classList.contains('no-left'))toggleAiDrawer();startRenameAiSession('${escAttr(id)}',event)" title="Sohbet başlığını düzenle">${escHtml(title)}</button>
+   ${cwdBtn}
    <span style="flex:1"></span>
    ${s.checkpoints?`<button class="hb" onclick="aiUndo('${id}')">↶ Geri al (${s.checkpoints})</button>`:''}
    ${(s.running||s.pending)?`<button class="hb stop" onclick="aiStop('${id}')">■ Dur</button>`:''}
@@ -8014,7 +8228,7 @@ async function aiUndo(id){ const s=ai[id]; if(!s.checkpoints)return;
   try{ const r=await api('/api/undo',{session:id}); s.checkpoints=0; s.msgs.push({w:'a',ts:nowMsgTs(),h:`↶ ${r.undone} checkpoint geri alındı. İzlenen dosyalar önceki duruma döndü.`}); }
   catch(e){ s.msgs.push({w:'a',ts:nowMsgTs(),h:'⚠ Geri alma başarısız: '+e.message}); }
   aiRefresh(id); }
-async function aiStop(id){ const s=ai[id]; try{await api('/api/stop',{session:id});}catch(e){} s.pending=null; s.msgs=s.msgs.filter(m=>!m.ap&&!m.guardId); getSessionGuardApprovals(id).forEach(g=>removeGuardApproval(g.id)); s.running=false; s.streamText=''; s.msgs.push({w:'a',ts:nowMsgTs(),h:'■ Durduruldu. Çalışan iş kesildi.'}); aiRefresh(id); }
+async function aiStop(id){ const s=ai[id]; try{await api('/api/stop',{session:id});}catch(e){} s.pending=null; s.msgs=s.msgs.filter(m=>!m.ap&&!m.guardId); getSessionGuardApprovals(id).forEach(g=>removeGuardApproval(g.id)); s.running=false; s.streamText=''; s.msgs.push({w:'a',ts:nowMsgTs(),h:'■ Durduruldu. Çalışan iş kesildi.'}); aiRefresh(id); renderChatQueue(id); syncAllGemBoxes(); }
 function guardDecide(sessId,reqId,rootKey,allow){
   const s=ai[sessId];
   const cb=document.getElementById('galw-'+reqId);
@@ -8109,19 +8323,30 @@ function renderAI(m){
   </div>`;
   aiHead(active);
   renderSessions();
-  const inp=$('#aiInput'),go=()=>{
+  const inp=$('#aiInput'),go=(fromKey)=>{
     const cur=ai[active];
-    if(cur&&(cur.running||cur.pending)){ aiStop(active); return; }
     const v=inp.value;
-    if(!v.trim()&&!(cur&&cur.attachments&&cur.attachments.length))return;
+    const hasContent=Boolean(v.trim()||(cur&&((cur.attachments&&cur.attachments.length)||(cur.sources&&cur.sources.length))));
+    if(cur&&(cur.running||cur.pending)){
+      if(hasContent){
+        delete chatDrafts[active];
+        inp.value='';autoGrow(inp);syncGemBoxState(inp);
+        enqueueChatReq(active,v);
+      }else if(!fromKey){
+        aiStop(active);
+      }
+      return;
+    }
+    if(!hasContent) return;
     delete chatDrafts[active];
     inp.value='';autoGrow(inp);syncGemBoxState(inp);aiSend(active,v);
   };
   if(inp){ inp.dataset.sessId=active; if(chatDrafts[active]){ inp.value=chatDrafts[active]; autoGrow(inp); syncGemBoxState(inp); } }
-  $('#aiSend').onclick=go; inp.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();e.stopPropagation();if(!inp.value.trim()&&triggerActiveApproval(active,true))return;go()}}; inp.oninput=()=>{chatDrafts[active]=inp.value;autoGrow(inp);syncGemBoxState(inp);}; wireAiSlash(inp); inp.focus();
+  $('#aiSend').onclick=()=>go(false); inp.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();e.stopPropagation();if(!inp.value.trim()&&triggerActiveApproval(active,true))return;go(true)}}; inp.oninput=()=>{chatDrafts[active]=inp.value;autoGrow(inp);syncGemBoxState(inp);}; wireAiSlash(inp); inp.focus();
   wireChatDrop($('#aidrop'),()=>active,k=>{if(SK[k])aiSend(active,SK[k].prompt||('Skill: '+SK[k].h),k);});
   wireChatDrop($('#aichat'),()=>active);
   renderChatAttachments(active);
+  renderChatQueue(active);
   syncAllGemBoxes();
   const c=$('#aichat');
   const sessId=active;
@@ -8157,6 +8382,11 @@ async function aiSend(id,text,skill,ok,resume,explicitImgs,extraOpts){
   const s=ai[id]; if(!s) return;
   const skipUser=Boolean(extraOpts&&extraOpts.skipUserMsg);
   const rawText=String(text||'').trim();
+  const cdMatch=!skipUser?rawText.match(/^[/.]cd(?:\s+(.*))?$/i):null;
+  if(cdMatch){
+    aiCdCommand(id,(cdMatch[1]||'').trim());
+    return;
+  }
   if(!skipUser&&rawText&&typeof learnPetTasteFromText==='function') learnPetTasteFromText(rawText);
   if(!skill&&rawText.startsWith('/')){const k=rawText.slice(1).split(' ')[0]; if(SK[k])skill=k;}
   if(skill&&SK[skill]&&(SK[skill].kind==='cmd'||SK[skill].kind==='mode')){s.msgs.push({w:'me',ts:nowMsgTs(),h:'/'+skill});aiInstant(id,skill);return;}
@@ -8169,7 +8399,7 @@ async function aiSend(id,text,skill,ok,resume,explicitImgs,extraOpts){
     s.attachments=[];
     s.sources=[];
     renderChatAttachments(id);
-    const escTxt=rawText.replace(/</g,'&lt;').replace(/\n/g,'<br>');
+    const escTxt=renderUserChatHtml(rawText);
     const srcHtml=srcs.length?`<div class="chat-srcs">${srcs.map(sc=>{
       const sr=escAttr(sc.rel||'');
       const sn=escAttr(sc.label||(sc.rel||'').split('/').pop());
@@ -8812,8 +9042,10 @@ function startEvents(){
       if(isStudySessId(d.session)&&active!=='studychat'){s.unread=true;toast(`✓ "${s.title}" tamamlandı`,'studychat');}
       else if(!isSideId(d.session)&&active!==d.session){s.unread=true;toast(`✓ "${s.title}" tamamlandı`,d.session);}
       aiRefresh(d.session);
+      renderChatQueue(d.session);
       if(Array.isArray(d.touched_files)&&d.touched_files.length) autoOpenTouchedFiles(d.touched_files,d.session,wasRunning);
       else loadVault();
+      drainChatQueue(d.session);
     }
     else if(d.event==='auth'){
       lastHealthData.auth_running=d.status==='pending';
@@ -8853,6 +9085,7 @@ async function appendReplyToNote(btn){
   await appendMarkdownToNoteId(active,raw,btn,false);
 }
 async function loadChats(){
+  loadSessionCwds();
   try{
     const all=await api('/api/chats');
     let changed=false;
@@ -9753,6 +9986,16 @@ async function deleteActiveNote(id){
     invalidateNoteDomCache(id);
     delete pages[id];
     checkedSources.delete(rel);
+    let studySrcChanged=false;
+    Object.keys(studySourcesMap).forEach(sid=>{
+      if(!Array.isArray(studySourcesMap[sid])) return;
+      const filtered=studySourcesMap[sid].filter(r=>r!==rel);
+      if(filtered.length!==studySourcesMap[sid].length){
+        studySourcesMap[sid]=filtered;
+        studySrcChanged=true;
+      }
+    });
+    if(studySrcChanged) persistStudySourcesMap();
     closeTab(id,{silentUndo:true});
     if(typeof rvCurrentRel!=='undefined'&&rvCurrentRel===rel&&viewerPrev) closeRightViewer();
     await loadVault();
@@ -10538,8 +10781,8 @@ async function renderVaultNote(m,id){
           <button class="hb" id="extImgZIn" title="Büyüt (Scroll ↑)">＋</button>
           ${openSysBtn}
         </div>
-        <div id="extImgStage" style="flex:1;overflow:auto;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--bg)">
-          <img id="extImgEl" data-z="100" src="${escAttr(rawUrl)}" alt="${escAttr(p.t)}" draggable="false" style="max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.22);user-select:none">
+        <div id="extImgStage" style="flex:1;overflow:auto;display:flex;padding:24px;background:var(--bg)">
+          <img id="extImgEl" data-z="100" src="${escAttr(rawUrl)}" alt="${escAttr(p.t)}" draggable="false" style="margin:auto;flex:none;max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.22);user-select:none">
         </div>
       </div>`;
       const extStage=m.querySelector('#extImgStage');
@@ -10551,6 +10794,8 @@ async function renderVaultNote(m,id){
           extZ=z;
           extImg.dataset.z=String(z);
           extImg.style.zoom=String(z/100);
+          extImg.style.maxWidth=z>100?'none':'100%';
+          extImg.style.maxHeight=z>100?'none':'100%';
           if(extReset) extReset.textContent=z+'%';
         };
         wireTabImageZoomPan(extStage,{getZoom:()=>extZ,setZoom:setExtZ});
@@ -10616,8 +10861,8 @@ async function renderVaultNote(m,id){
           <button class="hb pdf-ai-btn" style="${isSrcChecked?'border-color:var(--ok);color:var(--ok)':'border-color:var(--cu);color:var(--cu)'}" onclick="event.stopPropagation();togglePdfDd(this)" title="AI Araçları">✨ AI ▾</button>
           <div class="pdf-dd-menu">
             <button class="${isSrcChecked?'on':''}" onclick="onSourceCheck('${rel}',!checkedSources.has('${rel}'));closePdfDds();renderMain()">${isSrcChecked?'✓ AI Kaynağı (Çıkar)':'＋ AI Kaynağına Bağla'}</button>
-            <button onclick="checkedSources.add('${rel}');rebuildTreeAndSources();closePdfDds();runSkill('ozet')">✨ AI ile Özetle</button>
-            <button onclick="checkedSources.add('${rel}');rebuildTreeAndSources();closePdfDds();runSkill('fisle')">▤ A4 Sınav Föyü Çıkar</button>
+            <button onclick="ensureCheckedSource('${rel}');rebuildTreeAndSources();closePdfDds();runSkill('ozet')">✨ AI ile Özetle</button>
+            <button onclick="ensureCheckedSource('${rel}');rebuildTreeAndSources();closePdfDds();runSkill('fisle')">▤ A4 Sınav Föyü Çıkar</button>
           </div>
         </div>
 
@@ -10699,8 +10944,8 @@ async function renderVaultNote(m,id){
           <button class="hb pdf-ai-btn" style="${isSrcChecked?'border-color:var(--ok);color:var(--ok)':'border-color:var(--cu);color:var(--cu)'}" onclick="event.stopPropagation();togglePdfDd(this)" title="AI Araçları">✨ AI ▾</button>
           <div class="pdf-dd-menu">
             <button class="${isSrcChecked?'on':''}" onclick="onSourceCheck('${escAttr(rel)}',!checkedSources.has('${escAttr(rel)}'));closePdfDds();renderMain()">${isSrcChecked?'✓ AI Kaynağı (Çıkar)':'＋ AI Kaynağına Bağla'}</button>
-            <button onclick="checkedSources.add('${escAttr(rel)}');rebuildTreeAndSources();closePdfDds();runSkill('ozet')">✨ AI ile Özetle</button>
-            <button onclick="checkedSources.add('${escAttr(rel)}');rebuildTreeAndSources();closePdfDds();runSkill('fisle')">▤ A4 Sınav Föyü Çıkar</button>
+            <button onclick="ensureCheckedSource('${escAttr(rel)}');rebuildTreeAndSources();closePdfDds();runSkill('ozet')">✨ AI ile Özetle</button>
+            <button onclick="ensureCheckedSource('${escAttr(rel)}');rebuildTreeAndSources();closePdfDds();runSkill('fisle')">▤ A4 Sınav Föyü Çıkar</button>
           </div>
         </div>
         <button class="hb pptx-ram-btn" style="border-color:var(--cu);color:var(--cu)" title="Tam Görünüm (RAM PDF) ile Hızlı Slaytlar arasında geçiş yap">⚡ Hızlı Slaytlar</button>
@@ -10929,7 +11174,7 @@ async function renderVaultNote(m,id){
         <span style="flex:1"></span>
         <button class="hb" id="docxRamPdfBtn" style="border-color:var(--cu);color:var(--cu)" title="Word belgesini RAM üzerinde birebir PDF görünümünde aç">📄 Tam Görünüm (RAM PDF)</button>
         <button class="hb" onclick="openExternalTarget(null,'${escAttr(rel)}')" title="Word uygulamasında aç">↗ Uygulamada Aç</button>
-        <button class="hb" style="border-color:var(--cu);color:var(--cu)" onclick="checkedSources.add('${rel}');rebuildTreeAndSources();runSkill('ozet')">✨ AI Özetle</button>
+        <button class="hb" style="border-color:var(--cu);color:var(--cu)" onclick="ensureCheckedSource('${rel}');rebuildTreeAndSources();runSkill('ozet')">✨ AI Özetle</button>
         <button class="hb" onclick="dockDocToRightAndReturn('${id}')">📌 Sağ Panele Al</button>
         <button class="hb" onclick="window.print()">🖨 A4 Yazdır</button>
       </div>
@@ -16093,22 +16338,33 @@ function renderStudyChat(m){
   m.innerHTML=`<div class="sc-wrap"><div class="sc-head"><b>Sohbet</b><label class="sc-src-wrap" title="Kasa değiştir (her kasa kendi sohbetine ve Studio notlarına sahiptir)">📚 <select class="sc-src-sel" id="scSrcSel" onchange="selectKasaFilter(this.value)"></select><svg class="sc-src-chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></label><span style="flex:1"></span><button class="hb" onclick="clearSrcAi()" title="Bu kasanın sohbetini sıfırla">🧹 Temizle</button><button class="hb stop" id="scStop" style="display:none" onclick="aiStop(getStudySessId())">■ Dur</button></div>
     <div class="sc-body" id="scChat"></div>
     <div class="sc-foot"><div class="sc-chips" id="scChips"></div><div class="sc-foot-in">${gemComposerHtml({sessId:sid,inputId:'scIn',sendId:'scGo',attachId:'scAttach',placeholder:"Kaynaklarınıza ve AgyDesk'e sorun…",compact:false,showDisclaimer:true})}</div></div></div>`;
-  const i=$('#scIn'), go=()=>{
+  const i=$('#scIn'), go=(fromKey)=>{
     const curSid=getStudySessId();
     const cur=ensureStudySession(curSid);
-    if(cur&&(cur.running||cur.pending)){ aiStop(curSid); return; }
     const v=i.value;
-    if(!v.trim()&&!(cur&&cur.attachments&&cur.attachments.length)) return;
+    const hasContent=Boolean(v.trim()||(cur&&((cur.attachments&&cur.attachments.length)||(cur.sources&&cur.sources.length))));
+    if(cur&&(cur.running||cur.pending)){
+      if(hasContent){
+        delete chatDrafts[curSid];
+        i.value=''; autoGrow(i); syncGemBoxState(i);
+        enqueueChatReq(curSid,v);
+      }else if(!fromKey){
+        aiStop(curSid);
+      }
+      return;
+    }
+    if(!hasContent) return;
     delete chatDrafts[curSid];
     i.value=''; autoGrow(i); syncGemBoxState(i); studioSend(v);
   };
   if(i){ i.dataset.sessId=sid; if(chatDrafts[sid]){ i.value=chatDrafts[sid]; autoGrow(i); syncGemBoxState(i); } }
-  $('#scGo').onclick=go;
-  i.onkeydown=e=>{ if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){ e.preventDefault(); e.stopPropagation(); if(!i.value.trim()&&triggerActiveApproval(getStudySessId(),true)) return; go(); } };
+  $('#scGo').onclick=()=>go(false);
+  i.onkeydown=e=>{ if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){ e.preventDefault(); e.stopPropagation(); if(!i.value.trim()&&triggerActiveApproval(getStudySessId(),true)) return; go(true); } };
   i.oninput=()=>{ chatDrafts[getStudySessId()]=i.value; autoGrow(i); syncGemBoxState(i); };
   wireAiSlash(i);
   wireChatDrop(m.querySelector('.sc-wrap'),()=>getStudySessId());
   renderChatAttachments(sid);
+  renderChatQueue(sid);
   syncAllGemBoxes();
   if(typeof syncMainResizeAnchorTarget==='function') syncMainResizeAnchorTarget(false);
   updateSideAiCtx(); renderStudyChatBody(); i.focus({preventScroll:true});
@@ -16211,15 +16467,24 @@ function chat(who,html){
   renderSideAi();
 }
 function autoGrow(el){el.style.height='auto';el.style.height=Math.min(el.scrollHeight+2,Math.round(innerHeight*0.5))+'px'}
-function send(){
+function send(fromKey){
   const cur=ai.side_ai;
-  if(cur&&(cur.running||cur.pending)){ aiStop('side_ai'); return; }
   const i=$('#chatIn'),q=i.value.trim();
-  if(!q&&!(cur&&cur.attachments&&cur.attachments.length))return;
+  const hasContent=Boolean(q||(cur&&((cur.attachments&&cur.attachments.length)||(cur.sources&&cur.sources.length))));
+  if(cur&&(cur.running||cur.pending)){
+    if(hasContent){
+      i.value='';autoGrow(i);syncGemBoxState(i);
+      enqueueChatReq('side_ai',q);
+    }else if(!fromKey){
+      aiStop('side_ai');
+    }
+    return;
+  }
+  if(!hasContent)return;
   i.value='';autoGrow(i);syncGemBoxState(i);
   aiSend('side_ai',q);
 }
-$('#send').onclick=send; $('#chatIn').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();e.stopPropagation();if(!e.target.value.trim()&&triggerActiveApproval('side_ai',true))return;send()}}; $('#chatIn').oninput=e=>{autoGrow(e.target);syncGemBoxState(e.target);}; wireAiSlash($('#chatIn'));
+$('#send').onclick=()=>send(false); $('#chatIn').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();e.stopPropagation();if(!e.target.value.trim()&&triggerActiveApproval('side_ai',true))return;send(true)}}; $('#chatIn').oninput=e=>{autoGrow(e.target);syncGemBoxState(e.target);}; wireAiSlash($('#chatIn'));
 wireChatDrop($('#rb-ai'),()=>'side_ai');
 
 /* ---------- Sağ sekmeler & Panel düğmeleri ---------- */
@@ -16733,6 +16998,10 @@ document.addEventListener('keydown',e=>{
     if(notionState.slashOpen){ closeNotionSlash(); return; }
     if(notionState.activeMathChip){ closeInlineMathPop(); return; }
     if($('#gcalModalBg')?.classList.contains('show')){ closeCalModal(); return; }
+    if($('#kasaModalBg')?.classList.contains('show')){ closeKasaModal(); return; }
+    if(_gemPlusMenu){ closeGemPlusMenu(); return; }
+    const runSid=getActiveRunningChatSession(e.target);
+    if(runSid){ e.preventDefault(); aiStop(runSid); return; }
     if(app.classList.contains('zen')){ toggleZen(); return; }
     closeKasaModal();
   }
@@ -16839,7 +17108,7 @@ Object.assign(SK,{
 });
 const GROUPS=[
  ['Mühendislik & Ders Araçları',[['ozet','≡','Aktif notu & kaynakları özetle',''],['fisle','▤','A4 iki sütun sınav föyü hazırla',''],['spice','∿','Devre analizi & SPICE netlist',''],['teardown','⬡','Sistem & kayıp mekanizması analizi',''],['whisper','◉','Ham metni ders notuna yapılandır',''],['pcb','▣','Donanım & şema blok taslağı','']]],
- ['Komutlar',[['browser','🌐','Açık Chrome penceresine bağlan',''],['usage','◔','Canlı agy /usage kotası','cmd'],['compact','⇲','Bağlamı sıkıştır','cmd'],['clear','⌫','Oturumu temizle','cmd'],['plan','☰','Adım adım çalışma planı',''],['goal','◎','Uzun hedef modu',''],['boost','⚡','Derin matematiksel analiz','']]],
+ ['Komutlar',[['cd','📂','Çalışma dizinini değiştir (/cd veya .cd)','cmd'],['browser','🌐','Açık Chrome penceresine bağlan',''],['usage','◔','Canlı agy /usage kotası','cmd'],['compact','⇲','Bağlamı sıkıştır','cmd'],['clear','⌫','Oturumu temizle','cmd'],['plan','☰','Adım adım çalışma planı',''],['goal','◎','Uzun hedef modu',''],['boost','⚡','Derin matematiksel analiz','']]],
  ['Modlar',[['caveman','🪨','Kısa, token tasarruflu yanıt','mode'],['caveman-commit','↳','Commit mesajı',''],['caveman-review','✓','Kısa inceleme','']]],
  ['Yetenekler',[['graphify','⌘','Kavram grafı çıkar',''],['investigate-first','?','Önce teşhis',''],['surgical-patch','✂','Dar yama',''],['safe-refactor','⟳','Güvenli refactor',''],['lean-build','▢','Sade geliştirme',''],['verify-and-stop','■','Doğrula ve dur',''],['llm-council','☷','Çok perspektifli karar','']]]
 ];
@@ -16870,8 +17139,99 @@ $('#skQ').oninput=e=>buildSkills(e.target.value);
 document.addEventListener('dragstart',e=>{const s=e.target.closest&&e.target.closest('.skill[data-skill]'); if(s)e.dataTransfer.setData('text/plain',s.dataset.skill);});
 buildSkills();
 
-/* ---------- VS Code IntelliSense Tarzı AI /Komut Otomatik Tamamlama ---------- */
-const _aiSlash={el:null,inp:null,items:[],idx:0,start:0,end:0,q:''};
+/* ---------- VS Code IntelliSense Tarzı AI /Komut & \Matematik Otomatik Tamamlama ---------- */
+const AI_MATH_CATALOG=[
+  {key:'frac',ic:'a/b',desc:'Kesir (a/b)',tex:'\\frac{|}{}',kw:'kesir bolme oran fraction',top:1},
+  {key:'sqrt',ic:'√',desc:'Karekök',tex:'\\sqrt{|}',kw:'kok karekok root',top:1},
+  {key:'nroot',ic:'ⁿ√',desc:'n. dereceden kök',tex:'\\sqrt[|]{}',kw:'kok derece root'},
+  {key:'pow',ic:'xⁿ',desc:'Üs / kuvvet',tex:'^{|}',kw:'us kuvvet power ust',top:1},
+  {key:'sub',ic:'xₙ',desc:'Alt indis',tex:'_{|}',kw:'indis alt subscript',top:1},
+  {key:'int',ic:'∫',desc:'Belirli integral',tex:'\\int_{0}^{\\infty} | \\,dx',kw:'integral',top:1},
+  {key:'iint',ic:'∬',desc:'Çift integral',tex:'\\iint_{|} ',kw:'cift integral'},
+  {key:'oint',ic:'∮',desc:'Kapalı yol integrali',tex:'\\oint_{|} ',kw:'kapali integral cevrim'},
+  {key:'sum',ic:'∑',desc:'Toplam (Sigma)',tex:'\\sum_{n=1}^{|} ',kw:'toplam sigma seri',top:1},
+  {key:'prod',ic:'∏',desc:'Çarpım (Pi)',tex:'\\prod_{k=1}^{|} ',kw:'carpim pi'},
+  {key:'lim',ic:'lim',desc:'Limit',tex:'\\lim_{x \\to |} ',kw:'limit yakinsama',top:1},
+  {key:'diff',ic:'d/dx',desc:'Türev (dy/dx)',tex:'\\frac{d|}{dx}',kw:'turev derivative',top:1},
+  {key:'pdiff',ic:'∂/∂x',desc:'Kısmi türev',tex:'\\frac{\\partial |}{\\partial x}',kw:'kismi turev partial'},
+  {key:'vec',ic:'v⃗',desc:'Vektör',tex:'\\vec{|}',kw:'vektor vector'},
+  {key:'hat',ic:'x̂',desc:'Birim vektör / şapka',tex:'\\hat{|}',kw:'sapka birim vektor'},
+  {key:'bar',ic:'x̄',desc:'Ortalama / üst çizgi',tex:'\\bar{|}',kw:'ortalama cizgi eslenik'},
+  {key:'dot',ic:'ẋ',desc:'Zaman türevi (tek nokta)',tex:'\\dot{|}',kw:'nokta zaman turevi'},
+  {key:'ddot',ic:'ẍ',desc:'İkinci zaman türevi',tex:'\\ddot{|}',kw:'iki nokta ivme'},
+  {key:'mat',ic:'[ ]',desc:'2×2 Matris',tex:'\\begin{bmatrix} | & \\\\ & \\end{bmatrix}',kw:'matris matrix',top:1},
+  {key:'det',ic:'|A|',desc:'Determinant',tex:'\\begin{vmatrix} | & \\\\ & \\end{vmatrix}',kw:'determinant'},
+  {key:'cases',ic:'{',desc:'Parçalı fonksiyon',tex:'\\begin{cases} |, & \\\\ , & \\end{cases}',kw:'parcali fonksiyon cases'},
+  {key:'laplace',ic:'ℒ',desc:'Laplace dönüşümü',tex:'\\mathcal{L}\\{|\\}',kw:'laplace donusum kontrol'},
+  {key:'fourier',ic:'ℱ',desc:'Fourier dönüşümü',tex:'\\mathcal{F}\\{|\\}',kw:'fourier donusum sinyal'},
+  {key:'alpha',ic:'α',desc:'Alfa',tex:'\\alpha',kw:'alfa yunan',top:1},
+  {key:'beta',ic:'β',desc:'Beta',tex:'\\beta',kw:'beta yunan'},
+  {key:'gamma',ic:'γ',desc:'Gama',tex:'\\gamma',kw:'gama yunan'},
+  {key:'Gamma',ic:'Γ',desc:'Büyük Gama (Yansıma)',tex:'\\Gamma',kw:'gama yansima smith'},
+  {key:'delta',ic:'δ',desc:'Delta',tex:'\\delta',kw:'delta dirac yunan'},
+  {key:'Delta',ic:'Δ',desc:'Büyük Delta (Fark)',tex:'\\Delta',kw:'delta fark degisim'},
+  {key:'epsilon',ic:'ε',desc:'Epsilon',tex:'\\varepsilon',kw:'epsilon yunan'},
+  {key:'zeta',ic:'ζ',desc:'Zeta (Sönüm oranı)',tex:'\\zeta',kw:'zeta sonum kontrol'},
+  {key:'eta',ic:'η',desc:'Eta (Verim)',tex:'\\eta',kw:'eta verim'},
+  {key:'theta',ic:'θ',desc:'Teta (Açı)',tex:'\\theta',kw:'teta aci faz'},
+  {key:'lambda',ic:'λ',desc:'Lambda (Dalga boyu)',tex:'\\lambda',kw:'lambda dalga boyu ozdeger'},
+  {key:'mu',ic:'μ',desc:'Mü (Mikro)',tex:'\\mu',kw:'mu mikro'},
+  {key:'pi',ic:'π',desc:'Pi sayısı',tex:'\\pi',kw:'pi',top:1},
+  {key:'rho',ic:'ρ',desc:'Ro (Yoğunluk / Özdirenç)',tex:'\\rho',kw:'ro yogunluk'},
+  {key:'sigma',ic:'σ',desc:'Sigma (Standart sapma)',tex:'\\sigma',kw:'sigma sapma iletkenlik'},
+  {key:'tau',ic:'τ',desc:'Tau (Zaman sabiti)',tex:'\\tau',kw:'tau zaman sabiti tork'},
+  {key:'phi',ic:'φ',desc:'Fi (Faz açısı)',tex:'\\phi',kw:'fi faz aci'},
+  {key:'psi',ic:'ψ',desc:'Psi',tex:'\\psi',kw:'psi'},
+  {key:'omega',ic:'ω',desc:'Omega (Açısal frekans)',tex:'\\omega',kw:'omega frekans acisal',top:1},
+  {key:'Omega',ic:'Ω',desc:'Büyük Omega (Ohm)',tex:'\\Omega',kw:'ohm direnc omega'},
+  {key:'infty',ic:'∞',desc:'Sonsuzluk',tex:'\\infty',kw:'sonsuz infinity'},
+  {key:'pm',ic:'±',desc:'Artı-eksi',tex:'\\pm',kw:'arti eksi tolerans'},
+  {key:'mp',ic:'∓',desc:'Eksi-artı',tex:'\\mp',kw:'eksi arti'},
+  {key:'times',ic:'×',desc:'Çarpı / Vektörel çarpım',tex:'\\times',kw:'carpi carpim'},
+  {key:'cdot',ic:'·',desc:'Nokta çarpım',tex:'\\cdot',kw:'nokta carpim dot'},
+  {key:'div',ic:'÷',desc:'Bölü işareti',tex:'\\div',kw:'bolu bolme'},
+  {key:'leq',ic:'≤',desc:'Küçük eşit',tex:'\\leq',kw:'kucuk esit'},
+  {key:'geq',ic:'≥',desc:'Büyük eşit',tex:'\\geq',kw:'buyuk esit'},
+  {key:'neq',ic:'≠',desc:'Eşit değil',tex:'\\neq',kw:'esit degil'},
+  {key:'approx',ic:'≈',desc:'Yaklaşık eşit',tex:'\\approx',kw:'yaklasik'},
+  {key:'equiv',ic:'≡',desc:'Denk / Özdeş',tex:'\\equiv',kw:'denk ozdes'},
+  {key:'propto',ic:'∝',desc:'Orantılı',tex:'\\propto',kw:'orantili'},
+  {key:'to',ic:'→',desc:'Sağa ok / yaklaşır',tex:'\\to',kw:'ok saga arrow rightarrow'},
+  {key:'leftarrow',ic:'←',desc:'Sola ok',tex:'\\leftarrow',kw:'ok sola arrow'},
+  {key:'leftrightarrow',ic:'↔',desc:'Çift yönlü ok',tex:'\\leftrightarrow',kw:'cift ok'},
+  {key:'Rightarrow',ic:'⇒',desc:'İse (Gerektirir)',tex:'\\Rightarrow',kw:'ise gerektirir implies'},
+  {key:'Leftrightarrow',ic:'⇔',desc:'Ancak ve ancak',tex:'\\Leftrightarrow',kw:'ancak iff'},
+  {key:'partial',ic:'∂',desc:'Kısmi türev sembolü',tex:'\\partial',kw:'kismi turev'},
+  {key:'nabla',ic:'∇',desc:'Nabla / Gradyan',tex:'\\nabla',kw:'nabla gradyan diverjans rotasyonel'},
+  {key:'angle',ic:'∠',desc:'Açı / Fazör',tex:'\\angle ',kw:'aci fazor'},
+  {key:'deg',ic:'°',desc:'Derece',tex:'^\\circ',kw:'derece degree'},
+  {key:'in',ic:'∈',desc:'Elemanıdır',tex:'\\in',kw:'eleman kume'},
+  {key:'forall',ic:'∀',desc:'Her (Evrensel)',tex:'\\forall',kw:'her'},
+  {key:'exists',ic:'∃',desc:'En az bir (Var)',tex:'\\exists',kw:'var'},
+  {key:'sin',ic:'sin',desc:'Sinüs',tex:'\\sin(|)',kw:'sinus trig'},
+  {key:'cos',ic:'cos',desc:'Kosinüs',tex:'\\cos(|)',kw:'kosinus trig'},
+  {key:'tan',ic:'tan',desc:'Tanjant',tex:'\\tan(|)',kw:'tanjant trig'},
+  {key:'ln',ic:'ln',desc:'Doğal logaritma',tex:'\\ln(|)',kw:'logaritma'},
+  {key:'log',ic:'log',desc:'Logaritma',tex:'\\log_{10}(|)',kw:'logaritma db'},
+  {key:'exp',ic:'eˣ',desc:'Üstel fonksiyon',tex:'e^{|}',kw:'ustel exponential'}
+].map(it=>({...it,kind:'math',group:'Matematik'}));
+
+function isInsideMathDelim(textBefore){
+  let inSingle=false, inDouble=false;
+  for(let i=0;i<textBefore.length;i++){
+    if(textBefore[i]==='\\'){ i++; continue; }
+    if(textBefore[i]==='$'){
+      if(textBefore[i+1]==='$'){
+        if(!inSingle){ inDouble=!inDouble; i++; }
+      }else if(!inDouble){
+        inSingle=!inSingle;
+      }
+    }
+  }
+  return inSingle||inDouble;
+}
+
+const _aiSlash={el:null,inp:null,items:[],idx:0,start:0,end:0,q:'',trig:'/',cdCmd:'/cd',cdBase:'',cdSeq:0,cdTimer:null};
 function getAiSlashCatalog(){
   const list=[], seen=new Set();
   GROUPS.forEach(([group,items])=>{
@@ -16894,11 +17254,19 @@ function ensureAiSlashEl(){
   el.id='aiSlashMenu';
   document.body.appendChild(el);
   el.addEventListener('mousedown',e=>{
+    const drill=e.target.closest('.ai-slash-drill');
+    if(drill){
+      e.preventDefault();
+      e.stopPropagation();
+      const it=_aiSlash.items[+drill.dataset.i];
+      if(it) applyAiSlash(it,{drill:true});
+      return;
+    }
     const row=e.target.closest('.ai-slash-item');
     if(!row) return;
     e.preventDefault();
     const it=_aiSlash.items[+row.dataset.i];
-    if(it) applyAiSlash(it);
+    if(it) applyAiSlash(it,{exec:true});
   });
   document.addEventListener('mousedown',e=>{
     if(!_aiSlash.el||!_aiSlash.el.classList.contains('show')) return;
@@ -16912,29 +17280,52 @@ function closeAiSlash(){
   _aiSlash.items=[];
   _aiSlash.idx=0;
 }
-function highlightSlashCmd(key,q){
-  if(!q) return '/'+key;
+function highlightSlashCmd(key,q,prefix='/'){
+  if(!q) return prefix+key;
   const idx=key.toLowerCase().indexOf(q);
-  if(idx<0) return '/'+key;
-  return '/'+key.slice(0,idx)+'<mark>'+key.slice(idx,idx+q.length)+'</mark>'+key.slice(idx+q.length);
+  if(idx<0) return prefix+key;
+  return prefix+key.slice(0,idx)+'<mark>'+key.slice(idx,idx+q.length)+'</mark>'+key.slice(idx+q.length);
 }
 function renderAiSlash(){
   const el=ensureAiSlashEl();
-  const {items,idx,q,inp}=_aiSlash;
-  if(!inp||!items.length){
-    el.innerHTML=`<div class="ai-slash-empty">“/${q}” ile eşleşen komut yok</div>`;
+  const {items,idx,q,inp,trig}=_aiSlash;
+  if(trig==='cd'){
+    const head=`<div class="ai-slash-cdhead"><span class="ai-slash-cdpath" title="${escAttr(_aiSlash.cdBase||'')}">📂 ${escHtml(_aiSlash.cdBase||'…')}</span><span class="ai-slash-cdhint">Tab: içine gir · Enter: geç</span></div>`;
+    if(!inp||!items.length){
+      el.innerHTML=`${head}<div class="ai-slash-empty">“${escHtml(q||'')}” ile eşleşen alt klasör yok</div>`;
+    }else{
+      const rows=items.map((it,i)=>{
+        const isParent=it.kind==='cd_parent';
+        const tags=[];
+        if(isParent) tags.push('<span class="ai-slash-tag cmd">ÜST</span>');
+        if(it.kind==='cd_home') tags.push('<span class="ai-slash-tag mode">ANA</span>');
+        if(it.is_git) tags.push('<span class="ai-slash-tag git">git</span>');
+        if(it.has_graphify) tags.push('<span class="ai-slash-tag graph">graph</span>');
+        const drillBtn=`<button type="button" class="ai-slash-drill" data-i="${i}" title="İçine gir (Tab)">→</button>`;
+        return `<div class="ai-slash-item${isParent?' is-parent':''}${i===idx?' on':''}" data-i="${i}"><span class="ai-slash-ic">${it.ic}</span><span class="ai-slash-cmd">${highlightSlashCmd(it.key,q,'')}</span><span class="ai-slash-desc" title="${escAttr(it.desc||'')}">${escHtml(it.desc||'')}</span>${tags.join('')}${drillBtn}</div>`;
+      }).join('');
+      el.innerHTML=`${head}<div class="ai-slash-list">${rows}</div><div class="ai-slash-foot"><span>↑↓ gezin · Tab içine gir · Enter geç</span><span>Esc kapat</span></div>`;
+    }
+  }else if(!inp||!items.length){
+    el.innerHTML=`<div class="ai-slash-empty">“${trig}${escHtml(q)}” ile eşleşen ${trig==='\\'?'matematik ifadesi':'komut'} yok</div>`;
   }else{
+    let seenNonMath=false, sepInserted=false;
     const rows=items.map((it,i)=>{
-      const tagCls=it.kind==='cmd'?'cmd':(it.kind==='mode'?'mode':'');
-      const tagTxt=it.kind==='cmd'?'Komut':(it.kind==='mode'?'Mod':'Skill');
-      return `<div class="ai-slash-item${i===idx?' on':''}" data-i="${i}"><span class="ai-slash-ic">${it.ic}</span><span class="ai-slash-cmd">${highlightSlashCmd(it.key,q)}</span><span class="ai-slash-desc">${it.desc}</span><span class="ai-slash-tag ${tagCls}">${tagTxt}</span></div>`;
+      const isMath=it.kind==='math';
+      let sepHtml='';
+      if(!isMath) seenNonMath=true;
+      else if(seenNonMath&&!sepInserted){ sepInserted=true; sepHtml='<div class="ai-slash-sep">∑ Matematik</div>'; }
+      const tagCls=isMath?'math':(it.kind==='cmd'?'cmd':(it.kind==='mode'?'mode':''));
+      const tagTxt=isMath?'Mat':(it.kind==='cmd'?'Komut':(it.kind==='mode'?'Mod':'Skill'));
+      const pref=isMath?'\\':'/';
+      return `${sepHtml}<div class="ai-slash-item${isMath?' is-math':''}${i===idx?' on':''}" data-i="${i}"><span class="ai-slash-ic">${it.ic}</span><span class="ai-slash-cmd">${highlightSlashCmd(it.key,q,pref)}</span><span class="ai-slash-desc">${escHtml(it.desc)}</span><span class="ai-slash-tag ${tagCls}">${tagTxt}</span></div>`;
     }).join('');
     el.innerHTML=`<div class="ai-slash-list">${rows}</div><div class="ai-slash-foot"><span>↑↓ gezin · Tab / Enter seç</span><span>Esc kapat</span></div>`;
   }
   el.classList.add('show');
   const box=inp.closest('.gem-box')||inp;
   const r=box.getBoundingClientRect();
-  const w=Math.min(380,Math.max(280,r.width));
+  const w=Math.min(trig==='cd'?460:380,Math.max(280,r.width));
   el.style.width=w+'px';
   const mh=el.offsetHeight||240;
   const left=Math.max(8,Math.min(r.left,innerWidth-w-8));
@@ -16944,48 +17335,229 @@ function renderAiSlash(){
   const activeRow=el.querySelector('.ai-slash-item.on');
   if(activeRow) activeRow.scrollIntoView({block:'nearest'});
 }
-function syncAiSlash(inp){
-  if(!inp) return;
-  const pos=inp.selectionStart??inp.value.length;
-  const before=inp.value.slice(0,pos);
-  const m=before.match(/(?:^|\s)(\/([a-zA-Z0-9_-]*))$/);
-  if(!m){ closeAiSlash(); return; }
-  const q=(m[2]||'').toLowerCase();
-  const catalog=getAiSlashCatalog();
-  const matched=catalog.map(it=>{
-    const kl=it.key.toLowerCase(), dl=it.desc.toLowerCase();
+function matchCatalogItems(list,q){
+  return list.map(it=>{
+    const kl=it.key.toLowerCase(), dl=(it.desc||'').toLowerCase(), kw=(it.kw||'').toLowerCase();
     let score=99;
     if(!q) score=0;
     else if(kl.startsWith(q)) score=0;
     else if(kl.includes(q)) score=1;
-    else if(dl.includes(q)) score=2;
+    else if(kw.includes(q)||dl.includes(q)) score=2;
     return score<99?{it,score}:null;
   }).filter(Boolean).sort((a,b)=>a.score-b.score).map(x=>x.it);
+}
+function fetchCdCompletions(inp,cdCmd,argRaw){
+  const sid=(inp.dataset&&inp.dataset.sessId)||active||'';
+  const seq=++_aiSlash.cdSeq;
+  if(_aiSlash.cdTimer){ clearTimeout(_aiSlash.cdTimer); _aiSlash.cdTimer=null; }
+  _aiSlash.cdTimer=setTimeout(async ()=>{
+    try{
+      const url=`/api/fs/dirs?session=${encodeURIComponent(sid)}&input=${encodeURIComponent(argRaw||'')}`;
+      const r=await api(url);
+      if(seq!==_aiSlash.cdSeq||_aiSlash.inp!==inp||_aiSlash.trig!=='cd') return;
+      const flt=(r.filter||'').toLowerCase();
+      const pref=r.prefix_text||'';
+      const items=[];
+      if(r.parent&&(!flt||'..'.startsWith(flt))){
+        items.push({
+          kind:'cd_parent',
+          key:'..',
+          ic:'↩',
+          desc:r.parent,
+          insert:pref+'..',
+          fullPath:r.parent
+        });
+      }
+      (r.dirs||[]).forEach(d=>{
+        items.push({
+          kind:'cd_dir',
+          key:d.name,
+          ic:(d.is_git||d.has_graphify)?'📦':'📁',
+          desc:d.path,
+          insert:d.insert,
+          fullPath:d.path,
+          is_git:!!d.is_git,
+          has_graphify:!!d.has_graphify
+        });
+      });
+      if(r.default_cwd&&r.base&&r.base.toLowerCase()!==r.default_cwd.toLowerCase()&&(!flt||'~'.startsWith(flt))){
+        items.push({
+          kind:'cd_home',
+          key:'~',
+          ic:'🏠',
+          desc:r.default_cwd+' (Ana dizin)',
+          insert:'~',
+          fullPath:r.default_cwd
+        });
+      }
+      _aiSlash.cdCmd=cdCmd;
+      _aiSlash.cdBase=r.base||r.cwd||'';
+      _aiSlash.q=flt;
+      _aiSlash.items=items;
+      _aiSlash.idx=0;
+      renderAiSlash();
+    }catch(_){}
+  },35);
+}
+function syncAiSlash(inp){
+  if(!inp) return;
+  const pos=inp.selectionStart??inp.value.length;
+  const before=inp.value.slice(0,pos);
+  const mcd=before.match(/^\s*([/.]cd)(?:\s+(.*))?$/i);
+  if(mcd){
+    _aiSlash.inp=inp;
+    _aiSlash.start=0;
+    _aiSlash.end=pos;
+    _aiSlash.trig='cd';
+    _aiSlash.cdCmd=mcd[1];
+    fetchCdCompletions(inp,mcd[1],mcd[2]||'');
+    return;
+  }
+  const mb=before.match(/(\\([a-zA-Z0-9_-]*))$/);
+  const ms=!mb?before.match(/(?:^|\s)(\/([a-zA-Z0-9_-]*))$/):null;
+  const m=mb||ms;
+  if(!m){ closeAiSlash(); return; }
+  const trig=mb?'\\':'/';
+  const q=(m[2]||'').toLowerCase();
+  let matched;
+  if(trig==='\\'){
+    matched=matchCatalogItems(AI_MATH_CATALOG,q);
+  }else{
+    const cmdMatched=matchCatalogItems(getAiSlashCatalog(),q);
+    const mathSrc=q?AI_MATH_CATALOG:AI_MATH_CATALOG.filter(x=>x.top);
+    const mathMatched=matchCatalogItems(mathSrc,q);
+    matched=[...cmdMatched,...mathMatched];
+  }
   _aiSlash.inp=inp;
   _aiSlash.start=pos-m[1].length;
   _aiSlash.end=pos;
   _aiSlash.q=q;
+  _aiSlash.trig=trig;
   _aiSlash.items=matched;
   _aiSlash.idx=0;
   renderAiSlash();
 }
-function applyAiSlash(it){
+function applyAiSlash(it,opts){
   const inp=_aiSlash.inp; if(!inp) return;
-  const suffix=(it.kind==='cmd'||it.kind==='mode')?'':' ';
-  const ins='/'+it.key+suffix;
+  if(it.kind==='cd_dir'||it.kind==='cd_parent'||it.kind==='cd_home'){
+    const sid=(inp.dataset&&inp.dataset.sessId)||active;
+    if(opts&&opts.drill){
+      const nextVal=`${_aiSlash.cdCmd||'/cd'} ${it.insert}/`;
+      inp.value=nextVal;
+      inp.focus();
+      inp.setSelectionRange(nextVal.length,nextVal.length);
+      autoGrow(inp);
+      syncGemBoxState(inp);
+      syncAiSlash(inp);
+      return;
+    }
+    inp.value='';
+    delete chatDrafts[sid];
+    autoGrow(inp);
+    syncGemBoxState(inp);
+    closeAiSlash();
+    aiCdCommand(sid,it.fullPath||it.insert);
+    return;
+  }
   const v=inp.value;
+  let ins='', cursorOffset=0;
+  if(it.kind==='math'){
+    const rawTex=it.tex||('\\'+it.key);
+    const pipeIdx=rawTex.indexOf('|');
+    const cleanTex=pipeIdx>=0?(rawTex.slice(0,pipeIdx)+rawTex.slice(pipeIdx+1)):rawTex;
+    const inside=isInsideMathDelim(v.slice(0,_aiSlash.start));
+    if(inside){
+      ins=cleanTex;
+      cursorOffset=pipeIdx>=0?pipeIdx:ins.length;
+    }else{
+      ins='$'+cleanTex+'$';
+      cursorOffset=pipeIdx>=0?(1+pipeIdx):ins.length;
+    }
+  }else{
+    const suffix=(it.key==='cd')?' ':((it.kind==='cmd'||it.kind==='mode')?'':' ');
+    ins='/'+it.key+suffix;
+    cursorOffset=ins.length;
+  }
   inp.value=v.slice(0,_aiSlash.start)+ins+v.slice(_aiSlash.end);
-  const nextPos=_aiSlash.start+ins.length;
+  const nextPos=_aiSlash.start+cursorOffset;
   inp.focus();
   inp.setSelectionRange(nextPos,nextPos);
   autoGrow(inp);
   syncGemBoxState(inp);
+  syncGemMathPreview(inp);
+  if(it.key==='cd'){ syncAiSlash(inp); return; }
   closeAiSlash();
+}
+function extractChatMathExprs(text){
+  if(!text||!text.includes('$')) return [];
+  const res=[];
+  const re=/\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g;
+  let m;
+  while((m=re.exec(text))!==null){
+    if(m[1]!==undefined){
+      const t=m[1].trim();
+      if(t) res.push({tex:t,display:true});
+    }else if(m[2]!==undefined){
+      const raw=m[2];
+      if(!raw.trim()||/^\s|\s$/.test(raw)) continue;
+      if(/^\d+(?:[.,]\d+)?$/.test(raw.trim())) continue;
+      res.push({tex:raw.trim(),display:false});
+    }
+  }
+  return res;
+}
+function syncGemMathPreview(inp){
+  if(!inp) return;
+  const box=inp.closest('.gem-box'); if(!box) return;
+  let prev=box.querySelector('.gem-math-prev');
+  const exprs=extractChatMathExprs(inp.value||'');
+  if(!exprs.length||!window.katex){
+    if(prev){ prev.classList.remove('show'); prev.innerHTML=''; }
+    box.classList.remove('has-math-prev');
+    return;
+  }
+  if(!prev){
+    prev=document.createElement('div');
+    prev.className='gem-math-prev';
+    box.insertBefore(prev,inp);
+  }
+  prev.innerHTML=exprs.map(ex=>{
+    const html=renderKatexSafe(ex.tex,ex.display);
+    return ex.display?html:`<span class="gem-mp-chip">${html}</span>`;
+  }).join('');
+  prev.classList.add('show');
+  box.classList.add('has-math-prev');
+}
+function renderUserChatHtml(rawText){
+  if(!rawText) return '';
+  if(!rawText.includes('$')||!window.katex){
+    return rawText.replace(/</g,'&lt;').replace(/\n/g,'<br>');
+  }
+  const stashed=[];
+  const stash=(tex,display)=>{
+    const idx=stashed.length;
+    stashed.push({tex,display});
+    return `@@UMATH_${idx}@@`;
+  };
+  let s=rawText.replace(/\$\$([\s\S]+?)\$\$/g,(full,inner)=>{
+    const t=inner.trim();
+    return t?stash(t,true):full;
+  });
+  s=s.replace(/\$([^$\n]+?)\$/g,(full,inner)=>{
+    if(!inner.trim()||/^\s|\s$/.test(inner)) return full;
+    if(/^\d+(?:[.,]\d+)?$/.test(inner.trim())) return full;
+    return stash(inner.trim(),false);
+  });
+  s=s.replace(/</g,'&lt;').replace(/\n/g,'<br>');
+  return s.replace(/@@UMATH_(\d+)@@/g,(_,i)=>{
+    const item=stashed[+i];
+    return renderKatexSafe(item.tex,item.display);
+  });
 }
 function wireAiSlash(inp){
   if(!inp||inp.dataset.aiSlashWired) return;
   inp.dataset.aiSlashWired='1';
-  inp.addEventListener('input',()=>syncAiSlash(inp));
+  inp.addEventListener('input',()=>{ syncAiSlash(inp); syncGemMathPreview(inp); });
   inp.addEventListener('click',()=>syncAiSlash(inp));
   inp.addEventListener('keydown',e=>{
     if(!_aiSlash.el||!_aiSlash.el.classList.contains('show')||_aiSlash.inp!==inp) return;
@@ -16999,9 +17571,14 @@ function wireAiSlash(inp){
     if(!len) return;
     if(e.key==='ArrowDown'){ e.preventDefault(); e.stopImmediatePropagation(); _aiSlash.idx=(_aiSlash.idx+1)%len; renderAiSlash(); return; }
     if(e.key==='ArrowUp'){ e.preventDefault(); e.stopImmediatePropagation(); _aiSlash.idx=(_aiSlash.idx-1+len)%len; renderAiSlash(); return; }
-    if(e.key==='Tab'||(e.key==='Enter'&&!e.shiftKey&&!e.isComposing)){
+    if(e.key==='Tab'){
       e.preventDefault(); e.stopImmediatePropagation();
-      applyAiSlash(_aiSlash.items[_aiSlash.idx]);
+      applyAiSlash(_aiSlash.items[_aiSlash.idx],_aiSlash.trig==='cd'?{drill:true}:undefined);
+      return;
+    }
+    if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){
+      e.preventDefault(); e.stopImmediatePropagation();
+      applyAiSlash(_aiSlash.items[_aiSlash.idx],_aiSlash.trig==='cd'?{exec:true}:undefined);
     }
   },true);
 }
@@ -18577,7 +19154,7 @@ let mediaState={
 };
 let pcMedia={active:null,sessions:[]};
 let pcVol={level:null,muted:false,outputs:[]};
-let dualAudio={active:false,sourceId:'',targetId:'',error:''};
+let dualAudio={active:false,parallel:false,sourceId:'',targetId:'',offsetMs:Number(localStorage.getItem('agydesk_dual_offset_ms')||0)||0,error:''};
 let spMedia={connected:false,playing:false,title:'',artist:'',thumb:'',pct:0,device:'',devices:[],shuffle:false,repeat:'none'};
 
 function spConnected(){return !!localStorage.getItem('agydesk_sp_token');}
@@ -18731,8 +19308,10 @@ async function pollPcMedia(){
     if(d.dual_audio&&typeof d.dual_audio==='object'){
       dualAudio={
         active:!!d.dual_audio.active,
+        parallel:!!d.dual_audio.parallel,
         sourceId:d.dual_audio.source_id||'',
         targetId:d.dual_audio.target_id||dualAudio.targetId||'',
+        offsetMs:typeof d.dual_audio.offset_ms==='number'&&(d.dual_audio.active?d.dual_audio.offset_ms:dualAudio.offsetMs)||0,
         error:d.dual_audio.error||''
       };
     }
@@ -18985,10 +19564,11 @@ function shortAudioDevName(name){
 async function toggleDualAudio(targetId){
   const wantOn=!dualAudio.active;
   const devId=wantOn?(targetId||dualAudio.targetId||''):'';
+  const savedOff=Number(localStorage.getItem('agydesk_dual_offset_ms')||dualAudio.offsetMs||0)||0;
   try{
     const r=await fetch('/api/media/cmd',{
       method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({action:'dual_audio',app:wantOn?'on':'off',device_id:devId})
+      body:JSON.stringify({action:'dual_audio',app:wantOn?`on:${savedOff}`:'off',device_id:devId})
     });
     const d=await r.json().catch(()=>({}));
     if(!r.ok||d.ok===false){
@@ -18998,8 +19578,10 @@ async function toggleDualAudio(targetId){
     if(d.dual_audio){
       dualAudio={
         active:!!d.dual_audio.active,
+        parallel:!!d.dual_audio.parallel,
         sourceId:d.dual_audio.source_id||'',
         targetId:d.dual_audio.target_id||devId||'',
+        offsetMs:typeof d.dual_audio.offset_ms==='number'?d.dual_audio.offset_ms:savedOff,
         error:d.dual_audio.error||''
       };
     }else{
@@ -19011,7 +19593,7 @@ async function toggleDualAudio(targetId){
     const srcDev=outs.find(o=>o.id===dualAudio.sourceId)||outs.find(o=>o.is_default);
     const dstDev=outs.find(o=>o.id===dualAudio.targetId);
     if(dualAudio.active){
-      toast(`Çift çıkış açık: ${shortAudioDevName(srcDev?.name||'Varsayılan')} + ${shortAudioDevName(dstDev?.name||'İkincil')}`);
+      toast(`Çift çıkış açık${dualAudio.parallel?' (0ms paralel)':''}: ${shortAudioDevName(srcDev?.name||'Varsayılan')} + ${shortAudioDevName(dstDev?.name||'İkincil')}`);
     }else{
       toast('Çift çıkış kapatıldı');
     }
@@ -19019,6 +19601,20 @@ async function toggleDualAudio(targetId){
     toast('Çift ses çıkışı değiştirilemedi');
   }
   setTimeout(refreshMediaNow,240);
+}
+async function nudgeDualOffset(deltaMs,exact=false){
+  const next=Math.max(-60,Math.min(60,exact?deltaMs:((dualAudio.offsetMs||0)+deltaMs)));
+  dualAudio={...dualAudio,offsetMs:next};
+  try{localStorage.setItem('agydesk_dual_offset_ms',String(next));}catch{}
+  _lastMediaPopSig='';
+  renderMediaPop();
+  if(!dualAudio.active) return;
+  try{
+    await fetch('/api/media/cmd',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action:'dual_audio',app:`offset:${next}`,device_id:''})
+    });
+  }catch{}
 }
 async function changeDualTarget(targetId){
   dualAudio={...dualAudio,targetId:targetId||''};
@@ -19305,7 +19901,7 @@ function selectMediaPort(deviceId,rerender=true,routeApp=true){
   const isDef=Boolean(dev&&dev.is_default);
   if(isDef) delete mediaPortByApp[mediaPortKey()];
   else mediaPortByApp[mediaPortKey()]=deviceId;
-  if(routeApp&&mediaState.source==='pc'&&mediaState.targetApp){
+  if(routeApp&&!dualAudio.active&&mediaState.source==='pc'&&mediaState.targetApp){
     mediaState.appOutputId=isDef?'':deviceId;
     setAppAudioOutput(isDef?'':deviceId);
   }
@@ -19428,7 +20024,7 @@ function renderMediaPop(){
   const outs=pcVol.outputs||[];
   const selPort=activeOutPort();
   const selPortId=selPort?selPort.id:'';
-  const outSig=outs.map(o=>`${o.id}:${o.is_default?1:0}:${o.volume??''}`).join(',')+'@'+selPortId+'#'+(dualAudio.active?1:0)+':'+(dualAudio.targetId||'');
+  const outSig=outs.map(o=>`${o.id}:${o.is_default?1:0}:${o.volume??''}`).join(',')+'@'+selPortId+'#'+(dualAudio.active?1:0)+':'+(dualAudio.parallel?1:0)+':'+(dualAudio.offsetMs||0)+':'+(dualAudio.targetId||'');
   const sig=[s.activeKey,s.platform,s.title,s.artist,s.thumb?s.thumb.slice(0,48):'',s.playing?1:0,s.shuffle?1:0,s.repeat||'',dur>0?dur:0,players.length,mediaShowSetup?1:0,hasSp?1:0,outSig].join('|');
   if(sig===_lastMediaPopSig&&pop.firstElementChild){
     const el=$('#mpopSeek'), cur=$('#mpopCurTime');
@@ -19492,6 +20088,14 @@ function renderMediaPop(){
   const defOut=outs.find(o=>o.is_default)||outs[0]||null;
   const otherOuts=defOut?outs.filter(o=>o.id!==defOut.id):[];
   const dualTarget=otherOuts.find(o=>o.id===dualAudio.targetId)||otherOuts[0]||null;
+  const dualSyncHtml=(dualAudio.active&&dualAudio.parallel)?`
+    <div class="mpop-dual-sync" title="Negatif (-): birincil çıkışı geciktirir · Pozitif (+): ikincil çıkışı geciktirir">
+      <span class="mpop-out-lbl">Senkron</span>
+      <button type="button" class="mpop-sync-btn" onclick="nudgeDualOffset(-2)">-2</button>
+      <span class="mpop-sync-val">${(dualAudio.offsetMs||0)>0?'+':''}${dualAudio.offsetMs||0} ms</span>
+      <button type="button" class="mpop-sync-btn" onclick="nudgeDualOffset(2)">+2</button>
+      ${(dualAudio.offsetMs||0)!==0?'<button type="button" class="mpop-sync-btn" onclick="nudgeDualOffset(0,true)">0</button>':''}
+    </div>`:'';
   const dualHtml=otherOuts.length&&dualTarget?`
     <div class="mpop-dual" title="Hem varsayılan çıkıştan hem ikincil cihazdan aynı anda ses al">
       <button type="button" class="mpop-dual-btn ${dualAudio.active?'on':''}" onclick="toggleDualAudio('${escAttr(dualTarget.id)}')" aria-pressed="${dualAudio.active?'true':'false'}">
@@ -19502,7 +20106,7 @@ function renderMediaPop(){
         ?`<span class="mpop-dual-dev" title="${escAttr(dualTarget.name)}">+ ${escHtml(shortAudioDevName(dualTarget.name))}</span>`
         :`<select class="mpop-dual-sel" onchange="changeDualTarget(this.value)" aria-label="İkinci ses çıkışı">${otherOuts.map(o=>`<option value="${escAttr(o.id)}" ${o.id===dualTarget.id?'selected':''}>+ ${escHtml(shortAudioDevName(o.name))}</option>`).join('')}</select>`}
       <span class="mpop-dual-st ${dualAudio.active?'on':''}">${dualAudio.active?'Açık':'Kapalı'}</span>
-    </div>`:'';
+    </div>${dualSyncHtml}`:'';
   const repMode=s.repeat||'none';
   const repOn=repMode==='list'||repMode==='track';
   const repTip=repMode==='track'?'Tekrar: Tek parça (Kapatmak için tıkla)':(repMode==='list'?'Tekrar: Liste (Tek parça için tıkla)':'Tekrar çalma: Kapalı');
@@ -19797,6 +20401,7 @@ async function hydrateUiState(){
     UI_SYNC_KEYS.forEach(k=>{
       if(k===CLOSED_WINS_KEY&&_closedWinsDirty) return;
       if(k===TAB_GROUPS_KEY&&_tabGroupsDirty) return;
+      if(k===STUDY_SOURCES_KEY&&_studySourcesDirty) return;
       if(typeof srv[k]==='string') localStorage.setItem(k,srv[k]);
     });
     let _hasWinTheme=false; try{ _hasWinTheme=!!sessionStorage.getItem('agydesk_win_theme'); }catch(e){}
@@ -19867,6 +20472,17 @@ async function hydrateUiState(){
     }
     if(typeof srv[AI_DRAWER_KEY]==='string'){
       aiDrawerOpen=srv[AI_DRAWER_KEY]==='1';
+    }
+    if(typeof srv[STUDY_SOURCES_KEY]==='string'&&!_studySourcesDirty){
+      try{
+        const ss=JSON.parse(srv[STUDY_SOURCES_KEY]);
+        if(ss&&typeof ss==='object'&&!Array.isArray(ss)){
+          studySourcesMap={...studySourcesMap,...ss};
+          syncCheckedSourcesForStudySession(studySourceKey(),true);
+          rebuildTreeAndSources();
+          updateSideAiCtx();
+        }
+      }catch(e){}
     }
     if(typeof srv[CLOSED_TABS_KEY]==='string'&&!CLOSED_TABS.length){
       try{

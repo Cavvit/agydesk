@@ -11,8 +11,9 @@ use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 const MAX_ASSET: usize = 100 * 1024 * 1024;
@@ -5150,6 +5151,68 @@ fn unique_timestamped_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
     t
 }
 
+pub const CHAT_IMAGE_TTL_SECS: u64 = 7 * 24 * 60 * 60;
+const CHAT_IMAGE_PRUNE_INTERVAL_SECS: u64 = 6 * 60 * 60;
+static LAST_CHAT_IMG_PRUNE: AtomicU64 = AtomicU64::new(0);
+
+fn prune_chat_images_in_dir_at(dir: &Path, max_age_secs: u64, now: SystemTime) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let cutoff = Duration::from_secs(max_age_secs);
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let Ok(ts) = meta.modified().or_else(|_| meta.created()) else {
+            continue;
+        };
+        let expired = now
+            .duration_since(ts)
+            .map(|age| age >= cutoff)
+            .unwrap_or(false);
+        if expired && fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+pub fn prune_old_chat_images() -> usize {
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    LAST_CHAT_IMG_PRUNE.store(now_secs, Ordering::Relaxed);
+    prune_chat_images_in_dir_at(&VAULT_DIR.join(".chat_images"), CHAT_IMAGE_TTL_SECS, SystemTime::now())
+}
+
+fn maybe_prune_old_chat_images() {
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let prev = LAST_CHAT_IMG_PRUNE.load(Ordering::Relaxed);
+    if now_secs.saturating_sub(prev) < CHAT_IMAGE_PRUNE_INTERVAL_SECS {
+        return;
+    }
+    if LAST_CHAT_IMG_PRUNE
+        .compare_exchange(prev, now_secs, Ordering::Relaxed, Ordering::Relaxed)
+        .is_ok()
+    {
+        let _ = prune_chat_images_in_dir_at(
+            &VAULT_DIR.join(".chat_images"),
+            CHAT_IMAGE_TTL_SECS,
+            SystemTime::now(),
+        );
+    }
+}
+
 pub fn save_asset(note_rel: &str, name: &str, data: &[u8]) -> Result<Value, String> {
     let name_path = Path::new(name);
     let ext = ext_lower(name_path);
@@ -5176,6 +5239,7 @@ pub fn save_asset(note_rel: &str, name: &str, data: &[u8]) -> Result<Value, Stri
     let target = if is_chat_img {
         let d = VAULT_DIR.join(".chat_images");
         fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+        maybe_prune_old_chat_images();
         unique_timestamped_path(&d, &stem, &ext)
     } else {
         let mut is_dir_target = false;
@@ -5406,5 +5470,29 @@ mod tests {
         sort_named_items(&mut items, None, true);
         let names: Vec<String> = items.into_iter().map(|(n, _, _)| n).collect();
         assert_eq!(names, vec!["a.md", "b.pdf", "alt_klasor"]);
+    }
+
+    #[test]
+    fn prune_chat_images_in_dir_removes_only_expired_files() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("agydesk_chat_prune_test_{}", stamp));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("sample.png");
+        fs::write(&file, b"png").unwrap();
+
+        let now = SystemTime::now();
+        // Henüz süresi dolmamış dosya silinmemeli
+        assert_eq!(prune_chat_images_in_dir_at(&dir, CHAT_IMAGE_TTL_SECS, now), 0);
+        assert!(file.exists());
+
+        // 7 gün + 10 saniye ileri alındığında silinmeli
+        let future = now + Duration::from_secs(CHAT_IMAGE_TTL_SECS + 10);
+        assert_eq!(prune_chat_images_in_dir_at(&dir, CHAT_IMAGE_TTL_SECS, future), 1);
+        assert!(!file.exists());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

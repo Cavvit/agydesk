@@ -179,14 +179,14 @@
   }
   .bubble {
     position: relative;
-    max-width: 224px;
+    max-width: calc(224px * var(--approval-bubble-scale, 1));
     padding: 4px 9px;
     margin-bottom: 2px;
     border-radius: 13px;
     background: var(--pet-bubble-bg);
     border: 1px solid var(--pet-bubble-bd);
     color: var(--pet-bubble-txt);
-    font-size: 10.5px;
+    font-size: calc(10.5px * var(--approval-font-scale, 1));
     font-weight: 600;
     letter-spacing: 0.01em;
     line-height: 1.24;
@@ -212,8 +212,9 @@
 
   .bot-wrap {
     position: relative;
-    width: 74px;
-    height: 76px;
+    width: calc(74px * var(--approval-scale, 1));
+    height: calc(76px * var(--approval-scale, 1));
+    transition: width 0.28s ease, height 0.28s ease;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -332,6 +333,20 @@
   .stage[data-mood="streaming"] .bot-svg { animation: pulseWork 0.55s ease-in-out infinite; }
   .stage[data-mood="approval"] .bot-svg { animation: alertHop 0.7s ease-in-out infinite; }
   .stage[data-mood="approval"] .bubble { border-color: var(--pet-warn-bd); color: var(--pet-warn-txt); }
+  .stage[data-mood="approval"][data-urgency="urgent"] .bubble {
+    border-color: #f97316;
+    box-shadow: 0 0 14px rgba(249, 115, 22, 0.45);
+  }
+  .stage[data-mood="approval"][data-urgency="panic"] .bubble {
+    border-color: #ef4444;
+    color: #fecaca;
+    box-shadow: 0 0 18px rgba(239, 68, 68, 0.65);
+    animation: panicPulse 0.45s ease-in-out infinite alternate;
+  }
+  @keyframes panicPulse {
+    from { transform: translateY(0) scale(1); }
+    to { transform: translateY(-2px) scale(1.04); }
+  }
   .stage[data-mood="dikte"] .bot-svg { animation: pulseListen 1.0s ease-in-out infinite; }
   .stage[data-mood="dikte"] .bubble { border-color: var(--pet-ok-bd); color: var(--pet-ok-txt); }
   .stage[data-mood="pomo"] .bubble { border-color: var(--pet-accent); }
@@ -359,6 +374,7 @@
   .stage[data-mood="dance"][data-dance-style="hiphop"] .bot-svg { animation: danceHipHop var(--dance-dur, 0.58s) ease-in-out infinite; }
   .stage[data-mood="dance"][data-dance-style="rock"] .bot-svg { animation: danceRock var(--dance-dur, 0.46s) ease-in-out infinite; }
   .stage[data-mood="dance"][data-dance-style="latin"] .bot-svg { animation: danceLatin var(--dance-dur, 0.56s) ease-in-out infinite; }
+  .stage[data-mood="dance"][data-dance-style="garen"] .bot-svg { animation: danceGaren var(--dance-dur, 0.48s) cubic-bezier(.36,.07,.19,.97) infinite; }
   .stage[data-mood="dance"][data-dance-style="chill"] .bot-svg { animation: danceChill var(--dance-dur, 1.35s) ease-in-out infinite; }
   .stage[data-mood="dance"][data-dance-style="chill"] .foot-l,
   .stage[data-mood="dance"][data-dance-style="chill"] .foot-r { animation: none; }
@@ -405,6 +421,12 @@
     50% { transform: translateX(3px) rotate(6deg); }
     75% { transform: translateY(-5px) scaleX(0.94); }
   }
+  @keyframes danceGaren {
+    0%, 100% { transform: translateX(-4px) translateY(0) rotate(-9deg) scale(1.04, 0.95); }
+    25% { transform: translateX(0) translateY(-7px) rotate(0deg) scale(0.95, 1.08); }
+    50% { transform: translateX(4px) translateY(0) rotate(9deg) scale(1.04, 0.95); }
+    75% { transform: translateX(0) translateY(-9px) rotate(0deg) scale(1.06, 0.94); }
+  }
   @keyframes danceChill {
     0%, 100% { transform: translateX(-2px) rotate(-3deg); }
     50% { transform: translateX(2px) rotate(3deg) translateY(-1px); }
@@ -435,7 +457,8 @@
   .pet-arena {
     position: relative;
     width: 100%;
-    height: 92px;
+    height: calc(92px * var(--approval-scale, 1));
+    transition: height 0.28s ease;
     display: flex;
     align-items: flex-end;
     justify-content: center;
@@ -448,12 +471,12 @@
   }
   body.has-3d .bot-wrap {
     filter: none;
-    width: 78px;
-    height: 82px;
+    width: calc(78px * var(--approval-scale, 1));
+    height: calc(82px * var(--approval-scale, 1));
     z-index: 3;
   }
   body.has-3d .pet-hand-offer {
-    top: 38px;
+    top: calc(38px * var(--approval-scale, 1));
   }
   body.has-3d .pet-unit.is-clone {
     pointer-events: none;
@@ -581,6 +604,13 @@
   .stage[data-mood="pomo"] .eye { fill: var(--pet-accent-hi); }
   .stage[data-mood="done"] .eye { fill: #4ade80; animation: none; }
   .stage[data-mood="error"] .eye { fill: #f87171; animation: none; }
+  .stage[data-mood="dance"][data-dance-style="sad"] .eye { fill: #60a5fa; transform: scaleY(0.65); }
+  .stage[data-mood="dance"][data-dance-style="opera"] .eye { fill: #fbbf24; }
+  .stage[data-mood="dance"][data-dance-style="chill"] .eye { fill: #c084fc; transform: scaleY(0.55); }
+  .stage[data-mood="dance"][data-dance-style="rock"] .eye { fill: #f97316; animation: none; }
+  .stage[data-mood="dance"][data-dance-style="edm"] .eye { fill: #22d3ee; animation: none; }
+  .stage[data-mood="dance"][data-dance-style="latin"] .eye { fill: #fb7185; }
+  .stage[data-mood="dance"][data-dance-style="garen"] .eye { fill: #38bdf8; animation: none; }
 
   .core-bar {
     fill: var(--pet-core);
@@ -813,6 +843,11 @@
   const has3D = !!(window.AgyPet3D && window.AgyPet3D.init(petArena));
   if (has3D) {
     document.body.classList.add("has-3d");
+    if (typeof ResizeObserver !== "undefined") {
+      new ResizeObserver(() => {
+        try { window.AgyPet3D.resize(); } catch (_) {}
+      }).observe(petArena);
+    }
   }
   const Q = window.AGYPET_QUOTES || {};
   let petSpeaking = false;
@@ -824,6 +859,7 @@
     aiMode: "idle",
     aiStep: "",
     guardPending: 0,
+    guardApproval: null,
     pomoRunning: false,
     pomoSec: 0,
     pomoMode: "Odak",
@@ -917,7 +953,10 @@
   }
 
   function resolveHandEmoji(mood, rawText, extractedEmoji) {
-    if (st.guardPending > 0 || mood === "approval") return "✋";
+    if (st.guardPending > 0 || mood === "approval") {
+      const m = getApprovalMetrics(Date.now());
+      return m.handEmoji;
+    }
     if (st.climbEdge !== "none" && Date.now() < st.climbUntil) {
       return st.climbEdge === "perched" ? "🏔️" : "🧗";
     }
@@ -953,35 +992,152 @@
     return "";
   }
 
-  const DANCE_FIGURES = ["groove", "edm", "hiphop", "rock", "latin"];
+  const DANCE_FIGURES = ["groove", "edm", "hiphop", "rock", "latin", "garen"];
+  const MEDIA_STYLE_META = {
+    garen:  { dur: "0.48s", emoji: "⚔️", label: "Garen Dansı" },
+    sad:    { dur: "2.2s",  emoji: "🥀", label: "Duygusal" },
+    opera:  { dur: "1.6s",  emoji: "🎼", label: "Opera / Klasik" },
+    rock:   { dur: "0.46s", emoji: "🤘", label: "Rock" },
+    edm:    { dur: "0.44s", emoji: "⚡", label: "EDM" },
+    hiphop: { dur: "0.58s", emoji: "🎤", label: "Hip-Hop" },
+    latin:  { dur: "0.56s", emoji: "💃", label: "Latin" },
+    chill:  { dur: "1.35s", emoji: "🎧", label: "Chill" },
+    groove: { dur: "0.62s", emoji: "🎵", label: "Dans" },
+  };
+  function buildMediaMoodStyle(style) {
+    const m = MEDIA_STYLE_META[style] || MEDIA_STYLE_META.chill;
+    return { style: MEDIA_STYLE_META[style] ? style : "chill", dur: m.dur, emoji: m.emoji, label: m.label };
+  }
+  const MEDIA_MOOD_LS_KEY = "agydesk_pet_song_mood_v2";
+  const MEDIA_MOOD_CACHE = (() => {
+    const map = new Map();
+    try {
+      const raw = JSON.parse(localStorage.getItem(MEDIA_MOOD_LS_KEY) || "{}");
+      if (raw && typeof raw === "object") {
+        for (const [k, v] of Object.entries(raw)) {
+          if (typeof v === "string") map.set(k, v);
+        }
+      }
+    } catch (_) {}
+    return map;
+  })();
+  const MEDIA_MOOD_PENDING = new Set();
+  function saveMediaMoodCache(key, style) {
+    MEDIA_MOOD_CACHE.set(key, style);
+    if (MEDIA_MOOD_CACHE.size > 250) {
+      const firstKey = MEDIA_MOOD_CACHE.keys().next().value;
+      if (firstKey !== undefined) MEDIA_MOOD_CACHE.delete(firstKey);
+    }
+    try {
+      localStorage.setItem(MEDIA_MOOD_LS_KEY, JSON.stringify(Object.fromEntries(MEDIA_MOOD_CACHE)));
+    } catch (_) {}
+  }
+  function cleanMediaQueryPart(s) {
+    return String(s || "")
+      .replace(/\s*[\(\[](?:feat\.?|ft\.?|official|video|audio|lyrics|remaster(?:ed)?|live|hd|4k)[^\)\]]*[\)\]]/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+  function mapItunesGenreToStyle(genre) {
+    const g = String(genre || "").toLowerCase();
+    if (!g) return "";
+    if (/opera|classical|klasik/.test(g)) return "opera";
+    if (/electronic|dance|house|techno|trance|dubstep|disco|afrobeats?/.test(g)) return "edm";
+    if (/hip-hop|hip hop|rap/.test(g)) return "hiphop";
+    if (/latin|salsa|reggaeton|bossa|tropical|urbano|merengue|cumbia|mambo|bachata/.test(g)) return "latin";
+    if (/metal|punk|hard rock|rock/.test(g)) return "rock";
+    if (/jazz|blues|ambient|new age|folk|singer\/songwriter|acoustic|r&b|soul/.test(g)) return "chill";
+    if (/pop|funk|reggae/.test(g)) return "groove";
+    return "";
+  }
+  function classifyMediaSignals(lyrics, instrumental, genre) {
+    const text = String(lyrics || "").toLocaleLowerCase("tr-TR");
+    const sadHits = (text.match(/\b(ağla\w*|hüzün\w*|acı\w*|ayrıl\w*|yalnız\w*|özle\w*|bekle\w*|veda\w*|elveda|unut\w*|kırık\w*|gözyaş\w*|karanlık\w*|sensiz\w*|yoksun|pişman\w*|hasret\w*|dert\w*|ölüm\w*|sonbahar|rüzgar\w*|dalga\w*|virane\w*|gelmeyeceksin|cry\w*|tears?|lonely|hurt|broken|pain|goodbye|sorry|dark|alone|sad|empty|bleed|heartbreak)\b/g) || []).length;
+    const danceHits = (text.match(/\b(dans|dance|party|parti|ritim|beat|club|salla\w*|oyna\w*|coş\w*|zıpla\w*|jump|shake|groove|bass|drop|tonight|hands up|disco|funk|mambo|baila\w*|fiesta|fuego|mueve\w*|perreo|dembow|rumba|sabor|caliente|goza\w*|cintura|ritmo)\b/g) || []).length;
+    const genreStyle = mapItunesGenreToStyle(genre);
+    if (sadHits >= 2 || (sadHits >= 1 && sadHits > danceHits && !["edm", "hiphop", "latin"].includes(genreStyle))) {
+      return "sad";
+    }
+    if (genreStyle) return genreStyle;
+    if (danceHits >= 2) return "upbeat";
+    if (instrumental) return "chill";
+    return "groove";
+  }
+  async function detectMediaMoodAsync(title, artist, cacheKey) {
+    if (!cacheKey || MEDIA_MOOD_PENDING.has(cacheKey)) return;
+    MEDIA_MOOD_PENDING.add(cacheKey);
+    const qStr = [cleanMediaQueryPart(artist), cleanMediaQueryPart(title)].filter(Boolean).join(" ").trim();
+    if (!qStr) {
+      MEDIA_MOOD_PENDING.delete(cacheKey);
+      return;
+    }
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 5500) : null;
+    const opts = ctrl ? { signal: ctrl.signal } : {};
+    try {
+      const [lrcRes, itunesRes] = await Promise.allSettled([
+        fetch("https://lrclib.net/api/search?q=" + encodeURIComponent(qStr), opts).then(r => r.ok ? r.json() : null),
+        fetch("https://itunes.apple.com/search?term=" + encodeURIComponent(qStr) + "&entity=song&country=TR&limit=1", opts).then(r => r.ok ? r.json() : null),
+      ]);
+      const lrcArr = lrcRes.status === "fulfilled" && Array.isArray(lrcRes.value) ? lrcRes.value : [];
+      const lrcHit = lrcArr.find(x => x && (x.plainLyrics || x.instrumental)) || lrcArr[0] || null;
+      const itResults = itunesRes.status === "fulfilled" && itunesRes.value && Array.isArray(itunesRes.value.results) ? itunesRes.value.results : [];
+      const genre = itResults[0] ? itResults[0].primaryGenreName : "";
+      if (!lrcHit && !genre) return;
+      const detected = classifyMediaSignals(lrcHit ? lrcHit.plainLyrics : "", Boolean(lrcHit && lrcHit.instrumental), genre);
+      saveMediaMoodCache(cacheKey, detected);
+      const curKey = (String(st.mediaTitle || "").toLocaleLowerCase("tr-TR") + "||" + String(st.mediaArtist || "").toLocaleLowerCase("tr-TR")).trim();
+      if (st.mediaPlaying && curKey === cacheKey) {
+        render();
+      }
+    } catch (_) {
+      // Do not poison cache with "chill" on transient network/timeout errors.
+    } finally {
+      if (timer) clearTimeout(timer);
+      MEDIA_MOOD_PENDING.delete(cacheKey);
+    }
+  }
   function resolveMediaDance(title, artist) {
-    const q = (String(title || "") + " " + String(artist || "")).toLowerCase();
-    if (/türkü|bağlama|saz|neşet|aşık|mahzuni|arabesk|müslüm|tatlıses|ferdi|orhan|sezen|ahmet kaya|hüzün|ağla|ayrılık|acı|veda|dert|yalan|slow|ballad|acoustic|akustik|unplugged|melanchol|sad|hurt|lonely|tears/.test(q)) {
-      return { style: "sad", dur: "2.2s", emoji: "🥀", label: "Duygusal" };
+    const tNorm = String(title || "").toLocaleLowerCase("tr-TR");
+    const aNorm = String(artist || "").toLocaleLowerCase("tr-TR");
+    const q = (tNorm + " " + aNorm).trim();
+    if (/garen|demacia|league of legends|pentakill|riot games|arcane|johnny bravo|do the monkey/.test(q)) {
+      return buildMediaMoodStyle("garen");
     }
-    if (/opera|aria|pavarotti|bocelli|callas|mozart|beethoven|bach|chopin|vivaldi|tchaikovsky|symphony|senfoni|konçerto|concerto|philharmonic|klasik|classical|fazıl say/.test(q)) {
-      return { style: "opera", dur: "1.6s", emoji: "🎼", label: "Opera / Klasik" };
+    if (/türkü|bağlama|saz|neşet|aşık|mahzuni|arabesk|müslüm|tatlıses|ferdi|orhan|sezen|ahmet kaya|yıldız tilbe|bergen|ebru gündeş|cem adrian|kalben|pinhani|emre aydın|sıla|zeki müren|bülent ersoy|fikret kızılok|hüzün|ağla|ayrılık|ayrıl|acı|veda|elveda|dert|yalan|hasret|özledim|sensiz|unutamam|yalnız|kırık|gözyaşı|pişman|gitme|yoksun|sonbahar|slow|ballad|acoustic|akustik|unplugged|melanchol|sad|hurt|lonely|tears|cry|broken|goodbye|sorry|adele|billie eilish|lana del rey|mitski|radiohead|hozier|sam smith|lewis capaldi/.test(q)) {
+      return buildMediaMoodStyle("sad");
     }
-    if (/rock|metal|punk|grunge|nirvana|metallica|queen|ac\/dc|linkin park|duman|mor ve ötesi|teoman|manga|şebnem|hayko/.test(q)) {
-      return { style: "rock", dur: "0.46s", emoji: "🤘", label: "Rock" };
+    if (/opera|aria|pavarotti|bocelli|callas|mozart|beethoven|bach|chopin|vivaldi|tchaikovsky|symphony|senfoni|konçerto|concerto|philharmonic|klasik|classical|fazıl say|piano|piyano|viyola|keman|violin|cello/.test(q)) {
+      return buildMediaMoodStyle("opera");
     }
-    if (/edm|techno|house|trance|dubstep|dnb|remix|club|rave|electronic|electro|synth|hardstyle|phonk/.test(q)) {
-      return { style: "edm", dur: "0.44s", emoji: "⚡", label: "EDM" };
+    if (/rock|metal|punk|grunge|nirvana|metallica|queen|ac\/dc|linkin park|duman|mor ve ötesi|teoman|manga|şebnem|hayko|gripin|kıraç|cem karaca|barış manço|erkin koray|madrigal|yüzyüzeyken/.test(q)) {
+      return buildMediaMoodStyle("rock");
     }
-    if (/hiphop|hip-hop|rap|trap|drill|cypher|ezhel|ceza|sagopa|drake|kendrick|eminem|travis/.test(q)) {
-      return { style: "hiphop", dur: "0.58s", emoji: "🎤", label: "Hip-Hop" };
+    if (/edm|techno|house|trance|dubstep|dnb|remix|club|rave|electronic|electro|synth|hardstyle|phonk|dj |tiesto|avicii|daft punk|calvin harris/.test(q)) {
+      return buildMediaMoodStyle("edm");
     }
-    if (/latin|salsa|reggaeton|bachata|tango|samba|flamenco|shakira|bad bunny|despacito/.test(q)) {
-      return { style: "latin", dur: "0.56s", emoji: "💃", label: "Latin" };
+    if (/hiphop|hip-hop|rap|trap|drill|cypher|ezhel|ceza|sagopa|drake|kendrick|eminem|travis|lvbel|uzi|çakal|semicenk|motive|ben fero|norm ender/.test(q)) {
+      return buildMediaMoodStyle("hiphop");
     }
-    if (/lofi|lo-fi|chill|jazz|blues|bossa|ambient|study|sleep|rain/.test(q)) {
-      return { style: "chill", dur: "1.35s", emoji: "🎧", label: "Chill" };
+    if (/latin|salsa|reggaeton|bachata|tango|samba|flamenco|mambo|merengue|dembow|cumbia|shakira|bad bunny|despacito|daddy yankee|maluma|don miguelo|ozuna|karol g|j balvin|feid|el alfa|romeo santos|pitbull|enrique iglesias|luis fonsi|marc anthony|peso pluma|rauw alejandro|myke towers|nicky jam|farruko/.test(q)) {
+      return buildMediaMoodStyle("latin");
     }
-    // Upbeat / unknown: rotate dance figures every 6s for variety
-    const idx = Math.floor(Date.now() / 6000) % DANCE_FIGURES.length;
-    const style = DANCE_FIGURES[idx];
-    const durs = { groove: "0.62s", edm: "0.48s", hiphop: "0.58s", rock: "0.50s", latin: "0.56s" };
-    return { style, dur: durs[style] || "0.62s", emoji: "🎵", label: "Dans" };
+    if (/lofi|lo-fi|chill|jazz|blues|bossa|ambient|study|sleep|rain|gece|yağmur|rüzgar|soft|dream/.test(q)) {
+      return buildMediaMoodStyle("groove");
+    }
+    const cacheKey = (tNorm + "||" + aNorm).trim();
+    const cached = cacheKey ? MEDIA_MOOD_CACHE.get(cacheKey) : null;
+    if (cached) {
+      if (cached === "upbeat") {
+        const idx = Math.floor(Date.now() / 4200) % DANCE_FIGURES.length;
+        return buildMediaMoodStyle(DANCE_FIGURES[idx]);
+      }
+      return buildMediaMoodStyle(cached);
+    }
+    if (q) {
+      detectMediaMoodAsync(title, artist, cacheKey);
+    }
+    return buildMediaMoodStyle("groove");
   }
 
   function render() {
@@ -991,7 +1147,8 @@
 
     if (st.guardPending > 0) {
       mood = "approval";
-      text = "Onay bekliyor (" + st.guardPending + ")";
+      const am = getApprovalMetrics(Date.now());
+      text = am.bubbleText;
       forceShow = true;
     } else if (st.climbEdge !== "none" && Date.now() < st.climbUntil) {
       text = climbTextCache || (st.climbEdge === "perched" ? "Zirve! ✨" : "Tırmanıyorum! 🧗");
@@ -1025,6 +1182,14 @@
     const handEmoji = resolveHandEmoji(mood, text, emoji);
 
     stage.setAttribute("data-mood", mood);
+    if (mood === "approval") {
+      const am = getApprovalMetrics(Date.now());
+      stage.setAttribute("data-urgency", am.urgencyTag);
+      syncApprovalScale(am.scale);
+    } else {
+      stage.removeAttribute("data-urgency");
+      syncApprovalScale(1.0);
+    }
     if (mood === "dance") {
       const m = resolveMediaDance(st.mediaTitle, st.mediaArtist);
       stage.setAttribute("data-dance-style", m.style);
@@ -1044,8 +1209,12 @@
       }
     }
     if (has3D) {
+      const am = mood === "approval" ? getApprovalMetrics(Date.now()) : null;
       window.AgyPet3D.setState({
         mood,
+        danceStyle: mood === "dance" ? (stage.getAttribute("data-dance-style") || "groove") : "groove",
+        approvalUrgency: am ? am.progress : 0,
+        approvalPose: mood === "approval" ? approvalPhase : "",
         dir: stage.getAttribute("data-dir") || "right",
         walking: stage.classList.contains("walking"),
         climbEdge: (st.climbEdge !== "none" && Date.now() < st.climbUntil) ? st.climbEdge : "none",
@@ -1059,6 +1228,100 @@
 
   let _petStateHydrated = false;
   let _lastContextReactAt = 0;
+  let _lastSentPetScale = 1.0;
+  let _lastApprovalStage = -1;
+
+  function syncApprovalScale(scale) {
+    const sc = Math.max(1.0, Math.min(1.85, Number(scale) || 1.0));
+    stage.style.setProperty("--approval-scale", sc.toFixed(3));
+    stage.style.setProperty("--approval-bubble-scale", (1 + (sc - 1) * 0.45).toFixed(3));
+    stage.style.setProperty("--approval-font-scale", (1 + (sc - 1) * 0.28).toFixed(3));
+    if (Math.abs(sc - _lastSentPetScale) >= 0.03 || (sc === 1.0 && _lastSentPetScale !== 1.0)) {
+      _lastSentPetScale = sc;
+      try { window.ipc.postMessage("pet_scale:" + sc.toFixed(2)); } catch (_) {}
+      if (has3D && typeof window.AgyPet3D.resize === "function") {
+        setTimeout(() => { try { window.AgyPet3D.resize(); } catch (_) {} }, 60);
+      }
+    }
+  }
+
+  function formatApprovalAction(ap) {
+    if (!ap) return "bir işlem";
+    if (ap.rootKey === "shell") return "terminal komutu";
+    if (ap.rootKey === "browser") return "Chrome erişimi";
+    if (ap.rootLabel) return ap.rootLabel + " erişimi";
+    if (ap.action) return String(ap.action).slice(0, 28);
+    return "bir işlem";
+  }
+
+  function getApprovalMetrics(now) {
+    const ap = st.guardApproval;
+    const totalMs = ap && ap.timeoutSec ? Math.max(5000, ap.timeoutSec * 1000) : 60000;
+    const startedAt = ap && ap.startedAt ? ap.startedAt : now;
+    const expiresAt = ap && ap.expiresAt ? ap.expiresAt : (startedAt + totalMs);
+    const remMs = Math.max(0, expiresAt - now);
+    const remSec = Math.ceil(remMs / 1000);
+    const progress = Math.max(0, Math.min(1, 1 - remMs / totalMs));
+    const elapsedMs = Math.max(0, now - startedAt);
+    const act = formatApprovalAction(ap);
+    const extra = st.guardPending > 1 ? (" (+" + (st.guardPending - 1) + ")") : "";
+
+    let stageIdx = 0;
+    let urgencyTag = "calm";
+    let handEmoji = "🦉";
+    let bubbleText = "";
+    let scale = 1.0 + progress * 0.82;
+
+    if (progress < 0.25) {
+      stageIdx = 0;
+      urgencyTag = "calm";
+      handEmoji = elapsedMs < 5000 ? "🦉" : "✋";
+      bubbleText = elapsedMs < 5000
+        ? ("Merhaba! Ben AgyPet 🦉 AI onayını bekliyor (" + remSec + "s)" + extra)
+        : ("AgyDesk'te " + act + " izni lazım, bakar mısın? (" + remSec + "s)" + extra);
+    } else if (progress < 0.55) {
+      stageIdx = 1;
+      urgencyTag = "remind";
+      handEmoji = "✋";
+      bubbleText = "Hey! AI hâlâ " + act + " onayı bekliyor… (" + remSec + "s)" + extra;
+    } else if (progress < 0.80) {
+      stageIdx = 2;
+      urgencyTag = "urgent";
+      handEmoji = "⏳";
+      bubbleText = "Acele et! Süre azalıyor, tıkla bana götüreyim! (" + remSec + "s)" + extra;
+    } else {
+      stageIdx = 3;
+      urgencyTag = "panic";
+      handEmoji = "🚨";
+      bubbleText = "SON " + remSec + " SN! 🚨 ZAMAN DOLUYOR! TIKLA BANA!" + extra;
+    }
+    return { remSec, progress, stageIdx, urgencyTag, scale, handEmoji, bubbleText };
+  }
+
+  function hydratePendingApproval() {
+    fetch("/api/guard/pending")
+      .then(r => r.ok ? r.json() : null)
+      .then(d => {
+        const items = d && Array.isArray(d.items) ? d.items : [];
+        if (!items.length) return;
+        const first = items[0];
+        if (!st.guardApproval || st.guardApproval.id !== first.id) {
+          const timeoutSec = Number(first.timeout_sec) || 60;
+          const expiresAt = Number(first.expires_at) || (Date.now() + timeoutSec * 1000);
+          st.guardApproval = {
+            id: first.id,
+            action: first.action || "",
+            rootKey: first.root_key || "",
+            rootLabel: first.root_label || "",
+            timeoutSec,
+            expiresAt,
+            startedAt: expiresAt - timeoutSec * 1000,
+          };
+          render();
+        }
+      })
+      .catch(() => {});
+  }
 
   function applyServerState(d) {
     if (!d || typeof d !== "object") return;
@@ -1657,8 +1920,15 @@
     const mediaStarted = !prevMediaPlaying && st.mediaPlaying;
     const trackChanged = prevMediaPlaying && st.mediaPlaying && st.mediaTitle && st.mediaTitle !== prevMediaTitle;
     if (mediaStarted || trackChanged) {
-      const q = pickContextQuote("media");
-      const msg = q ? q.text : (st.mediaTitle ? ("🎶 " + st.mediaTitle.slice(0, 34) + " — dans zamanı! 🕺") : "🎵 Ritim yakalandı! Dans zamanı! 🕺");
+      const dm = resolveMediaDance(st.mediaTitle, st.mediaArtist);
+      const isCalmMood = dm.style === "sad" || dm.style === "opera" || dm.style === "chill";
+      const q = isCalmMood ? null : pickContextQuote("media");
+      const calmFallback = dm.style === "sad"
+        ? (st.mediaTitle ? ("🥀 " + st.mediaTitle.slice(0, 34) + " — duygusal mod…") : "🥀 Duygusal mod…")
+        : dm.style === "opera"
+          ? (st.mediaTitle ? ("🎼 " + st.mediaTitle.slice(0, 34) + " — dinliyor…") : "🎼 Keyifli dinlemeler…")
+          : (st.mediaTitle ? ("🎧 " + st.mediaTitle.slice(0, 34) + " — dinliyor…") : "🎧 Keyifli dinlemeler…");
+      const msg = q ? q.text : (isCalmMood ? calmFallback : (st.mediaTitle ? ("🎶 " + st.mediaTitle.slice(0, 34) + " — dans zamanı! 🕺") : "🎵 Ritim yakalandı! Dans zamanı! 🕺"));
       flash("quip", msg, 4800);
       _lastContextReactAt = now;
       return;
@@ -1803,6 +2073,12 @@
   }
 
   setInterval(() => {
+    if (st.mediaPlaying && petVisible && !dragging && !st.aiRunning && !st.dikteActive && st.guardPending <= 0) {
+      render();
+    }
+  }, 4200);
+
+  setInterval(() => {
     if (st.petQuipFreq === "off") return;
     const now = Date.now();
     if (now < nextQuipAt) return;
@@ -1863,12 +2139,41 @@
           playPetChime("oops");
         } else if (t === "guard_pending") {
           st.guardPending = typeof msg.count === "number" ? msg.count : (msg.pending ? 1 : 0);
+          if (st.guardPending <= 0) {
+            st.guardApproval = null;
+            _lastApprovalStage = -1;
+          } else if (!st.guardApproval) {
+            hydratePendingApproval();
+          }
           render();
         } else if (t === "guard_approval") {
           st.guardPending = (st.guardPending || 0) + 1;
+          const timeoutSec = Number(msg.timeout_sec) || 60;
+          const now = Date.now();
+          const expiresAt = Number(msg.expires_at) || (now + timeoutSec * 1000);
+          if (!st.guardApproval) {
+            st.guardApproval = {
+              id: msg.id || "",
+              action: msg.action || "",
+              rootKey: msg.root_key || "",
+              rootLabel: msg.root_label || "",
+              timeoutSec,
+              expiresAt,
+              startedAt: now,
+            };
+            _lastApprovalStage = 0;
+          }
           render();
         } else if (t === "guard_approval_done") {
           st.guardPending = Math.max(0, (st.guardPending || 0) - 1);
+          if (st.guardPending <= 0) {
+            st.guardApproval = null;
+            _lastApprovalStage = -1;
+            flash("done", msg.allow ? "Oh! Teşekkürler, hallettik! 😮‍💨" : "Tamam, işlem iptal edildi! 🛡️", 3600);
+          } else if (st.guardApproval && st.guardApproval.id === msg.id) {
+            st.guardApproval = null;
+            hydratePendingApproval();
+          }
           render();
           fetch("/api/pet/state").then(r => r.ok ? r.json() : null).then(applyServerState).catch(() => {});
         }
@@ -2108,7 +2413,7 @@
   function canWalkNow() {
     if (!petVisible || hovered || dragging) return false;
     const m = currentMood();
-    return m === "idle" || m === "pomo" || m === "thinking";
+    return m === "idle" || m === "pomo" || m === "thinking" || m === "approval";
   }
 
   function pickWalkVector() {
@@ -2143,10 +2448,28 @@
     if (has3D) window.AgyPet3D.setState({ visible: petVisible, walking });
   };
 
+  let _lastApprovalTickRender = 0;
+  let approvalPhase = "run";
+  let approvalPhaseUntil = 0;
   setInterval(() => {
     const now = Date.now();
     stepSwarmSocial(now);
-    if (!canWalkNow() || (st.climbEdge !== "none" && now < st.climbUntil)) {
+    const inApproval = st.guardPending > 0 && currentMood() === "approval";
+    if (!inApproval) {
+      approvalPhase = "run";
+      approvalPhaseUntil = 0;
+    }
+    if (inApproval && now - _lastApprovalTickRender >= 450) {
+      _lastApprovalTickRender = now;
+      const am = getApprovalMetrics(now);
+      if (am.stageIdx > _lastApprovalStage) {
+        _lastApprovalStage = am.stageIdx;
+        if (am.stageIdx >= 2) playPetChime("oops");
+        else if (am.stageIdx === 1) playPetChime("chirp");
+      }
+      render();
+    }
+    if (!canWalkNow() || (!inApproval && st.climbEdge !== "none" && now < st.climbUntil)) {
       if (walking) {
         walking = false;
         stage.classList.remove("walking");
@@ -2155,7 +2478,49 @@
       return;
     }
 
-    if (now >= phaseUntil) {
+    if (inApproval) {
+      const am = getApprovalMetrics(now);
+      if (!approvalPhaseUntil) {
+        approvalPhase = "run";
+        approvalPhaseUntil = now + 3800;
+      } else if (now >= approvalPhaseUntil) {
+        if (approvalPhase === "run") {
+          approvalPhase = "wave";
+          approvalPhaseUntil = now + 2900;
+          walking = false;
+          stage.classList.remove("walking");
+          try { window.ipc.postMessage("pet_center"); } catch (_) {}
+          if (has3D) window.AgyPet3D.setState({ walking: false, approvalPose: "wave" });
+          return;
+        } else {
+          approvalPhase = "run";
+          approvalPhaseUntil = now + (am.stageIdx >= 2 ? 3200 : 4200);
+        }
+      }
+
+      if (approvalPhase === "wave") {
+        if (walking) {
+          walking = false;
+          stage.classList.remove("walking");
+          if (has3D) window.AgyPet3D.setState({ walking: false, approvalPose: "wave" });
+        }
+        return;
+      }
+
+      const targetSpd = am.stageIdx === 0 ? 2.2 : am.stageIdx === 1 ? 4.4 : am.stageIdx === 2 ? 8.2 : 13.5;
+      if (!walking) {
+        walking = true;
+        pickWalkVector();
+        stage.classList.add("walking");
+        if (has3D) window.AgyPet3D.setState({ walking: true, approvalPose: "run" });
+      }
+      const signX = walkVx < 0 ? -1 : 1;
+      walkVx = signX * targetSpd;
+      if (now >= phaseUntil) {
+        walkVy = (Math.random() - 0.5) * (targetSpd * 0.65);
+        phaseUntil = now + (am.stageIdx >= 2 ? 900 : 1800) + Math.random() * 1200;
+      }
+    } else if (now >= phaseUntil) {
       walking = !walking;
       if (walking) {
         pickWalkVector();

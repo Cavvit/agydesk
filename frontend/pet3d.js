@@ -913,7 +913,7 @@
     };
   }
 
-  /* Particle Burst & Dizzy Orbit System */
+  /* Particle Burst, Running Dust Puffs & Dizzy Orbit System */
   function createParticleSystem(geos) {
     const group = new THREE.Group();
     const particles = [];
@@ -935,6 +935,54 @@
         life: 0,
         maxLife: 0.8,
       });
+    }
+
+    const dustGeo = new THREE.SphereGeometry(0.085, 8, 8);
+    const dustPuffs = [];
+    for (let i = 0; i < 12; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xe2e8f0,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(dustGeo, mat);
+      mesh.visible = false;
+      group.add(mesh);
+      dustPuffs.push({
+        mesh,
+        mat,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        life: 0,
+        maxLife: 0.45,
+        baseScale: 0.6,
+      });
+    }
+
+    function spawnDust(x, y, dirSign) {
+      let spawned = 0;
+      for (let i = 0; i < dustPuffs.length && spawned < 2; i++) {
+        const d = dustPuffs[i];
+        if (d.life > 0) continue;
+        const back = -(dirSign || 1);
+        d.mesh.position.set(
+          x + back * (0.28 + Math.random() * 0.16),
+          y - 0.62 + Math.random() * 0.10,
+          (Math.random() - 0.5) * 0.16
+        );
+        d.vx = back * (0.75 + Math.random() * 0.85);
+        d.vy = 0.25 + Math.random() * 0.35;
+        d.vz = (Math.random() - 0.5) * 0.25;
+        d.life = 0.34 + Math.random() * 0.18;
+        d.maxLife = d.life;
+        d.baseScale = 0.55 + Math.random() * 0.45;
+        d.mat.opacity = 0.52;
+        d.mesh.scale.setScalar(d.baseScale);
+        d.mesh.visible = true;
+        spawned++;
+      }
     }
 
     function burst(x, y, colorHex, count) {
@@ -996,9 +1044,26 @@
           p.mesh.visible = false;
         }
       }
+      for (let i = 0; i < dustPuffs.length; i++) {
+        const d = dustPuffs[i];
+        if (d.life > 0) {
+          d.life -= dt;
+          if (d.life <= 0) {
+            d.mesh.visible = false;
+            continue;
+          }
+          d.mesh.position.x += d.vx * dt;
+          d.mesh.position.y += d.vy * dt;
+          d.mesh.position.z += d.vz * dt;
+          d.vx *= Math.max(0, 1 - dt * 3.0);
+          const k = clamp(d.life / d.maxLife, 0, 1);
+          d.mat.opacity = k * 0.46;
+          d.mesh.scale.setScalar(d.baseScale * (1.0 + (1 - k) * 1.15));
+        }
+      }
     }
 
-    return { group, burst, update };
+    return { group, burst, spawnDust, update };
   }
 
   /* Main 3D Controller */
@@ -1051,6 +1116,8 @@
       hovered: false,
       dragging: false,
       speaking: false,
+      approvalUrgency: 0,
+      approvalPose: "",
       design: "hybrid",
     },
     pointer: { x: 0, y: 0, active: false, smoothX: 0, smoothY: 0 },
@@ -1487,20 +1554,35 @@
       this.rafId = requestAnimationFrame(tick);
     },
 
-    _resolveMoodColors(mood, social) {
+    _resolveMoodColors(mood, social, danceStyle) {
       const p = this.palette;
       if (social === "angry") return { eye: 0xef4444, core: 0xef4444, aura: 0xef4444, auraOp: 0.55 };
       if (social === "greet") return { eye: 0x60a5fa, core: p.core, aura: 0x60a5fa, auraOp: 0.35 };
       switch (mood) {
         case "thinking":  return { eye: p.accent, core: p.accent, aura: p.accent, auraOp: 0.42 };
         case "streaming": return { eye: 0x86efac, core: p.core, aura: 0x86efac, auraOp: 0.52 };
-        case "approval":  return { eye: 0xfbbf24, core: 0xf59e0b, aura: 0xfbbf24, auraOp: 0.58 };
+        case "approval": {
+          const u = Math.max(0, Math.min(1, Number(this.state.approvalUrgency) || 0));
+          if (u >= 0.78) return { eye: 0xef4444, core: 0xdc2626, aura: 0xef4444, auraOp: 0.80 };
+          if (u >= 0.48) return { eye: 0xf97316, core: 0xea580c, aura: 0xf97316, auraOp: 0.68 };
+          return { eye: 0xfbbf24, core: 0xf59e0b, aura: 0xfbbf24, auraOp: 0.45 + u * 0.25 };
+        }
         case "dikte":     return { eye: 0x7bc47f, core: 0x7bc47f, aura: 0x7bc47f, auraOp: 0.65 };
         case "pomo":      return { eye: p.accentHi, core: p.accent, aura: p.accent, auraOp: 0.16 };
         case "done":      return { eye: 0x4ade80, core: 0x4ade80, aura: 0x4ade80, auraOp: 0.50 };
         case "error":     return { eye: 0xf87171, core: 0xef4444, aura: 0xef4444, auraOp: 0.50 };
         case "dizzy":     return { eye: 0xfbbf24, core: 0xf59e0b, aura: 0xfbbf24, auraOp: 0.35 };
-        case "dance":     return { eye: p.eyeIdle, core: p.core, aura: p.accentHi, auraOp: 0.38 };
+        case "dance": {
+          if (danceStyle === "sad")    return { eye: 0x60a5fa, core: 0x3b82f6, aura: 0x3b82f6, auraOp: 0.34 };
+          if (danceStyle === "opera")  return { eye: 0xfbbf24, core: 0xf59e0b, aura: 0xfbbf24, auraOp: 0.44 };
+          if (danceStyle === "chill")  return { eye: 0xc084fc, core: 0xa855f7, aura: 0xa855f7, auraOp: 0.32 };
+          if (danceStyle === "rock")   return { eye: 0xf97316, core: 0xef4444, aura: 0xef4444, auraOp: 0.52 };
+          if (danceStyle === "edm")    return { eye: 0x22d3ee, core: 0xe879f9, aura: 0x22d3ee, auraOp: 0.56 };
+          if (danceStyle === "hiphop") return { eye: 0xfacc15, core: 0x22c55e, aura: 0xfacc15, auraOp: 0.46 };
+          if (danceStyle === "latin")  return { eye: 0xfb7185, core: 0xf43f5e, aura: 0xfb7185, auraOp: 0.48 };
+          if (danceStyle === "garen")  return { eye: 0x38bdf8, core: 0xfbbf24, aura: 0x3b82f6, auraOp: 0.54 };
+          return { eye: p.eyeIdle, core: p.core, aura: p.accentHi, auraOp: 0.42 };
+        }
         default:          return { eye: p.eyeIdle, core: p.core, aura: p.accent, auraOp: 0 };
       }
     },
@@ -1598,10 +1680,12 @@
       }
 
       // Base Body & Independent Big-Head Targets
+      let targetX = 0;
       let targetY = Math.sin(t * 2.6 + (d.isClone ? 1.8 : 0)) * 0.055;
       let targetYaw = dir === "left" ? -0.24 : 0.24;
       let targetPitch = 0;
       let targetRoll = 0;
+      let danceSpinY = 0;
 
       let targetHeadYaw = dir === "left" ? -0.10 : 0.10;
       let targetHeadPitch = Math.sin(t * 2.6 + 0.6) * 0.035;
@@ -1611,6 +1695,8 @@
       let wingRZ = 0.14 - Math.sin(t * 2.6) * 0.07;
       let wingLY = 0.16;
       let wingRY = -0.16;
+      let wingLX = 0;
+      let wingRX = 0;
 
       let footLX = 0, footRX = 0;
       let footLY = -0.70, footRY = -0.70;
@@ -1722,22 +1808,312 @@
         mouthMode = "o";
         targetMouthOpen = 0.45;
       } else if (mood === "dance") {
-        const beat = t * 9.5;
-        const hop = Math.abs(Math.sin(beat));
-        targetY = hop * 0.16;
-        targetRoll = Math.sin(beat * 0.5) * 0.18;
-        targetHeadRoll = -Math.sin(beat * 0.5) * 0.24;
-        targetYaw = Math.sin(beat * 0.5) * 0.28;
-        targetHeadYaw = Math.sin(beat * 0.5) * 0.18;
-        targetHeadPitch = Math.sin(beat) * 0.14;
-        wingLZ = -0.36 - Math.sin(beat) * 0.52;
-        wingRZ = 0.36 + Math.cos(beat) * 0.52;
-        footLX = Math.sin(beat) * 0.55;
-        footRX = -Math.sin(beat) * 0.55;
-        eyeScaleY = Math.min(eyeScaleY, 0.78);
-        cheekOp = 0.58;
-        mouthMode = "happy";
-        targetMouthOpen = 0.32 + hop * 0.28;
+        const ds = (this.state && this.state.danceStyle) || "groove";
+        if (ds === "sad") {
+          // Türkü / arabesk / slow: zero jumping, unmistakable sad eyes, frown & emotional sigh
+          const phase = Math.floor(t / 5.0) % 2;
+          const sigh = phase === 1 ? Math.sin(((t % 5.0) / 5.0) * Math.PI) : 0;
+          targetY = Math.sin(t * 1.2) * 0.014 - sigh * 0.035;
+          targetRoll = Math.sin(t * 0.85) * 0.07;
+          targetHeadRoll = Math.sin(t * 0.85) * 0.14;
+          targetHeadPitch = 0.20 + Math.sin(t * 1.2) * 0.05 + sigh * 0.12;
+          targetHeadYaw = Math.sin(t * 0.55) * 0.16;
+          wingLZ = -0.06 + Math.sin(t * 1.2) * 0.03;
+          wingRZ = 0.06 - Math.sin(t * 1.2) * 0.03;
+          eyeScaleY = Math.min(eyeScaleY, 0.58 - sigh * 0.16);
+          eyeTiltL = 0.28;
+          eyeTiltR = -0.28;
+          gazeY = -0.042;
+          cheekOp = 0.14;
+          mouthMode = "grumpy";
+          targetMouthOpen = 0;
+        } else if (ds === "opera") {
+          // Opera / classical: dignified orchestra conductor + dramatic vibrato crescendo
+          const phase = Math.floor(t / 4.8) % 2;
+          const cresc = phase === 1 ? Math.sin(((t % 4.8) / 4.8) * Math.PI) : 0;
+          targetY = Math.sin(t * 2.2) * 0.035 + cresc * 0.05;
+          targetRoll = Math.sin(t * 1.5) * 0.08;
+          targetHeadRoll = -Math.sin(t * 1.5) * 0.10;
+          targetHeadPitch = -0.10 - cresc * 0.12 + Math.sin(t * 2.2) * 0.06;
+          targetHeadYaw = Math.sin(t * 1.1) * 0.20;
+          wingLZ = -0.45 - cresc * 0.65 + Math.sin(t * 2.8) * 0.38;
+          wingRZ = 0.45 + cresc * 0.65 + Math.cos(t * 2.8) * 0.38;
+          eyeScaleY = Math.min(eyeScaleY, 1.06);
+          eyeTiltL = 0.08;
+          eyeTiltR = -0.08;
+          gazeY = 0.025;
+          cheekOp = 0.46;
+          mouthMode = "o";
+          targetMouthOpen = 0.28 + cresc * 0.28 + Math.abs(Math.sin(t * 6.5)) * 0.14;
+        } else if (ds === "chill") {
+          // Lo-fi / jazz: dreamy half-closed eyes, smooth swaying & gentle head-nod
+          const phase = Math.floor(t / 4.8) % 2;
+          targetX = phase === 0 ? Math.sin(t * 1.4) * 0.14 : 0;
+          targetY = Math.sin(t * 2.2) * 0.028;
+          targetRoll = Math.sin(t * 1.6) * 0.10;
+          targetHeadRoll = -Math.sin(t * 1.6) * 0.14;
+          targetHeadPitch = phase === 1 ? (0.04 + Math.sin(t * 4.4) * 0.11) : Math.sin(t * 2.2) * 0.04;
+          targetYaw = Math.sin(t * 1.0) * 0.14;
+          wingLZ = -0.20 + Math.sin(t * 2.2) * 0.16;
+          wingRZ = 0.20 - Math.sin(t * 2.2) * 0.16;
+          eyeScaleY = Math.min(eyeScaleY, 0.46);
+          eyeTiltL = 0.10;
+          eyeTiltR = -0.10;
+          cheekOp = 0.46;
+          mouthMode = "happy";
+          targetMouthOpen = 0.05;
+        } else {
+          // Upbeat styles: rich 4-figure choreography cycling every 4.2s with distinct moves & emotions!
+          const seqMap = {
+            edm:    ["wave", "spin", "robot", "bounce"],
+            hiphop: ["slide", "garen", "robot", "bounce", "headbang"],
+            rock:   ["headbang", "garen", "wave", "spin", "bounce"],
+            latin:  ["shimmy", "spin", "slide", "wave"],
+            garen:  ["garen"],
+            groove: ["bounce", "slide", "garen", "spin", "wave"],
+          };
+          const bpmRate = ds === "edm" ? 12.2 : ds === "garen" ? 11.0 : ds === "rock" ? 10.8 : ds === "latin" ? 9.4 : ds === "hiphop" ? 8.4 : 9.6;
+          const seq = seqMap[ds] || seqMap.groove;
+          const figDur = 4.2;
+          const figSlot = Math.floor(t / figDur);
+          const fig = seq[figSlot % seq.length];
+          const figT = (t % figDur) / figDur;
+          const beat = t * bpmRate;
+          const hop = Math.abs(Math.sin(beat));
+
+          if (isMain && d._lastDanceFigSlot !== figSlot) {
+            d._lastDanceFigSlot = figSlot;
+            if (fig === "spin" || fig === "wave" || fig === "garen") {
+              const burstColor = fig === "garen" ? 0xfbbf24 : ds === "edm" ? 0x22d3ee : ds === "rock" ? 0xf97316 : ds === "latin" ? 0xfb7185 : ds === "hiphop" ? 0xfacc15 : this.palette.accentHi.getHex();
+              this.triggerBurst(burstColor, fig === "garen" ? 10 : 8);
+            }
+          }
+
+          if (fig === "spin") {
+            // Figure 1: Full 360° Twirl + Arms Wide + Joyful Leap!
+            const sub = (figT * 2) % 1; // 2 clean 360° spins in the 4.2s slot
+            const eased = sub < 0.5 ? 2 * sub * sub : 1 - Math.pow(-2 * sub + 2, 2) / 2;
+            danceSpinY = eased * Math.PI * 2;
+            targetY = 0.06 + Math.sin(sub * Math.PI) * 0.24;
+            targetRoll = Math.sin(sub * Math.PI * 2) * 0.16;
+            targetHeadPitch = -0.10;
+            wingLZ = -0.95;
+            wingRZ = 0.95;
+            footLX = Math.sin(beat) * 0.55;
+            footRX = -Math.sin(beat) * 0.55;
+            eyeScaleX = 1.12;
+            eyeScaleY = 1.08;
+            cheekOp = 0.68;
+            mouthMode = "o";
+            targetMouthOpen = 0.42 + Math.sin(sub * Math.PI) * 0.26;
+          } else if (fig === "slide") {
+            // Figure 2: Moonwalk / Side-to-Side Slide + Swagger Tilt!
+            const slideWave = Math.sin(beat * 0.35);
+            targetX = slideWave * 0.38;
+            targetY = hop * 0.09;
+            targetRoll = -slideWave * 0.22;
+            targetYaw = slideWave * 0.34;
+            targetHeadRoll = slideWave * 0.26;
+            targetHeadYaw = -slideWave * 0.24;
+            targetHeadPitch = Math.sin(beat) * 0.14;
+            wingLZ = -0.30 - Math.sin(beat * 0.5) * 0.55;
+            wingRZ = 0.30 + Math.cos(beat * 0.5) * 0.55;
+            footLX = Math.sin(beat) * 0.68;
+            footRX = -Math.sin(beat) * 0.68;
+            eyeScaleY = Math.min(eyeScaleY, 0.70);
+            eyeTiltL = -0.10;
+            eyeTiltR = 0.10;
+            cheekOp = 0.55;
+            mouthMode = "happy";
+            targetMouthOpen = 0.24 + hop * 0.22;
+          } else if (fig === "wave") {
+            // Figure 3: Hands Up in the Air + Side-to-Side Party Wave!
+            const wv = Math.sin(beat * 0.5);
+            targetY = hop * 0.22;
+            targetRoll = wv * 0.20;
+            targetHeadRoll = -wv * 0.22;
+            targetHeadPitch = -0.08 + Math.sin(beat) * 0.12;
+            wingLZ = -1.12 + wv * 0.35;
+            wingRZ = 1.12 + wv * 0.35;
+            footLX = Math.sin(beat) * 0.62;
+            footRX = -Math.sin(beat) * 0.62;
+            eyeScaleX = 1.12;
+            eyeScaleY = Math.min(eyeScaleY, 0.58);
+            cheekOp = 0.70;
+            mouthMode = "happy";
+            targetMouthOpen = 0.40 + hop * 0.30;
+          } else if (fig === "headbang") {
+            // Figure 4: Rock Headbang + Fierce Intense Eyes + Fist Pump!
+            targetY = hop * 0.12;
+            targetPitch = Math.sin(beat) * 0.18;
+            targetHeadPitch = 0.08 + Math.sin(beat) * 0.42;
+            targetHeadRoll = Math.sin(beat * 0.5) * 0.18;
+            wingLZ = -0.65 - Math.sin(beat) * 0.48;
+            wingRZ = 0.65 + Math.cos(beat) * 0.48;
+            footLX = Math.sin(beat * 1.5) * 0.52;
+            footRX = -Math.sin(beat * 1.5) * 0.52;
+            eyeScaleY = 0.78;
+            eyeTiltL = -0.24;
+            eyeTiltR = 0.24;
+            cheekOp = 0.50;
+            mouthMode = "o";
+            targetMouthOpen = 0.44 + hop * 0.28;
+          } else if (fig === "shimmy") {
+            // Figure 5: Salsa / Latin Hip-Shimmy + Fast Torso Twist!
+            targetX = Math.sin(beat * 0.5) * 0.22;
+            targetY = hop * 0.14;
+            targetYaw = Math.sin(beat) * 0.58;
+            targetRoll = Math.cos(beat) * 0.18;
+            targetHeadYaw = -Math.sin(beat) * 0.32;
+            targetHeadRoll = -Math.cos(beat) * 0.20;
+            wingLZ = -0.45 - Math.cos(beat) * 0.58;
+            wingRZ = 0.45 + Math.sin(beat) * 0.58;
+            footLX = Math.sin(beat) * 0.65;
+            footRX = -Math.sin(beat) * 0.65;
+            eyeScaleX = 1.08;
+            eyeScaleY = Math.min(eyeScaleY, 0.72);
+            cheekOp = 0.68;
+            mouthMode = "happy";
+            targetMouthOpen = 0.34 + hop * 0.26;
+          } else if (fig === "robot") {
+            // Figure 6: Robot Pop & Lock (quantized snappy poses on the beat!)
+            const step = Math.floor(beat * 0.5) % 4;
+            const poses = [
+              { yaw: -0.42, roll: 0.16, hYaw: 0.35, hRoll: -0.22, wL: -1.05, wR: 0.18 },
+              { yaw: 0.42,  roll: -0.16, hYaw: -0.35, hRoll: 0.22, wL: -0.18, wR: 1.05 },
+              { yaw: 0.0,   roll: 0.22, hYaw: 0.0, hRoll: -0.30, wL: -0.95, wR: 0.95 },
+              { yaw: 0.0,   roll: -0.22, hYaw: 0.0, hRoll: 0.30, wL: -0.30, wR: 0.30 },
+            ];
+            const pose = poses[step];
+            targetY = (step % 2) * 0.10;
+            targetYaw = pose.yaw;
+            targetRoll = pose.roll;
+            targetHeadYaw = pose.hYaw;
+            targetHeadRoll = pose.hRoll;
+            wingLZ = pose.wL;
+            wingRZ = pose.wR;
+            footLX = step % 2 === 0 ? 0.52 : -0.35;
+            footRX = step % 2 === 0 ? -0.35 : 0.52;
+            eyeScaleX = 1.06;
+            eyeScaleY = 0.88;
+            cheekOp = 0.45;
+            mouthMode = "o";
+            targetMouthOpen = step % 2 === 0 ? 0.32 : 0.10;
+          } else if (fig === "garen") {
+            // Figure 8: LoL Garen Dance ("Do the Monkey" Johnny Bravo + Demacia Judgment Spin!)
+            if (figT < 0.42) {
+              // Phase 1: Monkey Pump — sharp alternating fist pumps + confident side sway
+              const p = Math.sin(beat * 1.15);
+              const sway = Math.sin(beat * 0.575);
+              targetX = sway * 0.28;
+              targetY = Math.abs(p) * 0.16;
+              targetRoll = -sway * 0.24;
+              targetYaw = sway * 0.36;
+              targetPitch = 0.08 + Math.abs(p) * 0.08;
+              targetHeadPitch = Math.sin(beat * 1.15) * 0.22;
+              targetHeadRoll = sway * 0.22;
+              wingLZ = -0.58 - p * 0.68;
+              wingRZ = 0.58 - p * 0.68;
+              wingLY = 0.28 + Math.cos(beat * 1.15) * 0.65;
+              wingRY = -0.28 + Math.cos(beat * 1.15) * 0.65;
+              footLX = p * 0.72;
+              footRX = -p * 0.72;
+              eyeScaleX = 1.08;
+              eyeScaleY = 0.82;
+              eyeTiltL = -0.18;
+              eyeTiltR = 0.18;
+              cheekOp = 0.60;
+              mouthMode = "happy";
+              targetMouthOpen = 0.30 + Math.abs(p) * 0.24;
+            } else if (figT < 0.74) {
+              // Phase 2: "Hoo-Ha!" 3 snappy Johnny Bravo flex & chest-puff poses
+              const poseIdx = Math.min(2, Math.floor(((figT - 0.42) / 0.32) * 3));
+              const poseLocal = (((figT - 0.42) / 0.32) * 3) % 1;
+              const snap = Math.sin(poseLocal * Math.PI);
+              if (poseIdx === 0) {
+                targetX = -0.20;
+                targetY = snap * 0.18;
+                targetYaw = -0.52;
+                targetRoll = 0.20;
+                targetPitch = -0.10;
+                targetHeadYaw = 0.36;
+                wingLZ = -1.20;
+                wingRZ = 0.22;
+                wingLY = 0.52;
+                wingRY = -0.30;
+              } else if (poseIdx === 1) {
+                targetX = 0.20;
+                targetY = snap * 0.18;
+                targetYaw = 0.52;
+                targetRoll = -0.20;
+                targetPitch = -0.10;
+                targetHeadYaw = -0.36;
+                wingLZ = -0.22;
+                wingRZ = 1.20;
+                wingLY = 0.30;
+                wingRY = -0.52;
+              } else {
+                // Chest puff / Demacia double-flex!
+                targetX = 0;
+                targetY = 0.08 + snap * 0.22;
+                targetYaw = 0;
+                targetRoll = 0;
+                targetPitch = -0.20;
+                targetHeadPitch = -0.14;
+                wingLZ = -1.24;
+                wingRZ = 1.24;
+                wingLY = 0.44;
+                wingRY = -0.44;
+              }
+              footLX = poseIdx === 0 ? 0.58 : -0.42;
+              footRX = poseIdx === 1 ? 0.58 : -0.42;
+              eyeScaleX = 1.12;
+              eyeScaleY = 0.78;
+              eyeTiltL = -0.24;
+              eyeTiltR = 0.24;
+              cheekOp = 0.68;
+              mouthMode = "o";
+              targetMouthOpen = 0.45 + snap * 0.30;
+            } else {
+              // Phase 3: Demacia Judgment (E) — rapid 720° whirlwind spin finish!
+              const sp = (figT - 0.74) / 0.26;
+              const eased = sp < 0.5 ? 2 * sp * sp : 1 - Math.pow(-2 * sp + 2, 2) / 2;
+              danceSpinY = eased * Math.PI * 4;
+              targetY = 0.10 + Math.sin(sp * Math.PI) * 0.26;
+              targetPitch = 0.06;
+              targetRoll = Math.sin(sp * Math.PI * 4) * 0.14;
+              wingLZ = -1.28;
+              wingRZ = 1.28;
+              footLX = Math.sin(beat * 1.6) * 0.55;
+              footRX = -Math.sin(beat * 1.6) * 0.55;
+              eyeScaleX = 1.14;
+              eyeScaleY = 0.84;
+              eyeTiltL = -0.22;
+              eyeTiltR = 0.22;
+              cheekOp = 0.72;
+              mouthMode = "o";
+              targetMouthOpen = 0.52 + Math.sin(sp * Math.PI) * 0.24;
+            }
+          } else {
+            // Figure 7: Classic Upbeat Bounce & Clap!
+            targetY = hop * 0.20;
+            targetRoll = Math.sin(beat * 0.5) * 0.20;
+            targetHeadRoll = -Math.sin(beat * 0.5) * 0.24;
+            targetYaw = Math.sin(beat * 0.5) * 0.28;
+            targetHeadPitch = Math.sin(beat) * 0.16;
+            wingLZ = -0.42 - Math.abs(Math.sin(beat)) * 0.56;
+            wingRZ = 0.42 + Math.abs(Math.sin(beat)) * 0.56;
+            wingLY = 0.16 + Math.abs(Math.cos(beat)) * 0.55;
+            wingRY = -0.16 - Math.abs(Math.cos(beat)) * 0.55;
+            footLX = Math.sin(beat) * 0.60;
+            footRX = -Math.sin(beat) * 0.60;
+            eyeScaleX = 1.10;
+            eyeScaleY = Math.min(eyeScaleY, 0.64);
+            cheekOp = 0.64;
+            mouthMode = "happy";
+            targetMouthOpen = 0.32 + hop * 0.28;
+          }
+        }
       } else if (mood === "thinking") {
         targetY = 0.05 + Math.sin(t * 3.4) * 0.08;
         targetRoll = Math.sin(t * 2.0) * 0.06;
@@ -1758,16 +2134,56 @@
         eyeScaleY = 1.08;
         mouthMode = "happy";
       } else if (mood === "approval") {
-        targetY = Math.abs(Math.sin(t * 9)) * 0.19;
-        targetYaw = 0;
-        targetHeadYaw = 0;
-        targetHeadRoll = Math.sin(t * 9) * 0.12;
-        wingLZ = -0.72 + Math.sin(t * 14) * 0.26;
-        wingRZ = 0.72 - Math.sin(t * 14) * 0.26;
-        eyeScaleX = 1.12;
-        eyeScaleY = 1.12;
-        mouthMode = "o";
-        targetMouthOpen = 0.5;
+        const u = Math.max(0, Math.min(1, Number(this.state && this.state.approvalUrgency) || 0));
+        const pose = (this.state && this.state.approvalPose) || "";
+        const isWaving = pose === "wave" || !walking;
+        if (!isWaving) {
+          // Side-view realistic sprint in movement direction with dust puffs
+          const dirSign = dir === "left" ? -1 : 1;
+          const runRate = 11.0 + u * 11.5;
+          const runPhase = t * runRate;
+          targetYaw = dirSign * (Math.PI * 0.44);
+          targetPitch = 0.24 + u * 0.12;
+          targetRoll = Math.sin(runPhase) * 0.06;
+          targetY = Math.abs(Math.sin(runPhase)) * (0.09 + u * 0.11);
+          targetHeadYaw = -dirSign * 0.14;
+          targetHeadPitch = -0.12;
+          targetHeadRoll = Math.sin(runPhase * 2) * 0.04;
+          footLX = Math.sin(runPhase) * (0.85 + u * 0.25);
+          footRX = -Math.sin(runPhase) * (0.85 + u * 0.25);
+          footLY = -0.70 + Math.max(0, Math.cos(runPhase)) * 0.14;
+          footRY = -0.70 + Math.max(0, -Math.cos(runPhase)) * 0.14;
+          wingLX = -Math.sin(runPhase) * 0.78;
+          wingRX = Math.sin(runPhase) * 0.78;
+          wingLZ = -0.26;
+          wingRZ = 0.26;
+          eyeScaleX = 1.06 + u * 0.20;
+          eyeScaleY = 1.06 + u * 0.20;
+          mouthMode = u < 0.28 ? "happy" : "o";
+          targetMouthOpen = u < 0.28 ? 0.22 : (0.38 + u * 0.42);
+          if (isMain && this.particles && t >= (d._nextDustAt || 0)) {
+            d._nextDustAt = t + (0.12 - u * 0.045);
+            this.particles.spawnDust(d.bodyPivot.position.x, targetY, dirSign);
+          }
+        } else {
+          // Stopped in center: face camera, jump and wave urgently!
+          const hopRate = 7.2 + u * 5.0;
+          const hopAmp = 0.16 + u * 0.14;
+          targetY = Math.abs(Math.sin(t * hopRate)) * hopAmp;
+          targetYaw = Math.sin(t * 2.4) * 0.08;
+          targetPitch = 0;
+          targetRoll = Math.sin(t * hopRate * 0.5) * 0.08;
+          targetHeadYaw = Math.sin(t * 4.0) * 0.12;
+          targetHeadRoll = Math.sin(t * 5.5) * 0.10;
+          targetHeadPitch = -0.08;
+          wingRZ = 1.25 + Math.sin(t * 15.0) * 0.44;
+          wingRX = -0.24;
+          wingLZ = -0.45 - Math.sin(t * 7.5) * 0.22;
+          eyeScaleX = 1.12 + u * 0.22;
+          eyeScaleY = 1.12 + u * 0.22;
+          mouthMode = u < 0.28 ? "happy" : "o";
+          targetMouthOpen = u < 0.28 ? 0.30 : (0.45 + u * 0.42);
+        }
       } else if (mood === "dikte") {
         targetY = 0.04 + Math.sin(t * 5) * 0.045;
         targetYaw = 0;
@@ -1910,9 +2326,11 @@
       }
 
       const finalY = targetY + d.bounceY;
+      d.bodyPivot.position.x = lerp(d.bodyPivot.position.x, targetX, clamp(dt * 10, 0, 1));
       d.bodyPivot.position.y = finalY;
-      d.bodyPivot.rotation.set(d.pitch, d.yaw + trickRotY, d.roll + trickRotZ);
+      d.bodyPivot.rotation.set(d.pitch, d.yaw + trickRotY + danceSpinY, d.roll + trickRotZ);
       d.bodyPivot.scale.set(1 - sq * 0.45, 1 + sq, 1 - sq * 0.45);
+      d.shadow.position.x = d.bodyPivot.position.x;
 
       // Independent big-head articulation + subtle bouncy follow-through
       d.headPivot.position.y = -0.21 + clamp(d.bounceVel * 0.008, -0.025, 0.035);
@@ -1921,6 +2339,8 @@
       d.crestGroup.position.y = Math.max(0, d.crestJiggle) * 0.14;
       d.crestGroup.rotation.x = Math.max(0, d.crestJiggle) * 0.20;
 
+      d.wingL.rotation.x = lerp(d.wingL.rotation.x, wingLX, clamp(dt * 15, 0, 1));
+      d.wingR.rotation.x = lerp(d.wingR.rotation.x, wingRX, clamp(dt * 15, 0, 1));
       d.wingL.rotation.z = lerp(d.wingL.rotation.z, wingLZ, clamp(dt * 15, 0, 1));
       d.wingR.rotation.z = lerp(d.wingR.rotation.z, wingRZ, clamp(dt * 15, 0, 1));
       d.wingL.rotation.y = wingLY;
@@ -1990,11 +2410,19 @@
         }
       }
 
-      const mc = this._resolveMoodColors(mood, social);
+      const danceStyle = (this.state && this.state.danceStyle) || "groove";
+      const mc = this._resolveMoodColors(mood, social, danceStyle);
       if (isYellowMinion) {
-        // Crisp light sclera + 100% theme-colored iris (shifts with mood)
+        // Crisp light sclera + 100% theme-colored iris (shifts with mood & music emotion)
         d.mats.eye.color.set(0xfafaf8);
         if (mood === "error" || social === "angry") d.mats.iris.color.set(0xdc2626);
+        else if (mood === "dance" && danceStyle === "sad") d.mats.iris.color.set(0x3b82f6);
+        else if (mood === "dance" && danceStyle === "opera") d.mats.iris.color.set(0xf59e0b);
+        else if (mood === "dance" && danceStyle === "chill") d.mats.iris.color.set(0xa855f7);
+        else if (mood === "dance" && danceStyle === "rock") d.mats.iris.color.set(0xef4444);
+        else if (mood === "dance" && danceStyle === "edm") d.mats.iris.color.set(0x06b6d4);
+        else if (mood === "dance" && danceStyle === "latin") d.mats.iris.color.set(0xf43f5e);
+        else if (mood === "dance" && danceStyle === "garen") d.mats.iris.color.set(0x2563eb);
         else if (mood === "streaming" || mood === "done") d.mats.iris.color.copy(this.palette.core);
         else if (mood === "thinking" || mood === "approval") d.mats.iris.color.copy(this.palette.accentHi);
         else if (social === "greet") d.mats.iris.color.set(0x2563eb);
@@ -2004,9 +2432,12 @@
       }
       d.mats.core.color.set(mc.core);
 
+      const isCalmDance = mood === "dance" && (danceStyle === "sad" || danceStyle === "chill" || danceStyle === "opera");
       const corePulse =
-        mood === "streaming" || mood === "dance"
+        mood === "streaming" || (mood === "dance" && !isCalmDance)
           ? 0.72 + Math.abs(Math.sin(t * 14)) * 0.34
+          : isCalmDance
+          ? 0.78 + Math.sin(t * 2.2) * 0.14
           : mood === "dikte" || mood === "approval"
           ? 0.82 + Math.sin(t * 9) * 0.20
           : 0.90 + Math.sin(t * 3.0) * 0.10;
