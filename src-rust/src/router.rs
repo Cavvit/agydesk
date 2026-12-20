@@ -4,7 +4,16 @@ use regex::Regex;
 use serde::Serialize;
 
 static LIGHT_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)özet|ses|kayıt|ocr|el yaz|çevir|biçimlendir|formatla|temizle|deşifre|whisper").unwrap()
+    Regex::new(r"(?i)\b(özetle|özet çıkar|ses kaydı|ses deşifre|deşifre|whisper|ocr|el yazısı|çevir|tercüme|biçimlendir|formatla|yazım düzelt|imla)\b").unwrap()
+});
+/// Requests asking for image generation, visual explanations, diagrams, or infographics.
+static VISUAL_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)(görsel üret|görsel oluştur|görsel ekle|görsel anlatım|resim üret|resim oluştur|resim çiz|infografik|diyagram|şema çiz|illüstrasyon|grafik çiz|mermaid|nano banana)").unwrap()
+});
+/// Requests involving AgyDesk modules, UI/settings changes, note/PDF/web work, file/folder operations,
+/// or real actions require tool access and must never be sent to the toolless local model.
+static ACTION_OR_APP_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)(agypet|agyped|agydesk|agynote|agystudy|agycal|agyai|agydikte|zihin ağacı|sağ tık|ayarlar|ayarlardan|metin balonu|buton|menü|sekme|kısayol|bildirim|ekran|pencere|dosya|klasör|hata|bug|düzelt|ekle|kaldır|değiştir|güncelle|çalıştır|derle|build|commit|\bgit\b|tarayıcı|yazdır|not oluştur|not çıkar|not yaz|kaydet|\bpdf\b|sunum|slayt|excel|araştır|webde ara|internette ara|sınav hazırla|soru hazırla)").unwrap()
 });
 static NEON_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)\bneon\b").unwrap()
@@ -12,8 +21,8 @@ static NEON_RE: Lazy<Regex> = Lazy::new(|| {
 static MATH_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)ispat|türev|integral|matematik|denklem|limit|olasılık|fourier|laplace").unwrap()
 });
-static ARGON_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)argon|simülasyon|kontrol sistemi|bode|transfer fonksiyonu|elektromanyetik").unwrap()
+static CARBON_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)carbon|argon|simülasyon|kontrol sistemi|bode|transfer fonksiyonu|elektromanyetik").unwrap()
 });
 static HARD_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)mimari|tasarım kararı|zor hata|kritik|derin").unwrap()
@@ -22,8 +31,13 @@ static CODE_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)\bkod\b|pcb|refactor|patch|fonksiyon|script|spice|backend|\bapi\b|python|javascript").unwrap()
 });
 
+pub fn is_visual_request(text: &str) -> bool {
+    VISUAL_RE.is_match(text)
+}
+
 pub const CLOUD_CHAIN: &[&str] = &[
     "gemini-hydrogen",
+    "gemini-helium",
     "gemini-neon",
     "gemini-argon",
     "claude-sonnet",
@@ -32,6 +46,7 @@ pub const CLOUD_CHAIN: &[&str] = &[
 
 pub const CLOUD_CHAIN_RESTRICTED: &[&str] = &[
     "gemini-hydrogen",
+    "gemini-helium",
     "gemini-neon",
 ];
 
@@ -63,7 +78,7 @@ fn pick(text: &str, skill: Option<&str>, restricted: bool) -> (&'static str, Str
     let is_browser = skill == Some("browser")
         || text.trim_start().to_ascii_lowercase().starts_with("/browser");
     if is_browser {
-        if MATH_RE.is_match(text) || HARD_RE.is_match(text) || ARGON_RE.is_match(text) {
+        if MATH_RE.is_match(text) || HARD_RE.is_match(text) || CARBON_RE.is_match(text) {
             return ("gemini-neon", "/browser + analiz → Gemini 4 Neon".to_string());
         }
         return ("gemini-hydrogen", "/browser (Chrome MCP) → Gemini 4 Hydrogen".to_string());
@@ -88,15 +103,33 @@ fn pick(text: &str, skill: Option<&str>, restricted: bool) -> (&'static str, Str
     if NEON_RE.is_match(text) {
         return ("gemini-neon", "Gemini 4 Neon seçildi".to_string());
     }
-    if LIGHT_RE.is_match(text) {
+    let has_heavy_or_action = VISUAL_RE.is_match(text)
+        || ACTION_OR_APP_RE.is_match(text)
+        || CODE_RE.is_match(text)
+        || HARD_RE.is_match(text)
+        || MATH_RE.is_match(text)
+        || CARBON_RE.is_match(text);
+    if LIGHT_RE.is_match(text) && !has_heavy_or_action {
         return ("local", "basit görev → yerel (kota harcanmaz)".to_string());
     }
     if restricted {
-        // AgyNote & AgyStudy: NEVER burn Claude Opus/Sonnet or Argon quota; use Neon for heavy study/math and Hydrogen for general chat.
-        if MATH_RE.is_match(text) || HARD_RE.is_match(text) || ARGON_RE.is_match(text) || CODE_RE.is_match(text) {
+        // AgyNote & AgyStudy: NEVER burn Claude Opus/Sonnet or Carbon quota; use Neon for heavy study/math and Hydrogen for general chat.
+        if MATH_RE.is_match(text) || HARD_RE.is_match(text) || CARBON_RE.is_match(text) || CODE_RE.is_match(text) {
             return ("gemini-neon", "derin çalışma/matematik → Gemini 4 Neon".to_string());
         }
+        if VISUAL_RE.is_match(text) {
+            return ("gemini-hydrogen", "görsel anlatım/üretim → Gemini 4 Hydrogen (Nano Banana)".to_string());
+        }
+        if ACTION_OR_APP_RE.is_match(text) {
+            return ("gemini-hydrogen", "uygulama/araç görevi → Gemini 4 Hydrogen".to_string());
+        }
         return ("gemini-hydrogen", "genel sohbet → Gemini 4 Hydrogen".to_string());
+    }
+    if VISUAL_RE.is_match(text) {
+        if MATH_RE.is_match(text) {
+            return ("gemini-neon", "görsel anlatım + matematik → Gemini 4 Neon (Nano Banana)".to_string());
+        }
+        return ("gemini-hydrogen", "görsel üretim/anlatım → Gemini 4 Hydrogen (Nano Banana)".to_string());
     }
     if HARD_RE.is_match(text) {
         return ("claude-opus", "mimari/kritik analiz → Opus".to_string());
@@ -104,13 +137,36 @@ fn pick(text: &str, skill: Option<&str>, restricted: bool) -> (&'static str, Str
     if MATH_RE.is_match(text) {
         return ("gemini-neon", "matematik analizi → Gemini 4 Neon".to_string());
     }
-    if ARGON_RE.is_match(text) {
-        return ("gemini-argon", "mühendislik analizi → Argon".to_string());
+    if CARBON_RE.is_match(text) {
+        return ("gemini-argon", "mühendislik/derin analiz → Gemini 4 Carbon".to_string());
     }
     if CODE_RE.is_match(text) {
         return ("claude-sonnet", "kodlama → Sonnet".to_string());
     }
+    if ACTION_OR_APP_RE.is_match(text) {
+        return ("gemini-hydrogen", "uygulama/araç görevi → Gemini 4 Hydrogen".to_string());
+    }
     ("gemini-hydrogen", "genel sohbet → ana model".to_string())
+}
+
+/// True when fast rules did not decisively classify the request and a quick local
+/// "traffic cop" model call can decide between LOCAL / CLOUD / DEEP.
+pub fn is_ambiguous_auto(text: &str, skill: Option<&str>, has_images: bool) -> bool {
+    let trimmed = text.trim();
+    if trimmed.chars().count() < 8 || skill.is_some() || has_images {
+        return false;
+    }
+    if trimmed.to_ascii_lowercase().starts_with("/browser") {
+        return false;
+    }
+    !(NEON_RE.is_match(trimmed)
+        || LIGHT_RE.is_match(trimmed)
+        || VISUAL_RE.is_match(trimmed)
+        || ACTION_OR_APP_RE.is_match(trimmed)
+        || CODE_RE.is_match(trimmed)
+        || HARD_RE.is_match(trimmed)
+        || MATH_RE.is_match(trimmed)
+        || CARBON_RE.is_match(trimmed))
 }
 
 pub fn route_for_session<F>(
@@ -246,7 +302,7 @@ where
         ("claude-opus", "mimari/kritik analiz → Opus".to_string())
     } else if MATH_RE.is_match(text)
         || HARD_RE.is_match(text)
-        || ARGON_RE.is_match(text)
+        || CARBON_RE.is_match(text)
         || CODE_RE.is_match(text)
     {
         ("claude-sonnet", "derin çalışma/kodlama → Sonnet".to_string())
@@ -297,6 +353,35 @@ mod tests {
     fn keeps_local_when_no_images() {
         let d = route("dersi özetle", None, false, |_| 0);
         assert_eq!(d.provider, "local");
+    }
+
+    #[test]
+    fn agypet_sound_feature_request_routes_to_cloud_not_local() {
+        let prompt = "AgyPed çok eğlenceli ama AgyPedin ayarlardan görünümünü kapattığım zaman veya sağ tık ile kapattığım zaman ses çıkarmamasını istiyorum. Ayrıca sesini kapattığım zaman da ses çıkarmasın sadece üstüne tıkladığımda replikler üstündeki metin balonunda görünsün";
+        let d = route(prompt, None, false, |_| 0);
+        assert_eq!(d.provider, "gemini-hydrogen");
+        assert!(!is_ambiguous_auto(prompt, None, false));
+    }
+
+    #[test]
+    fn visual_and_nano_banana_requests_route_to_cloud() {
+        for prompt in [
+            "görsel üret",
+            "bu notu özetle ve görsel anlatım kullan",
+            "mikroişlemci mimarisi için infografik oluştur",
+        ] {
+            let d = route(prompt, None, false, |_| 0);
+            assert_eq!(d.provider, "gemini-hydrogen", "prompt={prompt}");
+            assert!(is_visual_request(prompt));
+        }
+    }
+
+    #[test]
+    fn ambiguous_auto_identifies_unclear_prompts_only() {
+        assert!(is_ambiguous_auto("kahve demleme tekniklerini karşılaştırır mısın", None, false));
+        assert!(!is_ambiguous_auto("dersi özetle", None, false));
+        assert!(!is_ambiguous_auto("merhaba", None, false));
+        assert!(!is_ambiguous_auto("AgyPet sesini kapat", None, false));
     }
 
     #[test]

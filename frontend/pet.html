@@ -853,6 +853,29 @@
   let petSpeaking = false;
   let climbTextCache = "";
 
+  const cloneParty = {
+    phase: "idle", // "idle" | "waiting" | "party"
+    startedAt: 0,
+    sadDelayMs: 0,
+    partyDelayMs: 0,
+    sadSaid: false,
+    partyCount: 0,
+    partyUntil: 0,
+    lastBurstAt: 0,
+    cooldownUntil: 0,
+  };
+
+  function maybeStartCloneParty(quoteId) {
+    if (quoteId !== "mn19") return;
+    const now = Date.now();
+    if (cloneParty.phase !== "idle" || now < cloneParty.cooldownUntil) return;
+    cloneParty.phase = "waiting";
+    cloneParty.startedAt = now;
+    cloneParty.sadDelayMs = 45000 + Math.random() * 45000;
+    cloneParty.partyDelayMs = cloneParty.sadDelayMs + 25000 + Math.random() * 35000;
+    cloneParty.sadSaid = false;
+  }
+
   const st = {
     aiRunning: false,
     aiCount: 0,
@@ -872,6 +895,7 @@
     climbUntil: 0,
     userName: "",
     petSound: true,
+    petVolume: 1.0,
     petVoice: "jarvis",
     petQuipFreq: "normal",
     petTaste: {},
@@ -1351,6 +1375,11 @@
       st.petSound = d.pet_sound;
       if (!st.petSound) stopPetSpeech();
     }
+    if (typeof d.pet_volume === "number" && Number.isFinite(d.pet_volume)) {
+      st.petVolume = Math.max(0, Math.min(1, d.pet_volume));
+      if (_petAudio) { try { _petAudio.volume = Math.max(0, Math.min(1, 0.90 * st.petVolume)); } catch (_) {} }
+      if (_petSfxAudio) { try { _petSfxAudio.volume = Math.max(0, Math.min(1, 0.88 * st.petVolume)); } catch (_) {} }
+    }
     if (typeof d.pet_voice === "string" && d.pet_voice) st.petVoice = d.pet_voice;
     if (typeof d.pet_quip_freq === "string" && d.pet_quip_freq) st.petQuipFreq = d.pet_quip_freq;
     if (d.pet_taste && typeof d.pet_taste === "object") {
@@ -1467,6 +1496,8 @@
   let _petAudio = null;
   let _petSfxAudio = null;
   let _petSpeechTimer = null;
+  let _petTrailTimer = null;
+  let _greetTimer = null;
 
   function setPetSpeaking(flag) {
     petSpeaking = !!flag;
@@ -1480,6 +1511,8 @@
 
   function stopPetSpeech() {
     if (_petSpeechTimer) { clearTimeout(_petSpeechTimer); _petSpeechTimer = null; }
+    if (_petTrailTimer) { clearTimeout(_petTrailTimer); _petTrailTimer = null; }
+    if (_greetTimer) { clearTimeout(_greetTimer); _greetTimer = null; }
     setPetSpeaking(false);
     if (_petAudio) {
       try { _petAudio.pause(); _petAudio.removeAttribute("src"); _petAudio.load(); } catch (_) {}
@@ -1488,6 +1521,10 @@
     if (_petSfxAudio) {
       try { _petSfxAudio.pause(); _petSfxAudio.removeAttribute("src"); _petSfxAudio.load(); } catch (_) {}
       _petSfxAudio = null;
+    }
+    if (_ac) {
+      try { _ac.close(); } catch (_) {}
+      _ac = null;
     }
     if ("speechSynthesis" in window) {
       try { window.speechSynthesis.cancel(); } catch (_) {}
@@ -1567,8 +1604,8 @@
   }
 
   function playMinionVocal(kind, volScale, onDone) {
-    if (!st.petSound || !petVisible || st.dikteActive) { if (onDone) onDone(); return 0; }
-    const v = Math.max(0.2, Math.min(1.2, volScale || 0.85));
+    if (!st.petSound || st.petVolume <= 0 || !petVisible || st.dikteActive) { if (onDone) onDone(); return 0; }
+    const v = Math.max(0.2, Math.min(1.2, volScale || 0.85)) * st.petVolume;
 
     // Sync 3D character acting immediately!
     if (has3D) {
@@ -1594,7 +1631,10 @@
             _petSpeechTimer = setTimeout(() => { _petSpeechTimer = null; onDone(); }, 95);
           }
         };
-        sfx.addEventListener("playing", () => setPetSpeaking(true));
+        sfx.addEventListener("playing", () => {
+          if (!st.petSound || !petVisible || st.dikteActive) { stopPetSpeech(); return; }
+          setPetSpeaking(true);
+        });
         sfx.addEventListener("ended", finish);
         sfx.addEventListener("error", finish);
         sfx.play().catch(finish);
@@ -1711,7 +1751,7 @@
   }
 
   function speakPetTtsFallback(text, prof, trailVocal) {
-    if (!st.petSound || !petVisible || st.dikteActive || !text) return;
+    if (!st.petSound || st.petVolume <= 0 || !petVisible || st.dikteActive || !text) return;
     const q = new URLSearchParams({
       text,
       voice: prof.voice,
@@ -1719,7 +1759,7 @@
       pitch: prof.pitch,
     });
     const audio = new Audio("/api/tts/stream?" + q.toString());
-    audio.volume = 0.88;
+    audio.volume = Math.max(0, Math.min(1, 0.88 * st.petVolume));
     if (prof.ttsPlaybackRate && prof.ttsPlaybackRate !== 1) {
       audio.preservesPitch = false;
       audio.mozPreservesPitch = false;
@@ -1728,13 +1768,16 @@
     }
     attachAudioPipeline(audio, !!prof.minionFx);
     _petAudio = audio;
-    audio.addEventListener("playing", () => setPetSpeaking(true));
+    audio.addEventListener("playing", () => {
+      if (!st.petSound || !petVisible || st.dikteActive) { stopPetSpeech(); return; }
+      setPetSpeaking(true);
+    });
     audio.addEventListener("ended", () => {
       if (_petAudio === audio) {
         _petAudio = null;
         setPetSpeaking(false);
         if (trailVocal && st.petSound && petVisible && !st.dikteActive) {
-          setTimeout(() => playMinionVocal(trailVocal, 0.72), 90);
+          _petTrailTimer = setTimeout(() => { _petTrailTimer = null; playMinionVocal(trailVocal, 0.72); }, 90);
         }
       }
     });
@@ -1745,6 +1788,7 @@
         try {
           const u = new SpeechSynthesisUtterance(text);
           u.lang = "tr-TR";
+          u.volume = Math.max(0, Math.min(1, st.petVolume));
           u.rate = prof.minionFx ? 1.0 : (prof.ttsPlaybackRate ? Math.min(1.3, prof.ttsPlaybackRate) : (prof.rate.startsWith("+") ? 1.1 : prof.rate.startsWith("-1") ? 0.88 : 1.0));
           u.pitch = prof.minionFx ? 1.45 : (prof.pitch.startsWith("-") ? 0.72 : (prof.ttsPlaybackRate && prof.ttsPlaybackRate > 1.1) ? 1.35 : prof.pitch.startsWith("+") ? 1.25 : 1.05);
           u.onstart = () => setPetSpeaking(true);
@@ -1758,7 +1802,7 @@
   }
 
   function speakPetText(rawText, clipId) {
-    if (!st.petSound || !petVisible || st.dikteActive) return;
+    if (!st.petSound || st.petVolume <= 0 || !petVisible || st.dikteActive) return;
     const text = cleanPetSpeech(rawText);
     if (!text) return;
     stopPetSpeech();
@@ -1771,7 +1815,7 @@
       const verQs = voiceId === "minion" ? ("?v=" + encodeURIComponent(_minionManifest.ver)) : "";
       const localUrl = "/pet_voices/" + encodeURIComponent(voiceId) + "/" + encodeURIComponent(clipId) + ".mp3" + verQs;
       const localAudio = new Audio(localUrl);
-      localAudio.volume = 0.92;
+      localAudio.volume = Math.max(0, Math.min(1, 0.92 * st.petVolume));
       attachAudioPipeline(localAudio, false);
       _petAudio = localAudio;
       let fellBack = false;
@@ -1781,7 +1825,10 @@
         if (_petAudio === localAudio) { _petAudio = null; setPetSpeaking(false); }
         speakPetTtsFallback(text, prof, "");
       };
-      localAudio.addEventListener("playing", () => setPetSpeaking(true));
+      localAudio.addEventListener("playing", () => {
+        if (!st.petSound || !petVisible || st.dikteActive) { stopPetSpeech(); return; }
+        setPetSpeaking(true);
+      });
       localAudio.addEventListener("ended", () => {
         if (_petAudio === localAudio) { _petAudio = null; setPetSpeaking(false); }
       });
@@ -1795,7 +1842,7 @@
   }
 
   function playPetChime(kind) {
-    if (!st.petSound || !petVisible || st.dikteActive) return;
+    if (!st.petSound || st.petVolume <= 0 || !petVisible || st.dikteActive) return;
     if (st.petVoice === "minion") {
       if (kind === "dizzy") { playMinionVocal("whoa", 0.9); return; }
       if (kind === "giggle") { playMinionVocal("giggle", 0.92); return; }
@@ -1814,7 +1861,7 @@
       osc.frequency.exponentialRampToValueAtTime(370, now + 0.14);
       osc.frequency.exponentialRampToValueAtTime(620, now + 0.28);
       gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(0.075, now + 0.02);
+      gain.gain.linearRampToValueAtTime(0.075 * st.petVolume, now + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.30);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -1835,7 +1882,7 @@
       osc.type = "sine";
       osc.frequency.setValueAtTime(freq, t);
       gain.gain.setValueAtTime(0.0001, t);
-      gain.gain.linearRampToValueAtTime(0.075, t + 0.012);
+      gain.gain.linearRampToValueAtTime(0.075 * st.petVolume, t + 0.012);
       gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.13);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -1915,7 +1962,7 @@
   }
 
   function reactToContextChange(prevMode, prevMediaPlaying, prevMediaTitle) {
-    if (!petVisible || dragging || st.aiRunning || st.dikteActive || st.guardPending > 0) return;
+    if (!petVisible || !st.petSound || dragging || st.aiRunning || st.dikteActive || st.guardPending > 0) return;
     const now = Date.now();
     const mediaStarted = !prevMediaPlaying && st.mediaPlaying;
     const trackChanged = prevMediaPlaying && st.mediaPlaying && st.mediaTitle && st.mediaTitle !== prevMediaTitle;
@@ -2045,6 +2092,7 @@
   }
 
   function maybeGreetUser() {
+    if (!petVisible || !st.petSound) return;
     try {
       if (sessionStorage.getItem("agypet_greeted") === "1") return;
       sessionStorage.setItem("agypet_greeted", "1");
@@ -2055,8 +2103,10 @@
     const picked = pickRandom(greetBank, greetBank[0]);
     const msg = String(picked.text || "Hoş geldin{who}! 👋").replace(/\{who\}/g, who);
     const greetId = picked.id || null;
-    setTimeout(() => {
-      if (!petVisible || st.aiRunning || st.dikteActive || st.guardPending > 0) return;
+    if (_greetTimer) clearTimeout(_greetTimer);
+    _greetTimer = setTimeout(() => {
+      _greetTimer = null;
+      if (!petVisible || !st.petSound || st.aiRunning || st.dikteActive || st.guardPending > 0) return;
       flash("quip", msg, 5400);
       if (has3D) window.AgyPet3D.triggerBounce(1.0);
       speakPetText(msg, greetId);
@@ -2078,8 +2128,69 @@
     }
   }, 4200);
 
+  function stepCloneParty() {
+    const now = Date.now();
+    if (cloneParty.phase === "idle") return;
+
+    if (cloneParty.phase === "waiting") {
+      if (!petVisible || dragging || st.aiRunning || st.dikteActive || st.guardPending > 0) return;
+      if (!cloneParty.sadSaid && now - cloneParty.startedAt >= cloneParty.sadDelayMs) {
+        if (st.flashMood && now < st.flashUntil) return;
+        cloneParty.sadSaid = true;
+        const msg = "Klonlarım gelince parti yapıyoruz, muzlu pasta benden... Acaba gelmeyecekler mi? Yok yok, gelirler kesin! 🥺🍌";
+        flash("quip", msg, 6200);
+        if (has3D) window.AgyPet3D.triggerSurprise(0.65);
+        speakPetText(msg, null);
+        return;
+      }
+      if (cloneParty.sadSaid && now - cloneParty.startedAt >= cloneParty.partyDelayMs) {
+        cloneParty.phase = "party";
+        cloneParty.partyCount = 3;
+        cloneParty.partyUntil = now + 18000;
+        cloneParty.lastBurstAt = now;
+        syncClones(Math.max(st.aiCount || 0, cloneParty.partyCount));
+        const msg = "GELDİLER İŞTE!! Muzlu pasta partisi başlıyoooor! 🎂🍌🎉";
+        flash("quip", msg, 6000);
+        speakPetText(msg, null);
+        if (has3D) {
+          window.AgyPet3D.triggerBounce(1.35);
+          window.AgyPet3D.triggerBurst(0xfacc15, 16);
+        }
+        setTimeout(() => {
+          const lines = ["Muzlu pasta! 🍌", "Partiii! 🎉", "Bello! 🎂"];
+          swarm.forEach((u, idx) => {
+            if (idx > 0 && !u.removing) {
+              setUnitSocial(u, "cheer", lines[(idx - 1) % lines.length], 5000);
+            }
+          });
+        }, 600);
+      }
+      return;
+    }
+
+    if (cloneParty.phase === "party") {
+      if (now >= cloneParty.partyUntil) {
+        cloneParty.phase = "idle";
+        cloneParty.partyCount = 0;
+        cloneParty.cooldownUntil = now + 10 * 60 * 1000;
+        syncClones(st.aiCount || 0);
+        const msg = "Harika partiydi! Pasta da efsaneydi, görüşürüz klonlar! 💛🍌";
+        flash("quip", msg, 5000);
+        speakPetText(msg, null);
+        return;
+      }
+      if (has3D && now - cloneParty.lastBurstAt >= 3500) {
+        cloneParty.lastBurstAt = now;
+        window.AgyPet3D.triggerBounce(1.1);
+        window.AgyPet3D.triggerBurst(0xfacc15, 10);
+      }
+    }
+  }
+
+  setInterval(stepCloneParty, 3000);
+
   setInterval(() => {
-    if (st.petQuipFreq === "off") return;
+    if (!st.petSound || st.petQuipFreq === "off") return;
     const now = Date.now();
     if (now < nextQuipAt) return;
     if (!petVisible || dragging || st.aiRunning || st.dikteActive || st.guardPending > 0) {
@@ -2091,12 +2202,25 @@
     activeQuipMeta = { tags: q.tags, until: now + 5800 };
     flash("quip", q.text, 5500);
     speakPetText(q.text, q.id);
+    maybeStartCloneParty(q.id);
     scheduleNextQuip();
   }, 15000);
 
-  fetch("/api/pet/state")
-    .then(r => r.ok ? r.json() : null)
-    .then(d => {
+  let _petVisExplicit = false;
+  Promise.all([
+    fetch("/api/pet/state").then(r => r.ok ? r.json() : null).catch(() => null),
+    fetch("/api/ui_state").then(r => r.ok ? r.json() : null).catch(() => null),
+  ])
+    .then(([d, ui]) => {
+      if (ui && typeof ui === "object") {
+        if (!_petVisExplicit && (ui.pet_enabled === "0" || ui.pet_enabled === false)) {
+          window.__setPetVisible(false);
+        }
+        if (typeof ui.pet_sound === "boolean") {
+          st.petSound = ui.pet_sound;
+          if (!st.petSound) stopPetSpeech();
+        }
+      }
       applyServerState(d);
       maybeGreetUser();
     })
@@ -2256,7 +2380,7 @@
   }
 
   function syncClones(targetCount) {
-    const desired = Math.max(1, Math.min(4, targetCount || 1));
+    const desired = Math.max(1, Math.min(4, Math.max(targetCount || 1, cloneParty.partyCount || 0)));
     const active = swarm.filter(u => !u.removing);
     if (active.length < desired) {
       if (active.length === 1) {
@@ -2440,13 +2564,20 @@
   };
 
   window.__setPetVisible = function(vis) {
+    _petVisExplicit = true;
     petVisible = !!vis;
     if (!petVisible) {
+      stopPetSpeech();
+      stopDragShakeMonitor();
       walking = false;
       stage.classList.remove("walking");
     }
     if (has3D) window.AgyPet3D.setState({ visible: petVisible, walking });
   };
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stopPetSpeech();
+  });
 
   let _lastApprovalTickRender = 0;
   let approvalPhase = "run";
@@ -2734,6 +2865,7 @@
 
   botWrap.addEventListener("contextmenu", (e) => {
     e.preventDefault();
+    window.__setPetVisible(false);
     try { window.ipc.postMessage("pet_hide"); } catch (_) {}
   });
 

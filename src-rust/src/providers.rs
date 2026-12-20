@@ -505,6 +505,254 @@ async fn local_complete(prompt: &str, image_paths: &[PathBuf]) -> (String, i64, 
     mock_reply("local", prompt, "Ollama çalışmıyor (yerel model kapalı)").await
 }
 
+pub fn strip_html_for_handoff(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len().min(4096));
+    let mut in_tag = false;
+    let mut skip_block = false;
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if !in_tag && bytes[i] == b'<' {
+            let tail = &raw[i..];
+            let lower_prefix: String = tail.chars().take(16).collect::<String>().to_ascii_lowercase();
+            if lower_prefix.starts_with("<style") || lower_prefix.starts_with("<script") {
+                skip_block = true;
+            } else if lower_prefix.starts_with("</style") || lower_prefix.starts_with("</script") {
+                skip_block = false;
+            }
+            in_tag = true;
+            if !out.ends_with(' ') && !out.is_empty() {
+                out.push(' ');
+            }
+            i += 1;
+            continue;
+        }
+        if in_tag {
+            if bytes[i] == b'>' {
+                in_tag = false;
+            }
+            i += 1;
+            continue;
+        }
+        if !skip_block {
+            if let Some(ch) = raw[i..].chars().next() {
+                out.push(ch);
+                i += ch.len_utf8();
+                continue;
+            }
+        }
+        i += 1;
+    }
+    let decoded = out
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'");
+    decoded.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    let mut it = s.chars();
+    let taken: String = it.by_ref().take(max_chars).collect();
+    if it.next().is_some() {
+        format!("{}…", taken.trim_end())
+    } else {
+        taken
+    }
+}
+
+fn extract_handoff_keywords(lines: &[(String, String)], max_kw: usize) -> Vec<String> {
+    const STOP: &[&str] = &[
+        "ve", "veya", "ile", "için", "ama", "fakat", "ancak", "gibi", "daha", "çok", "bir",
+        "bu", "şu", "o", "da", "de", "mi", "mı", "mu", "mü", "ne", "nasıl", "neden", "zaman",
+        "kadar", "olarak", "olan", "oldu", "olsun", "istiyorum", "isterim", "lütfen", "ben",
+        "sen", "biz", "siz", "bana", "sana", "bunu", "şunu", "bunun", "aynı", "sadece",
+        "ayrıca", "sonra", "önce", "şimdi", "burada", "orada", "var", "yok", "evet", "hayır",
+        "tüm", "her", "hiç", "yap", "et", "ol", "the", "and", "for", "with", "that", "this",
+    ];
+    let mut freq: HashMap<String, (usize, String)> = HashMap::new();
+    for (role, text) in lines {
+        let weight = if role == "me" { 2usize } else { 1usize };
+        for raw_tok in text.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-' && c != '.') {
+            let tok = raw_tok.trim_matches(|c: char| c == '.' || c == '-' || c == '_');
+            if tok.chars().count() < 3 || tok.chars().count() > 36 {
+                continue;
+            }
+            if tok.chars().all(|c| c.is_ascii_digit()) {
+                continue;
+            }
+            let low = tok.to_lowercase();
+            if STOP.contains(&low.as_str()) {
+                continue;
+            }
+            let is_special = tok.chars().any(|c| c.is_uppercase())
+                || tok.contains('.')
+                || tok.contains('_')
+                || tok.contains('-');
+            let score = weight + if is_special { 2 } else { 0 };
+            let entry = freq.entry(low).or_insert_with(|| (0, tok.to_string()));
+            entry.0 += score;
+        }
+    }
+    let mut ranked: Vec<(usize, String)> = freq.into_values().collect();
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    ranked.into_iter().take(max_kw).map(|(_, w)| w).collect()
+}
+
+pub fn build_deterministic_handoff(history: &[(String, String)]) -> String {
+    let cleaned: Vec<(String, String)> = history
+        .iter()
+        .map(|(w, h)| (w.clone(), strip_html_for_handoff(h)))
+        .filter(|(_, t)| !t.is_empty())
+        .collect();
+    if cleaned.is_empty() {
+        return String::new();
+    }
+    let kws = extract_handoff_keywords(&cleaned, 10);
+    let mut lines: Vec<String> = Vec::new();
+    if !kws.is_empty() {
+        lines.push(format!("Kilit kelimeler: {}", kws.join(", ")));
+    }
+    let tail_start = cleaned.len().saturating_sub(4);
+    for (role, txt) in &cleaned[tail_start..] {
+        let who = if role == "me" { "Kullanıcı" } else { "Önceki AI" };
+        let cap = if role == "me" { 240 } else { 160 };
+        lines.push(format!("- {}: {}", who, truncate_chars(txt, cap)));
+    }
+    truncate_chars(&lines.join("\n"), 950)
+}
+
+async fn local_quick_text(prompt: &str, max_tokens: u32, timeout_secs: u64) -> Option<String> {
+    if llama_alive().await {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(timeout_secs))
+            .build()
+            .ok()?;
+        let body = json!({
+            "messages": [{"role": "user", "content": format!("/no_think {}", prompt)}],
+            "max_tokens": max_tokens,
+            "temperature": 0.1,
+            "stream": false
+        });
+        if let Ok(resp) = client
+            .post(format!("{}/v1/chat/completions", &*LLAMA_URL))
+            .json(&body)
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(j) = resp.json::<Value>().await {
+                    if let Some(raw) = j["choices"][0]["message"]["content"].as_str() {
+                        let cleaned = match (raw.find("<think>"), raw.find("</think>")) {
+                            (Some(a), Some(b)) if b > a => {
+                                format!("{}{}", &raw[..a], &raw[b + 8..]).trim().to_string()
+                            }
+                            _ => raw.trim().to_string(),
+                        };
+                        if !cleaned.is_empty() {
+                            return Some(cleaned);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if ollama_alive_ollama().await {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(timeout_secs))
+            .build()
+            .ok()?;
+        let body = json!({
+            "model": model_for("local", "low"),
+            "prompt": prompt,
+            "think": false,
+            "stream": false,
+            "options": { "num_predict": max_tokens, "temperature": 0.1 }
+        });
+        if let Ok(resp) = client
+            .post(format!("{}/api/generate", &*OLLAMA_URL))
+            .json(&body)
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(j) = resp.json::<Value>().await {
+                    if let Some(t) = j.get("response").and_then(|v| v.as_str()) {
+                        let s = t.trim().to_string();
+                        if !s.is_empty() {
+                            return Some(s);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Builds a compact, low-token handoff summary + keywords from prior chat messages
+/// so switching models (e.g. local → Neon) continues seamlessly without replaying full history.
+pub async fn summarize_handoff_local(history: &[(String, String)], current_req: &str) -> String {
+    let cleaned: Vec<(String, String)> = history
+        .iter()
+        .map(|(w, h)| (w.clone(), strip_html_for_handoff(h)))
+        .filter(|(_, t)| !t.is_empty())
+        .collect();
+    if cleaned.is_empty() {
+        return String::new();
+    }
+    let tail_start = cleaned.len().saturating_sub(6);
+    let mut transcript = String::new();
+    for (role, txt) in &cleaned[tail_start..] {
+        let who = if role == "me" { "Kullanıcı" } else { "Asistan" };
+        let cap = if role == "me" { 360 } else { 220 };
+        transcript.push_str(&format!("{}: {}\n", who, truncate_chars(txt, cap)));
+    }
+    let prompt = format!(
+        "Aşağıdaki sohbet geçmişini başka bir AI modeline aktarmak için ÇOK KISA özetle.\n\
+Sadece şu 3 satırı yaz, başka açıklama ekleme:\n\
+Konu: <tek kısa cümle>\n\
+Kilit kelimeler: <virgülle ayrılmış en önemli terimler/özellikler/dosyalar>\n\
+Durum: <kullanıcının önceki isteği ve ne yapıldığı/eksik kaldığı, en fazla 2 kısa cümle>\n\n\
+Sohbet geçmişi:\n{}\nYeni mesaj: {}",
+        transcript,
+        truncate_chars(current_req, 200)
+    );
+    if let Some(summary) = local_quick_text(&prompt, 170, 4).await {
+        return truncate_chars(&summary, 900);
+    }
+    build_deterministic_handoff(&cleaned)
+}
+
+/// Fast local "traffic cop" for ambiguous auto-routed prompts.
+/// Returns Some("local" | "gemini-hydrogen" | "gemini-neon") within ~3s, or None on timeout/offline.
+pub async fn classify_route_local(user_text: &str) -> Option<&'static str> {
+    let prompt = format!(
+        "Sen bir görev yönlendiricisin. Kullanıcının isteğine göre SADECE tek kelime yaz: LOCAL, CLOUD veya DEEP.\n\
+- LOCAL: Sadece basit sohbet, kısa çeviri, metin düzenleme veya genel bilgi sorusu (dosya/kod/uygulama/tarayıcı gerektirmez).\n\
+- CLOUD: Uygulama/ayar/özellik değişikliği, kodlama, dosya-klasör işlemi, bilgisayar komutu, web/tarayıcı veya çok adımlı iş.\n\
+- DEEP: Ağır matematik, ispat, karmaşık sistem mimarisi veya derin mühendislik analizi.\n\
+İstek: {}\n\
+Cevap (tek kelime):",
+        truncate_chars(user_text, 400)
+    );
+    let raw = local_quick_text(&prompt, 12, 3).await?;
+    let tok = raw
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_matches(|c: char| !c.is_ascii_alphabetic())
+        .to_ascii_uppercase();
+    match tok.as_str() {
+        "LOCAL" => Some("local"),
+        "DEEP" => Some("gemini-neon"),
+        "CLOUD" => Some("gemini-hydrogen"),
+        _ => None,
+    }
+}
+
 fn agy_command() -> Command {
     let bin = &*AGY_BIN;
     if bin.to_lowercase().ends_with(".cmd") || bin.to_lowercase().ends_with(".bat") {

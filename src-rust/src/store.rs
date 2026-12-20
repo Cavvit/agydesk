@@ -550,6 +550,25 @@ pub fn get_chat_msgs() -> HashMap<String, Vec<Value>> {
     out
 }
 
+pub fn get_session_chat_msgs(session: &str, limit: usize) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let Ok(c) = open_conn() else { return out };
+    let Ok(mut stmt) = c.prepare(
+        "SELECT w, h FROM chat_msgs WHERE session=?1 ORDER BY id DESC LIMIT ?2",
+    ) else {
+        return out;
+    };
+    if let Ok(rows) = stmt.query_map(params![session, limit as i64], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    }) {
+        for r in rows.flatten() {
+            out.push(r);
+        }
+    }
+    out.reverse();
+    out
+}
+
 pub fn clear_chat_msgs(session: &str) {
     if let Ok(c) = open_conn() {
         let _ = c.execute("DELETE FROM chat_msgs WHERE session=?1", params![session]);

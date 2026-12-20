@@ -539,6 +539,8 @@ struct PetState {
     #[serde(default)]
     pet_sound: Option<bool>,
     #[serde(default)]
+    pet_volume: Option<f32>,
+    #[serde(default)]
     pet_voice: String,
     #[serde(default)]
     pet_quip_freq: String,
@@ -580,6 +582,14 @@ fn hydrate_pet_state(ps: &mut PetState) {
             ui.get("pet_sound")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true),
+        );
+    }
+    if ps.pet_volume.is_none() {
+        ps.pet_volume = Some(
+            ui.get("pet_volume")
+                .and_then(|v| v.as_f64())
+                .map(|x| (x as f32).clamp(0.0, 1.0))
+                .unwrap_or(1.0),
         );
     }
     if ps.pet_voice.is_empty() {
@@ -2621,6 +2631,39 @@ async fn events_ep(
 
 async fn run_job(st: AppState, r: RunReq, mut dec: router::Decision) {
     let sess = r.session.clone();
+    let is_auto_mode = r
+        .force_provider
+        .as_deref()
+        .map(|s| s.trim().is_empty())
+        .unwrap_or(true);
+    let is_claude_engine = r.cli_engine.trim().eq_ignore_ascii_case("claude");
+    if is_auto_mode
+        && !is_claude_engine
+        && dec.provider != "local"
+        && router::is_ambiguous_auto(&r.text, r.skill.as_deref(), !r.images.is_empty())
+        && providers::ollama_alive().await
+    {
+        st.emit(
+            "step",
+            json!({
+                "session": sess,
+                "step": "Yerel yönlendirici isteği değerlendiriyor…"
+            }),
+        );
+        if let Some(picked) = providers::classify_route_local(&r.text).await {
+            let spec = provider_spec(picked);
+            let allowed = !spec.cloud || store::used_pct(picked) < *config::FALLBACK_THRESHOLD;
+            if allowed {
+                dec.provider = picked.to_string();
+                dec.label = spec.label.to_string();
+                dec.reason = match picked {
+                    "local" => "yerel yönlendirici → basit metin/sohbet (kota harcanmaz)".to_string(),
+                    "gemini-neon" => "yerel yönlendirici → Gemini 4 Neon (derin analiz)".to_string(),
+                    _ => "yerel yönlendirici → Gemini 4 Hydrogen (bulut/araç)".to_string(),
+                };
+            }
+        }
+    }
     let resolved_effort = config::resolve_effort(
         &r.effort,
         &r.text,
@@ -2836,7 +2879,15 @@ async fn run_job(st: AppState, r: RunReq, mut dec: router::Decision) {
     } else {
         r.text.clone()
     };
-    let base_prompt = format!("{}{}{}{}{}", browser_ctx, mem_ctx, src_ctx, img_ctx, user_text);
+    let visual_ctx = if dec.provider != "local" && router::is_visual_request(trimmed_req) {
+        "[GÖRSEL ÜRETİM / ANLATIM İPUCU: İstek görsel, infografik veya görsel anlatım içeriyor. Zengin illüstrasyon, şema veya açıklayıcı görsel gerektiğinde Antigravity'nin yerleşik `image-generator` (Nano Banana) alt ajanını kullan, üretilen görseli uygun klasöre (_ekler/ veya ilgili not klasörü) kaydet ve nota Markdown görseli olarak ekle. Basit akış/blok diyagramı yeterliyse Mermaid diyagramı kullanabilirsin.]\n\n"
+    } else {
+        ""
+    };
+    let base_prompt = format!(
+        "{}{}{}{}{}{}",
+        browser_ctx, visual_ctx, mem_ctx, src_ctx, img_ctx, user_text
+    );
     let base_prompt = if conv_id.is_none() {
         if let Some(compact_ctx) = store::pop_compact_ctx(&sess) {
             format!(
@@ -2844,7 +2895,40 @@ async fn run_job(st: AppState, r: RunReq, mut dec: router::Decision) {
                 compact_ctx, base_prompt
             )
         } else {
-            base_prompt
+            let mut prior = store::get_session_chat_msgs(&sess, 12);
+            // Drop the just-persisted current user message (normalize whitespace so newlines/images match).
+            let norm_req = r.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            if let Some((w, h)) = prior.last() {
+                if w == "me" {
+                    let norm_h = providers::strip_html_for_handoff(h);
+                    if norm_h == norm_req || (!norm_req.is_empty() && norm_h.ends_with(&norm_req)) {
+                        prior.pop();
+                    }
+                }
+            }
+            // Only summarize when there was at least one real prior assistant reply in this session.
+            let has_prior_reply = prior.iter().any(|(w, _)| w != "me");
+            if has_prior_reply {
+                st.emit(
+                    "step",
+                    json!({
+                        "session": sess,
+                        "step": "Önceki sohbet özeti hazırlanıyor…"
+                    }),
+                );
+                let handoff = providers::summarize_handoff_local(&prior, &r.text).await;
+                if !handoff.trim().is_empty() {
+                    format!(
+                        "[Önceki Sohbet Özeti & Kilit Kelimeler]\n{}\n\n[Yeni Kullanıcı İsteği]\n{}",
+                        handoff.trim(),
+                        base_prompt
+                    )
+                } else {
+                    base_prompt
+                }
+            } else {
+                base_prompt
+            }
         }
     } else {
         base_prompt
@@ -3526,7 +3610,9 @@ async fn compact_ep(State(st): State<AppState>, Json(r): Json<CompactReq>) -> Re
         let summary = if tail.is_empty() {
             "(henüz içerik yok)".to_string()
         } else {
-            tail.join(" · ")
+            let s = tail.join(" · ");
+            store::set_compact_ctx(&r.session, Some(&s));
+            s
         };
         store::clear_chat_msgs(&r.session);
         return Json(json!({
@@ -3761,6 +3847,11 @@ async fn post_pet_state_ep(State(st): State<AppState>, Json(v): Json<Value>) -> 
             ps.pet_sound = Some(b);
             ui_patch.insert("pet_sound".to_string(), json!(b));
         }
+        if let Some(vol) = v.get("pet_volume").and_then(|x| x.as_f64()) {
+            let clamped = (vol as f32).clamp(0.0, 1.0);
+            ps.pet_volume = Some(clamped);
+            ui_patch.insert("pet_volume".to_string(), json!(clamped));
+        }
         if let Some(s) = v.get("pet_voice").and_then(|x| x.as_str()) {
             if matches!(s, "jarvis" | "vader" | "deadpool" | "gandalf" | "yoda" | "hermione" | "minion") {
                 ps.pet_voice = s.to_string();
@@ -3980,6 +4071,13 @@ async fn models_ep(Query(q): Query<ModelsQuery>) -> Json<Value> {
     let want_refresh = q.refresh.as_deref() == Some("1");
     if want_refresh && providers::agy_available() {
         let _ = tokio::task::spawn_blocking(config::refresh_model_catalog_from_cli).await;
+    } else if config::model_catalog_is_stale(1800)
+        && !config::model_refresh_in_flight()
+        && providers::agy_available()
+    {
+        tokio::spawn(async {
+            let _ = tokio::task::spawn_blocking(config::refresh_model_catalog_from_cli).await;
+        });
     }
     Json(config::list_model_families_json())
 }
@@ -7705,6 +7803,11 @@ fn run_native_window(launch_cursor: Option<(i32, i32)>, owns_server: bool) {
                     if let Some(ref pw) = pet_window_opt {
                         pw.set_visible(false);
                     }
+                    if let Some(ref pwv) = pet_webview_opt {
+                        let _ = pwv.evaluate_script(
+                            "window.__setPetVisible&&window.__setPetVisible(false);",
+                        );
+                    }
                     let mut map = serde_json::Map::new();
                     map.insert("pet_enabled".to_string(), Value::String("0".to_string()));
                     if pet_pos_dirty {
@@ -7819,8 +7922,13 @@ fn build_router() -> Router {
         let _ = get_vault_cached(&st_vault_warm, false).await;
     });
     tokio::spawn(async {
-        if providers::agy_available() {
-            let _ = tokio::task::spawn_blocking(config::refresh_model_catalog_from_cli).await;
+        let mut ticker = tokio::time::interval(Duration::from_secs(1800));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            ticker.tick().await;
+            if providers::agy_available() {
+                let _ = tokio::task::spawn_blocking(config::refresh_model_catalog_from_cli).await;
+            }
         }
     });
     tokio::spawn(async {

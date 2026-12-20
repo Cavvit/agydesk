@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::env;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::RwLock;
 
 #[derive(Clone, Debug)]
@@ -20,12 +21,14 @@ pub const PROVIDERS: &[ProviderSpec] = &[
     ProviderSpec { id: "claude-haiku",    label: "Claude Haiku 4.5",  limit: Some(300), window_h: 5,  cloud: true },
     ProviderSpec { id: "gemini-argon",    label: "Gemini 4 Carbon",   limit: Some(100), window_h: 5,  cloud: true },
     ProviderSpec { id: "gemini-neon",     label: "Gemini 4 Neon",     limit: Some(300), window_h: 24, cloud: true },
+    ProviderSpec { id: "gemini-helium",   label: "Gemini 4 Helium",   limit: Some(400), window_h: 24, cloud: true },
     ProviderSpec { id: "gemini-hydrogen", label: "Gemini 4 Hydrogen", limit: Some(500), window_h: 24, cloud: true },
     ProviderSpec { id: "local",           label: "Yerel (Ollama)",    limit: None,      window_h: 0,  cloud: false },
 ];
 
 pub fn provider_spec(id: &str) -> &'static ProviderSpec {
-    PROVIDERS.iter().find(|p| p.id == id).unwrap_or(&PROVIDERS[4])
+    let norm = if id == "gemini-carbon" { "gemini-argon" } else { id };
+    PROVIDERS.iter().find(|p| p.id == norm).unwrap_or(&PROVIDERS[6])
 }
 
 pub static ROOT: Lazy<PathBuf> = Lazy::new(|| {
@@ -324,10 +327,28 @@ pub fn resolve_effort(
     "low"
 }
 
-/// Gemini 4 Hydrogen and Gemini 4 Neon expose an xhigh variant in `agy models`; other cloud models cap at high.
+/// Resolves effective effort using the live CLI model catalog when available,
+/// falling back to known xhigh-capable Gemini families before the first scan finishes.
 pub fn effective_effort(provider: &str, effort: &str) -> &'static str {
     let norm = normalize_effort(effort);
-    if !matches!(provider, "gemini-hydrogen" | "gemini-neon") && norm == "xhigh" {
+    let lookup_id = if provider == "gemini-argon" { "gemini-carbon" } else { provider };
+    if let Ok(cat) = MODEL_CATALOG.read() {
+        if let Some(fam) = cat
+            .families
+            .iter()
+            .find(|f| f.id == lookup_id || f.base == lookup_id)
+        {
+            if fam.efforts.iter().any(|e| e == norm) {
+                return norm;
+            }
+            for fb in ["high", "medium", "low", "xhigh"] {
+                if fam.efforts.iter().any(|e| e == fb) {
+                    return fb;
+                }
+            }
+        }
+    }
+    if !matches!(provider, "gemini-hydrogen" | "gemini-helium" | "gemini-neon") && norm == "xhigh" {
         "high"
     } else {
         norm
@@ -341,6 +362,7 @@ pub fn model_for(provider: &str, effort: &str) -> String {
     let eff = effective_effort(provider, effort);
     let (env_key, base) = match provider {
         "gemini-hydrogen" => ("AGY_HYDROGEN_MODEL", "gemini-4-hydrogen"),
+        "gemini-helium" => ("AGY_HELIUM_MODEL", "gemini-4-helium"),
         "gemini-neon" => ("AGY_NEON_MODEL", "gemini-4-neon"),
         "gemini-argon" | "gemini-carbon" => ("AGY_ARGON_MODEL", "gemini-4-carbon"),
         "claude-sonnet" => ("AGY_SONNET_MODEL", "claude-sonnet-5-5"),
@@ -388,6 +410,25 @@ struct ModelCatalog {
 }
 
 static MODEL_CATALOG: Lazy<RwLock<ModelCatalog>> = Lazy::new(|| RwLock::new(ModelCatalog::default()));
+static MODEL_REFRESH_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+pub fn model_refresh_in_flight() -> bool {
+    MODEL_REFRESH_IN_FLIGHT.load(Ordering::Acquire)
+}
+
+pub fn model_catalog_is_stale(max_age_secs: u64) -> bool {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Ok(cat) = MODEL_CATALOG.read() {
+        if cat.families.is_empty() || cat.updated_ts == 0 {
+            return true;
+        }
+        return now.saturating_sub(cat.updated_ts) >= max_age_secs;
+    }
+    true
+}
 
 fn split_model_effort(model_id: &str) -> (String, String) {
     for suffix in ["-xhigh", "-high", "-medium", "-low", "-max", "-none"] {
@@ -402,6 +443,8 @@ fn canonical_family_id(base: &str) -> String {
     let low = base.to_ascii_lowercase();
     if low.starts_with("gemini-") && low.contains("hydrogen") {
         "gemini-hydrogen".to_string()
+    } else if low.starts_with("gemini-") && low.contains("helium") {
+        "gemini-helium".to_string()
     } else if low.starts_with("gemini-") && low.contains("neon") {
         "gemini-neon".to_string()
     } else if low.starts_with("gemini-") && (low.contains("carbon") || low.contains("argon")) {
@@ -435,6 +478,7 @@ fn clean_family_label(display: &str, base: &str) -> String {
 fn short_family_label(id: &str, label: &str) -> String {
     match id {
         "gemini-hydrogen" => "Hydrogen".to_string(),
+        "gemini-helium" => "Helium".to_string(),
         "gemini-neon" => "Neon".to_string(),
         "gemini-carbon" => "Carbon".to_string(),
         "claude-sonnet" => "Sonnet".to_string(),
@@ -461,10 +505,13 @@ fn effort_rank(eff: &str) -> usize {
 fn family_sort_rank(id: &str) -> usize {
     match id {
         "gemini-hydrogen" => 0,
-        "gemini-neon" => 1,
-        "gemini-carbon" => 2,
-        "claude-sonnet" => 3,
-        "claude-opus" => 4,
+        "gemini-helium" => 1,
+        "gemini-neon" => 2,
+        "gemini-carbon" => 3,
+        s if s.starts_with("gemini-") => 4,
+        "claude-sonnet" => 5,
+        "claude-opus" => 6,
+        s if s.starts_with("claude-") => 7,
         _ => 10,
     }
 }
@@ -483,7 +530,10 @@ pub fn parse_model_entries(entries: &[(String, String)]) -> Vec<ModelFamily> {
         let fam_id = canonical_family_id(&base);
         let label = clean_family_label(raw_name, &base);
         let short = short_family_label(&fam_id, &label);
-        let restricted_allowed = matches!(fam_id.as_str(), "gemini-hydrogen" | "gemini-neon");
+        let restricted_allowed = fam_id.starts_with("gemini-")
+            && !fam_id.contains("carbon")
+            && !fam_id.contains("argon")
+            && !fam_id.contains("ultra");
         let entry = map.entry(fam_id.clone()).or_insert_with(|| ModelFamily {
             id: fam_id,
             base: base.clone(),
@@ -543,6 +593,20 @@ pub fn refresh_model_catalog_from_cli() -> usize {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+    if MODEL_REFRESH_IN_FLIGHT
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return 0;
+    }
+    struct RefreshGuard;
+    impl Drop for RefreshGuard {
+        fn drop(&mut self) {
+            MODEL_REFRESH_IN_FLIGHT.store(false, Ordering::Release);
+        }
+    }
+    let _guard = RefreshGuard;
 
     let bin = AGY_BIN.as_str();
     let mut cmd = if bin.to_ascii_lowercase().ends_with(".cmd") || bin.to_ascii_lowercase().ends_with(".bat") {
@@ -669,6 +733,7 @@ pub fn list_model_families_json() -> Value {
             return json!({
                 "source": "live",
                 "updated_ts": cat.updated_ts,
+                "refreshing": model_refresh_in_flight(),
                 "models": items,
             });
         }
@@ -676,6 +741,7 @@ pub fn list_model_families_json() -> Value {
     json!({
         "source": "fallback",
         "updated_ts": 0,
+        "refreshing": model_refresh_in_flight(),
         "models": [
             { "id": "gemini-hydrogen", "base": "gemini-4-hydrogen", "label": "Gemini 4 Hydrogen", "short": "Hydrogen", "efforts": ["low","medium","high","xhigh"], "restricted_allowed": true },
             { "id": "gemini-neon",     "base": "gemini-4-neon",     "label": "Gemini 4 Neon",     "short": "Neon",     "efforts": ["low","medium","high","xhigh"], "restricted_allowed": true },
@@ -840,18 +906,28 @@ mod tests {
         let entries = vec![
             ("gemini-4-hydrogen-low".to_string(), "Gemini 4 Hydrogen (Low)".to_string()),
             ("gemini-4-hydrogen-xhigh".to_string(), "Gemini 4 Hydrogen (XHigh)".to_string()),
+            ("gemini-helium-medium".to_string(), "Gemini Helium (Medium)".to_string()),
+            ("gemini-helium-xhigh".to_string(), "Gemini Helium (XHigh)".to_string()),
             ("gemini-4-carbon-medium".to_string(), "Gemini 4 Carbon (Medium)".to_string()),
             ("gemini-4-carbon-high".to_string(), "Gemini 4 Carbon (High)".to_string()),
             ("gemini-pro-orchestrator".to_string(), "Orchestrator (Carbon)".to_string()),
             ("claude-sonnet-5-5-high".to_string(), "Claude Sonnet 5.5 (High)".to_string()),
         ];
         let fams = parse_model_entries(&entries);
-        assert_eq!(fams.len(), 3);
+        assert_eq!(fams.len(), 4);
         assert_eq!(fams[0].id, "gemini-hydrogen");
         assert_eq!(fams[0].efforts, vec!["low", "xhigh"]);
-        assert_eq!(fams[1].id, "gemini-carbon");
-        assert_eq!(fams[1].label, "Gemini 4 Carbon");
-        assert_eq!(fams[2].id, "claude-sonnet");
+        assert_eq!(fams[1].id, "gemini-helium");
+        assert_eq!(fams[1].short, "Helium");
+        assert!(fams[1].restricted_allowed);
+        assert_eq!(fams[1].efforts, vec!["medium", "xhigh"]);
+        assert_eq!(fams[2].id, "gemini-carbon");
+        assert_eq!(fams[2].label, "Gemini 4 Carbon");
+        assert!(!fams[2].restricted_allowed);
+        assert_eq!(fams[3].id, "claude-sonnet");
+        store_model_families(fams);
+        assert_eq!(effective_effort("gemini-helium", "xhigh"), "xhigh");
+        assert_eq!(resolve_live_model("gemini-helium", "xhigh"), "gemini-helium-xhigh");
     }
 
     #[test]

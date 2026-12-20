@@ -6500,13 +6500,8 @@ function closeGemModelMenu(){
   const m=$('#gemModelMenu');
   if(m) m.remove();
 }
-function toggleGemModelMenu(btn,sid,showMode=true){
-  const existing=$('#gemModelMenu');
-  if(existing){
-    const same=existing.dataset.sid===sid&&existing.dataset.sm===(showMode?'1':'0');
-    existing.remove();
-    if(same) return;
-  }
+let _gemMenuBtn=null;
+function renderGemModelMenuBody(menu,sid,showMode){
   const sidA=escAttr(sid);
   const curM=(ai[sid]&&ai[sid].mode)||'y';
   const sessModel=getSessionModelPref(sid);
@@ -6515,13 +6510,9 @@ function toggleGemModelMenu(btn,sid,showMode=true){
   const activeMp=MODEL_PREFS.find(mp=>mp.id===sessModel);
   const allowedEffs=(activeMp&&Array.isArray(activeMp.efforts)&&activeMp.efforts.length)?activeMp.efforts:null;
   const visibleEfforts=allowedEffs?EFFORTS.filter(e=>e.id==='auto'||allowedEffs.includes(e.id)):EFFORTS;
-  const menu=document.createElement('div');
-  menu.id='gemModelMenu';
-  menu.className='gem-model-menu';
-  menu.dataset.sid=sid;
-  menu.dataset.sm=showMode?'1':'0';
+  const syncSpin=_liveModelsRefreshing?' spinning':'';
   menu.innerHTML=`
-    <div class="gmm-sec">Model</div>
+    <div class="gmm-sec gmm-sec-row"><span>Model</span><button type="button" class="gmm-ref${syncSpin}" title="CLI modellerini yenile" onclick="event.stopPropagation();refreshLiveModelsFromMenu(this)">↻</button></div>
     ${visibleModels.map(mp=>`<button type="button" class="gmm-item${mp.id===sessModel?' on':''}" onclick="setModelPref('${escAttr(mp.id)}','${sidA}');closeGemModelMenu()">
       <span class="gmm-main">${mp.label}</span>
       <span class="gmm-sub">${mp.tip}</span>
@@ -6542,13 +6533,41 @@ function toggleGemModelMenu(btn,sid,showMode=true){
       <span class="gmm-chk mode-${k}">${k===curM?'✓':''}</span>
     </button>`).join('')}`:''}
   `;
-  document.body.appendChild(menu);
+}
+function repositionGemModelMenu(menu,btn){
+  if(!menu||!btn||!btn.isConnected) return;
   const r=btn.getBoundingClientRect();
   const mw=menu.offsetWidth||256, mh=menu.offsetHeight||200;
   const left=Math.max(10,Math.min(window.innerWidth-mw-10,r.right-mw));
   const top=Math.max(10,r.top-mh-8);
   menu.style.left=left+'px';
   menu.style.top=top+'px';
+}
+async function refreshLiveModelsFromMenu(refBtn){
+  if(refBtn) refBtn.classList.add('spinning');
+  await loadLiveModels(true);
+  if(refBtn&&refBtn.isConnected) refBtn.classList.remove('spinning');
+}
+function toggleGemModelMenu(btn,sid,showMode=true){
+  const existing=$('#gemModelMenu');
+  if(existing){
+    const same=existing.dataset.sid===sid&&existing.dataset.sm===(showMode?'1':'0');
+    existing.remove();
+    _gemMenuBtn=null;
+    if(same) return;
+  }
+  _gemMenuBtn=btn;
+  const menu=document.createElement('div');
+  menu.id='gemModelMenu';
+  menu.className='gem-model-menu';
+  menu.dataset.sid=sid;
+  menu.dataset.sm=showMode?'1':'0';
+  renderGemModelMenuBody(menu,sid,showMode);
+  document.body.appendChild(menu);
+  repositionGemModelMenu(menu,btn);
+  if(!_liveModelsLoaded||(Date.now()-_lastLiveModelsAt>5*60*1000)){
+    loadLiveModels(false);
+  }
   setTimeout(()=>{
     const onDoc=ev=>{
       if(!menu.isConnected){ document.removeEventListener('mousedown',onDoc); document.removeEventListener('keydown',onKey); return; }
@@ -7943,11 +7962,12 @@ const renderLog=loadLog;
 let MODEL_PREFS=[
   {id:'auto',short:'Oto',label:'Otomatik (Akıllı)',tip:'AgyNote/Study: Hydrogen & Neon · AgyAI: tam yönlendirme',restricted_allowed:true},
   {id:'gemini-hydrogen',short:'Hydrogen',label:'Gemini 4 Hydrogen',tip:'Hızlı ve ekonomik günlük model',efforts:['low','medium','high','xhigh'],restricted_allowed:true},
+  {id:'gemini-helium',short:'Helium',label:'Gemini 4 Helium',tip:'Dengeli ve hızlı Gemini modeli',efforts:['low','medium','high','xhigh'],restricted_allowed:true},
   {id:'gemini-neon',short:'Neon',label:'Gemini 4 Neon',tip:'Güçlü akıl yürütme ve analiz',efforts:['low','medium','high','xhigh'],restricted_allowed:true},
-  {id:'gemini-carbon',short:'Carbon',label:'Gemini 4 Carbon',tip:'Yüksek kapasiteli Gemini modeli',efforts:['low','medium','high'],restricted_allowed:false},
+  {id:'gemini-carbon',short:'Carbon',label:'Gemini 4 Carbon',tip:'Yüksek kapasiteli Gemini modeli (yüksek token)',efforts:['low','medium','high'],restricted_allowed:false},
   {id:'claude-haiku',short:'Haiku',label:'Claude Haiku 4.5',tip:'Hızlı ve ekonomik Claude modeli (genel sohbet)',efforts:['low','medium','high'],restricted_allowed:true},
-  {id:'claude-sonnet',short:'Sonnet',label:'Claude Sonnet 5.5',tip:'Kodlama ve analiz (Claude kotası)',efforts:['low','medium','high'],restricted_allowed:false},
-  {id:'claude-opus',short:'Opus',label:'Claude Opus 5.5',tip:'Derin mimari ve karmaşık görevler',efforts:['low','medium','high'],restricted_allowed:false}
+  {id:'claude-sonnet',short:'Sonnet',label:'Claude Sonnet 5.5',tip:'Kodlama ve analiz (yüksek token)',efforts:['low','medium','high'],restricted_allowed:false},
+  {id:'claude-opus',short:'Opus',label:'Claude Opus 5.5',tip:'Derin mimari ve karmaşık görevler (yüksek token)',efforts:['low','medium','high'],restricted_allowed:false}
 ];
 const CLI_ENGINE_KEY='agydesk_cli_engine';
 let curCliEngine=(function(){try{const v=localStorage.getItem(CLI_ENGINE_KEY)||'auto';return['auto','agy','claude'].includes(v)?v:'auto';}catch(e){return 'auto';}})();
@@ -8077,7 +8097,9 @@ function pinSiblingSessionsBeforeScopeChange(targetSid,scope){
     }
   });
 }
+let _userChangedModel=false;
 function setModelPref(val,sid){
+  _userChangedModel=true;
   const id=resolveActivePrefSid(sid);
   const sc=aiPrefScope(id);
   const norm=normalizeModelForScope(val,sc);
@@ -8095,33 +8117,80 @@ function setModelPref(val,sid){
   saveAiPrefs();
   syncEffortSelects();
 }
+let _liveModelsLoaded=false;
+let _liveModelsRefreshing=false;
+let _lastLiveModelsAt=0;
+let _liveModelsRetryCount=0;
+let _liveModelsRetryTimer=null;
 async function loadLiveModels(forceRefresh=false){
+  if(_liveModelsRefreshing&&!forceRefresh) return;
+  _liveModelsRefreshing=true;
   try{
     const res=await api('/api/models'+(forceRefresh?'?refresh=1':''));
     const list=Array.isArray(res&&res.models)?res.models:[];
-    if(!list.length) return;
-    const next=[
-      {id:'auto',short:'Oto',label:'Otomatik (Akıllı)',tip:'AgyNote/Study: Hydrogen & Neon · AgyAI: tam yönlendirme',restricted_allowed:true}
-    ];
-    for(const m of list){
-      if(!m||!m.id) continue;
-      const effs=Array.isArray(m.efforts)?m.efforts:['low','medium','high'];
-      next.push({
-        id:m.id,
-        short:m.short||m.label||m.id,
-        label:m.label||m.id,
-        tip:`Canlı CLI modeli (${effs.join(' / ')})`,
-        efforts:effs,
-        restricted_allowed:!!m.restricted_allowed
-      });
+    const isLive=!!(res&&res.source==='live');
+    if(list.length){
+      const next=[
+        {id:'auto',short:'Oto',label:'Otomatik (Akıllı)',tip:'AgyNote/Study: Gemini hızlı modeller · AgyAI: tam yönlendirme',restricted_allowed:true}
+      ];
+      for(const m of list){
+        if(!m||!m.id) continue;
+        const effs=Array.isArray(m.efforts)?m.efforts:['low','medium','high'];
+        next.push({
+          id:m.id,
+          short:m.short||m.label||m.id,
+          label:m.label||m.id,
+          tip:`Canlı CLI modeli (${effs.join(' / ')})`,
+          efforts:effs,
+          restricted_allowed:!!m.restricted_allowed
+        });
+      }
+      const prevSig=MODEL_PREFS.map(m=>m.id+':'+(m.efforts||[]).join(',')).join('|');
+      const nextSig=next.map(m=>m.id+':'+(m.efforts||[]).join(',')).join('|');
+      MODEL_PREFS=next;
+      if(isLive&&!_liveModelsLoaded&&!_userChangedModel){
+        const rawPref=localStorage.getItem('agydesk_model_pref')||'auto';
+        curModelPref=MODEL_PREFS.some(m=>m.id===rawPref)?rawPref:'auto';
+        aiPrefs=loadAiPrefs(localStorage.getItem(AI_PREFS_KEY));
+      }else{
+        if(!MODEL_PREFS.some(m=>m.id===curModelPref)) curModelPref='auto';
+        aiPrefs=loadAiPrefs(aiPrefs);
+      }
+      if(isLive){
+        _liveModelsLoaded=true;
+        _lastLiveModelsAt=Date.now();
+        _liveModelsRetryCount=0;
+        if(_liveModelsRetryTimer){ clearTimeout(_liveModelsRetryTimer); _liveModelsRetryTimer=null; }
+      }
+      syncUnifiedModelPills();
+      const openMenu=$('#gemModelMenu');
+      if(openMenu&&prevSig!==nextSig){
+        renderGemModelMenuBody(openMenu,openMenu.dataset.sid,openMenu.dataset.sm==='1');
+        repositionGemModelMenu(openMenu,_gemMenuBtn);
+      }
     }
-    MODEL_PREFS=next;
-    if(!MODEL_PREFS.some(m=>m.id===curModelPref)) curModelPref='auto';
-    aiPrefs=loadAiPrefs(aiPrefs);
-    syncUnifiedModelPills();
-  }catch(e){}
+    if(!isLive&&_liveModelsRetryCount<12){
+      _liveModelsRetryCount++;
+      if(_liveModelsRetryTimer) clearTimeout(_liveModelsRetryTimer);
+      _liveModelsRetryTimer=setTimeout(()=>loadLiveModels(false),3000);
+    }
+  }catch(e){
+    if(!_liveModelsLoaded&&_liveModelsRetryCount<6){
+      _liveModelsRetryCount++;
+      if(_liveModelsRetryTimer) clearTimeout(_liveModelsRetryTimer);
+      _liveModelsRetryTimer=setTimeout(()=>loadLiveModels(false),4000);
+    }
+  }finally{
+    _liveModelsRefreshing=false;
+  }
 }
 setTimeout(()=>loadLiveModels(false),1200);
+setInterval(()=>loadLiveModels(false),15*60*1000);
+window.addEventListener('focus',()=>{
+  if(!_liveModelsLoaded||(Date.now()-_lastLiveModelsAt>10*60*1000)){
+    loadLiveModels(false);
+  }
+});
 function effortOptionsHtml(){
   return EFFORTS.map(e=>`<option value="${e.id}" title="${e.tip}"${e.id===curEffort?' selected':''}>Hydrogen · ${e.label}</option>`).join('');
 }
@@ -8277,6 +8346,14 @@ function approve(id,yes){
   s.msgs=s.msgs.filter(m=>!m.ap); s.pending=null;
   if(yes){logAct(id,`✓ Onaylandı: ${p.text||'[Görsel]'}`,'ok'); aiSend(id,p.text,p.skill,true,true,p.images||[],{sources:p.sources||[]});}
   else{s.msgs.push({w:'a',ts:nowMsgTs(),h:'✗ Reddedildi. İşlem yapılmadı.'}); logAct(id,`✗ Reddedildi: ${p.text||'[Görsel]'}`,'w'); aiRefresh(id);}
+}
+function approveWithModel(id,modelId){
+  const s=ai[id],p=s&&s.pending; if(!p||p.kind!=='model') return;
+  s.msgs=s.msgs.filter(m=>!m.ap); s.pending=null;
+  const mp=MODEL_PREFS.find(m=>m.id===modelId);
+  const chosenLbl=modelId==='local'?'Yerel (Qwen/Ollama)':((mp&&mp.label)||modelId);
+  logAct(id,`↪ Kullanıcı farklı model seçti → ${chosenLbl}`,'ok');
+  aiSend(id,p.text,p.skill,!!p.approved,true,p.images||[],{skipUserMsg:true,sources:p.sources||[],force_provider:modelId,model_approved:true});
 }
 function cancelModelApproval(id){
   const s=ai[id]; if(!s||!s.pending) return;
@@ -8486,8 +8563,21 @@ async function aiSend(id,text,skill,ok,resume,explicitImgs,extraOpts){
     const lbl=escHtml(rt.label||'Sınırlı Model');
     const rsn=escHtml(rt.reason||'');
     const altLbl=escHtml(alt.label||'Alternatif Model');
+    const recId=rt.provider==='gemini-argon'?'gemini-carbon':(rt.provider||'');
+    const altId=alt.provider==='gemini-argon'?'gemini-carbon':(alt.provider||'');
+    const restrictedSess=isSideId(id)||isStudySessId(id);
+    const scarceSet=new Set(['gemini-carbon','gemini-argon','claude-sonnet','claude-opus']);
+    const pickList=[
+      ...MODEL_PREFS.filter(mp=>mp.id!=='auto'&&mp.id!==recId&&mp.id!==altId&&(!restrictedSess||mp.restricted_allowed!==false)),
+      {id:'local',short:'Yerel',label:'Yerel (Qwen/Ollama)',tip:'Kota harcamadan yerel modelle dene'}
+    ];
+    const sidA=escAttr(id);
+    const pillsHtml=pickList.map(mp=>{
+      const hi=scarceSet.has(mp.id);
+      return `<button type="button" class="appr-mpill${hi?' hi':''}" title="${escAttr(mp.label+(mp.tip?' — '+mp.tip:''))}" onclick="approveWithModel('${sidA}','${escAttr(mp.id)}')">${hi?'⚡ ':''}${escHtml(mp.short||mp.label)}</button>`;
+    }).join('');
     s.pending={kind:'model',text:rawText,skill,images:imgs,sources:srcs,approved:!!ok,route:rt,fallbackRoute:alt};
-    s.msgs.push({w:'a',ap:true,h:`<div class="appr"><b>⚡ Model izni gerekli</b><div>Otomatik görevlendirme sınırlı kotalı <b>${lbl}</b> modelini seçti${rsn?` <span style="color:var(--mut)">(${rsn})</span>`:''}.<br>İzin vermezsen görev <b>${altLbl}</b> modeline aktarılacak.</div><div class="ab"><button type="button" class="btn" data-appr-allow="1" onclick="approve('${id}',true)">${lbl} ile devam et (Enter)</button><button type="button" class="hb" data-appr-deny="1" onclick="approve('${id}',false)">${altLbl} kullan</button><button type="button" class="hb" onclick="cancelModelApproval('${id}')">İptal</button></div></div>`});
+    s.msgs.push({w:'a',ap:true,h:`<div class="appr appr-model"><div class="appr-hd"><b>⚡ Model Onayı</b><span class="appr-hi-badge">Yüksek Token</span></div><div class="appr-msg"><b>${lbl}</b> bu iş için çok uygun ama <b>token tüketimi yüksek</b>${rsn?` <span style="color:var(--mut)">(${rsn})</span>`:''}.<br>İzin vermezsen görev <b>${altLbl}</b> ile devam edecek.</div><div class="ab"><button type="button" class="btn" data-appr-allow="1" onclick="approve('${sidA}',true)">${lbl} ile devam et (Enter)</button><button type="button" class="hb" data-appr-deny="1" onclick="approve('${sidA}',false)">${altLbl} kullan</button><button type="button" class="hb" onclick="cancelModelApproval('${sidA}')">İptal</button></div><div class="appr-pick"><span class="appr-pick-lbl">Veya farklı modelle gönder:</span><div class="appr-pick-row">${pillsHtml}</div></div></div>`});
     aiRefresh(id); return;
   }
   s._scrollToLastReply=false;
@@ -17850,6 +17940,7 @@ function syncPetActivity(force = false) {
 }
 let petEnabled = true;
 let petSoundEnabled = true;
+let petVolume = 1.0;
 let petVoice = 'jarvis';
 let petDesign = (() => {
   try {
@@ -17912,13 +18003,13 @@ window.setPetVoice = function(id) {
   petVoice = found.id;
   syncPetState({ pet_voice: petVoice });
   if ($('#spop')?.classList.contains('show')) renderSettingsPop();
-  if (petSoundEnabled) {
+  if (petSoundEnabled && petEnabled) {
     try {
       if (_petPreviewAudio) { _petPreviewAudio.pause(); _petPreviewAudio = null; }
       const playLive = () => {
         const q = new URLSearchParams({ text: found.sample, voice: found.voice, rate: found.rate, pitch: found.pitch });
         _petPreviewAudio = new Audio('/api/tts/stream?' + q.toString());
-        _petPreviewAudio.volume = 0.85;
+        _petPreviewAudio.volume = Math.max(0, Math.min(1, 0.85 * petVolume));
         if (found.ttsPlaybackRate && found.ttsPlaybackRate !== 1) {
           _petPreviewAudio.preservesPitch = false;
           _petPreviewAudio.mozPreservesPitch = false;
@@ -17930,7 +18021,7 @@ window.setPetVoice = function(id) {
       };
       if (found.id === 'minion') {
         const studio = new Audio('/pet_voices/minion/mn02.mp3?v=' + Date.now());
-        studio.volume = 0.90;
+        studio.volume = Math.max(0, Math.min(1, 0.90 * petVolume));
         _petPreviewAudio = studio;
         studio.addEventListener('error', playLive, { once: true });
         studio.play().catch(playLive);
@@ -17950,8 +18041,22 @@ const PET_TASTE_TAGS = [
 ];
 window.togglePetSound = function() {
   petSoundEnabled = !petSoundEnabled;
+  if (!petSoundEnabled && _petPreviewAudio) {
+    try { _petPreviewAudio.pause(); _petPreviewAudio.removeAttribute('src'); _petPreviewAudio.load(); } catch (_) {}
+    _petPreviewAudio = null;
+  }
   syncPetState({ pet_sound: petSoundEnabled });
   if ($('#spop')?.classList.contains('show')) renderSettingsPop();
+};
+window.setPetVolume = function(pct) {
+  const n = Math.max(0, Math.min(100, Number(pct) || 0));
+  petVolume = Math.round(n) / 100;
+  const lbl = $('#spopPetVolVal');
+  if (lbl) lbl.textContent = `%${Math.round(petVolume * 100)}`;
+  if (_petPreviewAudio) {
+    try { _petPreviewAudio.volume = Math.max(0, Math.min(1, 0.85 * petVolume)); } catch (_) {}
+  }
+  syncPetState({ pet_volume: petVolume });
 };
 window.setPetQuipFreq = function(freq) {
   petQuipFreq = ['frequent', 'normal', 'off'].includes(freq) ? freq : 'normal';
@@ -18001,6 +18106,10 @@ window.toggleAgyPet = function() {
 
 window.__setPetEnabled = function(enabled) {
   petEnabled = !!enabled;
+  if (!petEnabled && _petPreviewAudio) {
+    try { _petPreviewAudio.pause(); _petPreviewAudio.removeAttribute('src'); _petPreviewAudio.load(); } catch (_) {}
+    _petPreviewAudio = null;
+  }
   const sw = $('#spopPetSw');
   if (sw) sw.classList.toggle('on', petEnabled);
   if (typeof toast === 'function') toast(petEnabled ? '🤖 Masaüstü robotu açıldı' : '🤖 Masaüstü robotu gizlendi');
@@ -18783,6 +18892,7 @@ function renderSettingsPop(){
     <div class="tpop-sec" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--line)">Masaüstü Yardımcısı (AgyPet)</div>
     <div class="frow" style="margin-top:4px"><span>AgyPet'i göster</span><button type="button" class="fsw ${petEnabled?'on':''}" id="spopPetSw" onclick="toggleAgyPet()" title="Masaüstü robotunu aç veya gizle"></button></div>
     <div class="frow" style="margin-top:4px"><span>Sesli konuşma</span><button type="button" class="fsw ${petSoundEnabled?'on':''}" onclick="togglePetSound()" title="Açılış ve repliklerde seçili karakter sesiyle konuş"></button></div>
+    <div class="frow" style="margin-top:4px;gap:8px"><span>Ses seviyesi</span><div style="display:flex;align-items:center;gap:6px"><input type="range" min="0" max="100" step="5" value="${Math.round(petVolume*100)}" oninput="setPetVolume(this.value)" style="width:92px;accent-color:var(--cu);cursor:pointer"><span id="spopPetVolVal" style="font:600 10.5px var(--mono);min-width:34px;text-align:right;color:var(--tx2)">%${Math.round(petVolume*100)}</span></div></div>
     <div class="tpop-sec" style="margin-top:6px">3D Karakter Tasarımı (canlı değiştir)</div>
     <div class="sgrid" style="grid-template-columns:repeat(3,1fr);margin-top:3px">${PET_DESIGN_PRESETS.map(d=>`<button type="button" class="sbtn ${petDesign===d.id?'active':''}" style="padding:4px 5px;font-size:10.5px" onclick="setPetDesign('${d.id}')">${d.label}<small>${d.sub}</small></button>`).join('')}</div>
     <div class="tpop-sec" style="margin-top:6px">Karakter sesi</div>
@@ -20439,6 +20549,7 @@ async function hydrateUiState(){
     }
     petEnabled = srv.pet_enabled !== '0';
     if (typeof srv.pet_sound === 'boolean') petSoundEnabled = srv.pet_sound;
+    if (typeof srv.pet_volume === 'number' && Number.isFinite(srv.pet_volume)) petVolume = Math.max(0, Math.min(1, srv.pet_volume));
     if (typeof srv.pet_voice === 'string' && PET_VOICE_PRESETS.some(v => v.id === srv.pet_voice)) petVoice = srv.pet_voice;
     if (typeof srv.pet_quip_freq === 'string' && ['frequent', 'normal', 'off'].includes(srv.pet_quip_freq)) petQuipFreq = srv.pet_quip_freq;
     if (srv.pet_taste && typeof srv.pet_taste === 'object') {
