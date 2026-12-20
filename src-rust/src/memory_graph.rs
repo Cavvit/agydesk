@@ -3217,9 +3217,13 @@ fn check_reply_mentions_title(reply_folded: &str, title: &str) -> bool {
     if toks.is_empty() {
         return false;
     }
+    let reply_toks: Vec<&str> = reply_folded
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|s| !s.is_empty())
+        .collect();
     let hits = toks
         .iter()
-        .filter(|w| token_matches(reply_folded, w))
+        .filter(|w| reply_toks.iter().any(|rt| token_matches(rt, w)))
         .count();
     if toks.len() >= 3 {
         hits >= 2
@@ -4554,13 +4558,28 @@ mod tests {
         let res = record_reply_overlap_in_conn(
             &conn,
             "agydesk_ai",
-            "Laplace dönüşümü kullanarak ikinci mertebe denklemi çözelim.",
+            "Bu soruda ikinci mertebe denklemi çözmek için Laplace dönüşümü kullanırız.",
             &nodes,
             &[],
             &[],
         );
         assert_eq!(res["used"], 1);
         assert_eq!(res["unused"], 1);
+
+        // 3+ kelimeli başlık cümle ortasında geçince de eşleşmeli (token_matches regresyonu)
+        let nodes_multi = vec![
+            json!({ "path": "c.md", "title": "Transfer Fonksiyonu Blok Diyagramları", "domain": "Kontrol", "via": "FTS", "hop": 0 }),
+        ];
+        let res2 = record_reply_overlap_in_conn(
+            &conn,
+            "agydesk_ai",
+            "Sistemin kararlılığı için transfer fonksiyonu ve blok indirgeme adımlarını uygula.",
+            &nodes_multi,
+            &[],
+            &[],
+        );
+        assert_eq!(res2["used"], 1);
+        assert_eq!(res2["unused"], 0);
     }
 
     #[test]
