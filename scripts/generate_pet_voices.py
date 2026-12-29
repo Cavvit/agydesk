@@ -142,6 +142,9 @@ CHARACTER_CLIPS = {
         ("mn13", "Zıııp! Bir fikir geldi! Hemen not al!"),
         ("mn14", "Oooo! Bu satır çok havalı olmuş, alkış!"),
         ("mn15", "Mımm... Uyku mu geldi? Bir yudum su iç, hop uyan!"),
+        ("party_wait", "Klonlarım gelince parti yapıyoruz, muzlu pasta benden... Acaba gelmeyecekler mi? Yok yok, gelirler kesin!"),
+        ("party_start", "Geldiler işte! Muzlu pasta partisi başlıyor!"),
+        ("party_end", "Harika partiydi! Pasta da efsaneydi, görüşürüz klonlar!"),
     ],
 }
 

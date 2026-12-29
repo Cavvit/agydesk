@@ -1580,7 +1580,8 @@
           if (danceStyle === "edm")    return { eye: 0x22d3ee, core: 0xe879f9, aura: 0x22d3ee, auraOp: 0.56 };
           if (danceStyle === "hiphop") return { eye: 0xfacc15, core: 0x22c55e, aura: 0xfacc15, auraOp: 0.46 };
           if (danceStyle === "latin")  return { eye: 0xfb7185, core: 0xf43f5e, aura: 0xfb7185, auraOp: 0.48 };
-          if (danceStyle === "garen")  return { eye: 0x38bdf8, core: 0xfbbf24, aura: 0x3b82f6, auraOp: 0.54 };
+          if (danceStyle === "garen")   return { eye: 0x38bdf8, core: 0xfbbf24, aura: 0x3b82f6, auraOp: 0.54 };
+          if (danceStyle === "swagger") return { eye: 0xfacc15, core: 0xa855f7, aura: 0xa855f7, auraOp: 0.42 };
           return { eye: p.eyeIdle, core: p.core, aura: p.accentHi, auraOp: 0.42 };
         }
         default:          return { eye: p.eyeIdle, core: p.core, aura: p.accent, auraOp: 0 };
@@ -1862,6 +1863,39 @@
           cheekOp = 0.46;
           mouthMode = "happy";
           targetMouthOpen = 0.05;
+        } else if (ds === "swagger") {
+          // Phonk / Slowed / Montagem: confident cool swagger strut + heavy beat head-nod!
+          const beat = t * 6.8;
+          const hop = Math.abs(Math.sin(beat));
+          targetPitch = -0.06;
+          targetHeadPitch = 0.06 + Math.sin(beat * 2) * 0.14;
+          eyeScaleY = Math.min(eyeScaleY, 0.56);
+          eyeTiltL = -0.14;
+          eyeTiltR = 0.14;
+          cheekOp = 0.36;
+          mouthMode = "happy";
+          targetMouthOpen = 0.08 + hop * 0.10;
+          if (walking) {
+            targetY = hop * 0.08;
+            targetRoll = Math.sin(beat) * 0.16;
+            targetYaw = (dir === "left" ? -0.22 : 0.22) + Math.cos(beat) * 0.16;
+            targetHeadRoll = -Math.sin(beat) * 0.12;
+            footLX = Math.sin(beat) * 0.76;
+            footRX = -Math.sin(beat) * 0.76;
+            footLY = -0.70 + Math.max(0, Math.cos(beat)) * 0.08;
+            footRY = -0.70 + Math.max(0, -Math.cos(beat)) * 0.08;
+            wingLZ = -0.28 + Math.sin(beat) * 0.34;
+            wingRZ = 0.28 + Math.sin(beat) * 0.34;
+            gazeX = dir === "left" ? (hasMinionTwist ? -0.024 : -0.048) : (hasMinionTwist ? 0.024 : 0.048);
+          } else {
+            targetX = Math.sin(beat * 0.5) * 0.16;
+            targetY = hop * 0.05;
+            targetRoll = -Math.sin(beat * 0.5) * 0.16;
+            targetYaw = Math.sin(beat * 0.5) * 0.28;
+            targetHeadRoll = Math.sin(beat * 0.5) * 0.18;
+            wingLZ = -0.35 - Math.sin(beat) * 0.24;
+            wingRZ = 0.35 + Math.cos(beat) * 0.24;
+          }
         } else {
           // Upbeat styles: rich 4-figure choreography cycling every 4.2s with distinct moves & emotions!
           const seqMap = {
@@ -2423,6 +2457,7 @@
         else if (mood === "dance" && danceStyle === "edm") d.mats.iris.color.set(0x06b6d4);
         else if (mood === "dance" && danceStyle === "latin") d.mats.iris.color.set(0xf43f5e);
         else if (mood === "dance" && danceStyle === "garen") d.mats.iris.color.set(0x2563eb);
+        else if (mood === "dance" && danceStyle === "swagger") d.mats.iris.color.set(0xa855f7);
         else if (mood === "streaming" || mood === "done") d.mats.iris.color.copy(this.palette.core);
         else if (mood === "thinking" || mood === "approval") d.mats.iris.color.copy(this.palette.accentHi);
         else if (social === "greet") d.mats.iris.color.set(0x2563eb);

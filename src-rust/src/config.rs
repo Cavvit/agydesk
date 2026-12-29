@@ -261,8 +261,11 @@ pub fn normalize_effort(effort: &str) -> &'static str {
 }
 
 /// Deterministic rule-based effort selector when user chooses `auto`.
-/// Keeps short/follow-up turns fast (`low`), escalates to `medium`/`high` for heavy tasks.
-pub fn resolve_effort(
+/// Scales effort by both task complexity and the routed model tier:
+/// - Hydrogen/quick turns stay fast (`low`), escalating to `medium`/`high` when needed.
+/// - Helium/Sonnet floor at `medium`, Neon/Opus/Carbon floor at `medium`/`high`.
+pub fn resolve_effort_for_provider(
+    provider: &str,
     requested: &str,
     text: &str,
     skill: Option<&str>,
@@ -278,7 +281,19 @@ pub fn resolve_effort(
     let char_len = trimmed.chars().count();
     let sk = skill.unwrap_or("").trim().to_ascii_lowercase();
 
-    let high_skill = matches!(sk.as_str(), "plan" | "review" | "architect" | "refactor");
+    let high_skill = matches!(
+        sk.as_str(),
+        "plan"
+            | "review"
+            | "architect"
+            | "refactor"
+            | "boost"
+            | "llm-council"
+            | "investigate-first"
+            | "surgical-patch"
+            | "safe-refactor"
+            | "lean-build"
+    );
     let high_kw = [
         "mimari",
         "derin analiz",
@@ -289,13 +304,18 @@ pub fn resolve_effort(
         "debug",
         "ispat",
         "kanıtla",
+        "tasarım kararı",
+        "transfer fonksiyonu",
+        "diferansiyel",
+        "elektromanyetik",
     ]
     .iter()
     .any(|k| lower.contains(k));
-    if high_skill || (high_kw && char_len >= 180) {
+    if high_skill || high_kw || matches!(provider, "claude-opus" | "gemini-argon" | "gemini-carbon") {
         return "high";
     }
 
+    let is_browser = sk == "browser" || lower.starts_with("/browser");
     let med_kw = [
         "birleştir",
         "dosyala",
@@ -318,13 +338,58 @@ pub fn resolve_effort(
         "araştır",
         "incele",
         "rapor",
+        "hata",
+        "bug",
+        "sorun",
+        "senkron",
+        "sync",
+        "oauth",
+        "kurulum",
+        "derle",
+        "build",
+        "git",
+        "sql",
+        "api",
+        "anlat",
+        "açıkla",
+        "nasıl",
+        "neden",
+        "plan",
+        "soru",
+        "örnek",
     ]
     .iter()
     .any(|k| lower.contains(k));
-    if has_images || sources_count >= 2 || char_len >= 160 || trimmed.contains("```") || med_kw {
+
+    let has_medium_signal = is_browser
+        || has_images
+        || sources_count >= 1
+        || char_len >= 120
+        || trimmed.contains("```")
+        || med_kw;
+
+    if provider == "gemini-neon" {
+        return if has_medium_signal || char_len >= 80 {
+            "high"
+        } else {
+            "medium"
+        };
+    }
+
+    if matches!(provider, "gemini-helium" | "claude-sonnet") || has_medium_signal {
         return "medium";
     }
     "low"
+}
+
+pub fn resolve_effort(
+    requested: &str,
+    text: &str,
+    skill: Option<&str>,
+    has_images: bool,
+    sources_count: usize,
+) -> &'static str {
+    resolve_effort_for_provider("gemini-hydrogen", requested, text, skill, has_images, sources_count)
 }
 
 /// Resolves effective effort using the live CLI model catalog when available,
@@ -938,7 +1003,11 @@ mod tests {
         assert_eq!(resolve_effort("auto", "2+2 kaç eder?", None, false, 0), "low");
         assert_eq!(resolve_effort("auto", "Bu iki PDF'i birleştir ve sırala", None, false, 0), "medium");
         assert_eq!(resolve_effort("auto", "Şu görseli oku", None, true, 0), "medium");
-        assert_eq!(resolve_effort("auto", "Kısa bak", None, false, 2), "medium");
+        assert_eq!(resolve_effort("auto", "Kısa bak", None, false, 1), "medium");
         assert_eq!(resolve_effort("auto", "Mimari plan yap", Some("plan"), false, 0), "high");
+        assert_eq!(resolve_effort("auto", "bu denklemi ispatla", None, false, 0), "high");
+        assert_eq!(resolve_effort_for_provider("gemini-helium", "auto", "indirdim dosyayı bak", None, false, 0), "medium");
+        assert_eq!(resolve_effort_for_provider("gemini-neon", "auto", "bu problemi detaylı analiz et", None, false, 0), "high");
+        assert_eq!(resolve_effort_for_provider("claude-opus", "auto", "buna bak", None, false, 0), "high");
     }
 }

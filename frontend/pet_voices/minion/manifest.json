@@ -43,7 +43,10 @@
     "shake02",
     "trick01",
     "trick02",
-    "trick03"
+    "trick03",
+    "party_wait",
+    "party_start",
+    "party_end"
   ],
   "sfx": [
     "banana",

@@ -592,17 +592,44 @@ function hlCode(esc,lang){
   if(!l||l==='txt'||l==='plaintext')return esc;
   const slots=[];
   const keep=h=>`@@HL_${slots.push(h)-1}@@`;
-  let s=esc.replace(/(\/\/[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/)/g,m=>keep(`<span class="cm">${m}</span>`));
+  let s=esc;
+  if(l==='html'||l==='htm'||l==='xml'||l==='svg'){
+    s=s.replace(/(&lt;!--[\s\S]*?--&gt;)/g,m=>keep(`<span class="cm">${m}</span>`));
+    s=s.replace(/(&quot;.*?&quot;|'[^'\n]*')/g,m=>keep(`<span class="str">${m}</span>`));
+    s=s.replace(/(&lt;\/?[a-zA-Z][\w:-]*)/g,m=>keep(`<span class="kw">${m}</span>`));
+    s=s.replace(/\b([a-zA-Z_:][\w:.-]*)(?==)/g,m=>keep(`<span class="ty">${m}</span>`));
+    return s.replace(/@@HL_(\d+)@@/g,(_,i)=>slots[+i]);
+  }
+  if(l==='cmd'||l==='bat'){
+    s=s.replace(/((?:^|\n)[ \t]*(?:REM\b|::)[^\n]*)/gi,m=>keep(`<span class="cm">${m}</span>`));
+    s=s.replace(/(&quot;.*?&quot;)/g,m=>keep(`<span class="str">${m}</span>`));
+    s=s.replace(/(%[A-Za-z0-9_]+%|%%[A-Za-z])/g,m=>keep(`<span class="ty">${m}</span>`));
+    s=s.replace(/\b(echo|off|on|set|setlocal|endlocal|cd|chdir|dir|copy|xcopy|robocopy|move|del|erase|mkdir|md|rmdir|rd|type|cls|exit|call|goto|if|else|not|exist|for|in|do|start|pause|chcp|title|tasklist|taskkill|findstr)\b/gi,m=>keep(`<span class="kw">${m}</span>`));
+    s=s.replace(/\b(0x[0-9a-fA-F]+|\d+(?:\.\d+)?)\b/g,m=>keep(`<span class="num">${m}</span>`));
+    return s.replace(/@@HL_(\d+)@@/g,(_,i)=>slots[+i]);
+  }
+  if(l==='powershell'||l==='ps1'||l==='pwsh'){
+    s=s.replace(/(#[^\n]*|&lt;#[\s\S]*?#&gt;)/g,m=>keep(`<span class="cm">${m}</span>`));
+    s=s.replace(/(&quot;.*?&quot;|'[^'\n]*')/g,m=>keep(`<span class="str">${m}</span>`));
+    s=s.replace(/(\$[A-Za-z_][\w:]*|\$\{[^}]+\})/g,m=>keep(`<span class="ty">${m}</span>`));
+    s=s.replace(/\b([A-Z][a-z]+-[A-Z][A-Za-z0-9]+)\b/g,m=>keep(`<span class="fn">${m}</span>`));
+    s=s.replace(/(^|[ \t])(-[A-Za-z][A-Za-z0-9]*)\b/g,(m,sp,fl)=>sp+keep(`<span class="num">${fl}</span>`));
+    s=s.replace(/\b(function|param|begin|process|end|if|else|elseif|switch|for|foreach|while|do|until|break|continue|return|try|catch|finally|throw|in|class|enum)\b/gi,m=>keep(`<span class="kw">${m}</span>`));
+    s=s.replace(/\b(0x[0-9a-fA-F]+|\d+(?:\.\d+)?)\b/g,m=>keep(`<span class="num">${m}</span>`));
+    return s.replace(/@@HL_(\d+)@@/g,(_,i)=>slots[+i]);
+  }
+  s=s.replace(/(\/\/[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/)/g,m=>keep(`<span class="cm">${m}</span>`));
   s=s.replace(/(&quot;.*?&quot;|'[^'\n]*')/g,m=>keep(`<span class="str">${m}</span>`));
-  s=s.replace(/\b(if|else|for|while|do|switch|case|break|continue|return|struct|typedef|enum|union|sizeof|static|volatile|const|extern|inline|def|class|import|from|as|async|await|try|except|finally|function|let|var|new|true|false|null|None|True|False)\b/g,m=>keep(`<span class="kw">${m}</span>`));
-  s=s.replace(/\b(void|int|char|float|double|long|short|unsigned|signed|bool|uint8_t|uint16_t|uint32_t|int32_t|size_t|GPIO_TypeDef|RCC|GPIOA|GPIOB|GPIOC|SYSCFG|TIM1|TIM2|ADC1|USART1|EXTI|NVIC)\b/g,m=>keep(`<span class="ty">${m}</span>`));
+  s=s.replace(/\b(if|elif|else|for|while|do|switch|case|break|continue|return|with|yield|lambda|pass|raise|del|in|not|and|or|is|global|nonlocal|struct|typedef|enum|union|sizeof|static|volatile|const|extern|inline|def|class|import|from|as|async|await|try|except|catch|finally|throw|function|let|var|new|true|false|null|None|True|False|self|this)\b/g,m=>keep(`<span class="kw">${m}</span>`));
+  s=s.replace(/\b(void|int|char|float|double|long|short|unsigned|signed|bool|uint8_t|uint16_t|uint32_t|int32_t|size_t|str|list|dict|set|tuple|GPIO_TypeDef|RCC|GPIOA|GPIOB|GPIOC|SYSCFG|TIM1|TIM2|ADC1|USART1|EXTI|NVIC)\b/g,m=>keep(`<span class="ty">${m}</span>`));
+  s=s.replace(/\b([A-Za-z_]\w*)(?=\()/g,m=>keep(`<span class="fn">${m}</span>`));
   s=s.replace(/\b(0x[0-9a-fA-F]+|\d+(?:\.\d+)?)\b/g,m=>keep(`<span class="num">${m}</span>`));
   return s.replace(/@@HL_(\d+)@@/g,(_,i)=>slots[+i]);
 }
 function copyBlock(btn){
   const box=btn.closest('.cbox'); if(!box)return;
   const pre=box.querySelector('pre');
-  const txt=pre?pre.innerText:(box.dataset.raw||'');
+  const txt=pre?(pre.innerText||pre.textContent||''):(box.dataset.raw||'');
   navigator.clipboard.writeText(txt).then(()=>{
     const old=btn.innerHTML; btn.innerHTML='✓'; btn.classList.add('on');
     setTimeout(()=>{btn.innerHTML=old;btn.classList.remove('on');},1400);
@@ -612,9 +639,25 @@ function wrapBlock(btn){
   const box=btn.closest('.cbox'); if(!box)return;
   box.classList.toggle('wrap'); btn.classList.toggle('on',box.classList.contains('wrap'));
 }
-function wrapWindow(innerHtml,label,isCode){
-  return `<div class="cbox"><span class="cdrag">⋮⋮</span><div class="ctool"><span class="clang">${label}</span>`+
-    (isCode?`<span class="csep"></span><button onclick="copyBlock(this)" title="Kodu kopyala">⧉</button><button onclick="wrapBlock(this)" title="Satır kaydırma (Wrap)">↵</button>`:'')+
+const IDE_RUNNABLE_LANGS=new Set(['py','python','python3','ps1','powershell','pwsh','js','javascript','node','mjs','bat','cmd','sh','bash','html','htm','svg']);
+function normalizeIdeLang(lang){
+  const k=String(lang||'').trim().toLowerCase();
+  if(['py','python','python3'].includes(k)) return 'python';
+  if(['ps1','powershell','pwsh'].includes(k)) return 'powershell';
+  if(['js','javascript','node','mjs'].includes(k)) return 'node';
+  if(['html','htm','svg'].includes(k)) return 'html';
+  if(['bat','cmd'].includes(k)) return 'cmd';
+  if(['sh','bash'].includes(k)) return 'bash';
+  return 'python';
+}
+function wrapWindow(innerHtml,label,isCode,langKey=''){
+  const lk=String(langKey||'').trim().toLowerCase();
+  const canRun=isCode&&IDE_RUNNABLE_LANGS.has(lk);
+  return `<div class="cbox" data-lang="${escAttr(lk)}"><span class="cdrag">⋮⋮</span><div class="ctool"><span class="clang">${label}</span>`+
+    (isCode?`<span class="csep"></span>`+
+      (canRun?`<button class="crun" onclick="runBlockInIde(this,true)" title="Sağ panelde çalıştır">▶ Çalıştır</button>`:'')+
+      `<button class="cide" onclick="runBlockInIde(this,false)" title="Sağ panel Kod IDE'de aç">◫ IDE</button>`+
+      `<button onclick="copyBlock(this)" title="Kodu kopyala">⧉</button><button onclick="wrapBlock(this)" title="Satır kaydırma (Wrap)">↵</button>`:'')+
     `</div>${innerHtml}</div>`;
 }
 function resolveLocalNoteId(target){
@@ -839,13 +882,41 @@ function mdToHtml(md,base){
     const i=codeBlocks.push(wrapWindow(`<div class="mermaid" style="background:var(--bg);padding:14px;border-radius:10px;border:1px solid var(--line)">${escHtml(c.trim())}</div>`,'Akış / Blok Diyagramı · Mermaid',false))-1;
     return `@@CODE_${i}@@`;
   });
+  s=s.replace(/```(?:([a-zA-Z0-9_+-]*)(?:[ \t]+|:))?panel(?=[ \t\r\n])(?:[ \t]+([^\r\n`]+))?[ \t]*\r?\n([\s\S]*?)```/gi,(_,l,title,c)=>{
+    const raw=(l||'').trim().toLowerCase();
+    const guess=!raw&&(/(RCC|GPIO|TIM\d|ADC\d|uint\d+_t|#include|->|\|=)/.test(c)?'c':(/\b(def |import |print\()/.test(c)?'py':'python'));
+    const key=raw||guess||'python';
+    const lbl=LANG_NAMES[key]||(key?key.toUpperCase():'Kod');
+    const cleanTitle=(title||'').trim().replace(/^["']|["']$/g,'');
+    const trimmed=String(c||'').replace(/\s+$/,'');
+    const lines=trimmed?trimmed.split(/\r?\n/).length:0;
+    const canRun=typeof IDE_RUNNABLE_LANGS!=='undefined'&&IDE_RUNNABLE_LANGS.has(key);
+    const esc=trimmed.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    const card=`<div class="cbox cpanel-card" data-lang="${escAttr(key)}" data-title="${escAttr(cleanTitle)}">`+
+      `<div class="cpanel-main" onclick="runBlockInIde(this,false)" title="Sağ Kod panelinde aç">`+
+        `<span class="cpanel-ic">💻</span>`+
+        `<div class="cpanel-info">`+
+          `<div class="cpanel-title">${escHtml(cleanTitle||lbl)}</div>`+
+          `<div class="cpanel-sub">${escHtml(lbl)} · ${lines} satır · Sağ Kod paneli</div>`+
+        `</div>`+
+      `</div>`+
+      `<div class="cpanel-acts">`+
+        `<button type="button" class="cide" onclick="runBlockInIde(this,false)" title="Sağ Kod panelinde aç">◫ Aç</button>`+
+        (canRun?`<button type="button" class="crun" onclick="runBlockInIde(this,true)" title="Sağ Kod panelinde çalıştır">▶ Çalıştır</button>`:'')+
+        `<button type="button" onclick="copyBlock(this)" title="Kodu kopyala">⧉</button>`+
+      `</div>`+
+      `<pre class="cpanel-src" style="display:none"><code>${esc}</code></pre>`+
+    `</div>`;
+    const i=codeBlocks.push(card)-1;
+    return `@@CODE_${i}@@`;
+  });
   s=s.replace(/```(\w*)\n([\s\S]*?)```/g,(_,l,c)=>{
     const raw=l.trim().toLowerCase();
     const guess=!raw&&(/(RCC|GPIO|TIM\d|ADC\d|uint\d+_t|#include|->|\|=)/.test(c)?'c':(/\b(def |import |print\()/.test(c)?'py':''));
     const key=raw||guess;
     const lbl=LANG_NAMES[key]||(key?key.toUpperCase():'Kod / Metin');
     const esc=c.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-    const i=codeBlocks.push(wrapWindow(`<pre><code>${hlCode(esc,key||'c')}</code></pre>`,lbl,true))-1;
+    const i=codeBlocks.push(wrapWindow(`<pre><code>${hlCode(esc,key||'c')}</code></pre>`,lbl,true,key))-1;
     return `@@CODE_${i}@@`;
   });
   s=s.replace(/\$\$([\s\S]*?)\$\$/g,(_,m)=>{
@@ -908,42 +979,156 @@ function mdToHtml(md,base){
     const clean=trimTrail(p), trail=p.slice(clean.length), raw=unescHtml(clean);
     return pre+makePathTag(raw,clean)+trail;
   });
-  s=s.replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>');
-  s=s.replace(/\*([^*\n]+)\*/g,'<i>$1</i>');
+  s=s.replace(/\*\*\*([^\s*\n](?:[^*\n]*?[^\s*\n])?)\*\*\*/g,'<b><i>$1</i></b>');
+  s=s.replace(/\*\*([^\s*\n](?:[^*\n]|\*(?!\*))*?[^\s*\n]|[^\s*\n])\*\*/g,'<b>$1</b>');
+  s=s.replace(/(^|[^*\w])\*([^\s*\n](?:[^*\n]*?[^\s*\n])?)\*(?![*\w])/g,'$1<i>$2</i>');
+  s=s.replace(/~~([^\s~\n](?:[^~\n]*?[^\s~\n])?)~~/g,'<del>$1</del>');
   const lines=s.split('\n');
-  let out='', inList=false, inTable=false, inQuote=false;
+  let out='', inTable=false, tableAlign=[], inQuote=false, quoteKind='', quoteLines=[];
+  const listStack=[];
+  const calcIndent=str=>{
+    let n=0;
+    for(let i=0;i<str.length;i++){
+      if(str[i]==='\t') n+=2-(n%2);
+      else if(str[i]===' ') n++;
+      else break;
+    }
+    return n;
+  };
+  const parseListLine=str=>{
+    const um=str.match(/^([ \t]*)[-*+]\s+(.+)$/);
+    if(um) return {type:'ul',indent:calcIndent(um[1]),start:1,body:um[2]};
+    const om=str.match(/^([ \t]*)(\d+)\.\s+(.+)$/);
+    if(om) return {type:'ol',indent:calcIndent(om[1]),start:parseInt(om[2],10)||1,body:om[3]};
+    return null;
+  };
+  const closeListsTo=(minIndent=-1)=>{
+    while(listStack.length&&listStack[listStack.length-1].indent>minIndent){
+      const top=listStack.pop();
+      if(top.liOpen) out+='</li>';
+      out+=`</${top.type}>`;
+    }
+  };
+  const flushQuote=()=>{
+    if(!inQuote) return;
+    const cls=quoteKind?` class="md-callout md-co-${quoteKind}"`:'';
+    out+=`<blockquote${cls}>${quoteLines.join('<br>')}</blockquote>`;
+    inQuote=false; quoteKind=''; quoteLines=[];
+  };
+  const closeNonList=()=>{
+    if(inTable){out+='</tbody></table></div>';inTable=false;tableAlign=[];}
+    flushQuote();
+  };
   const closeAll=()=>{
-    if(inList){out+='</ul>';inList=false;}
-    if(inTable){out+='</tbody></table>';inTable=false;}
-    if(inQuote){out+='</blockquote>';inQuote=false;}
+    closeListsTo(-1);
+    closeNonList();
+  };
+  const formatLi=body=>{
+    const tm=body.match(/^\[([ xX])\]\s+([\s\S]*)$/);
+    if(tm){
+      const done=tm[1].toLowerCase()==='x';
+      return `<li class="md-task${done?' done':''}"><span class="md-chk${done?' on':''}" aria-hidden="true">${done?'✓':''}</span><span class="md-chk-txt">${tm[2]}</span>`;
+    }
+    return `<li>${body}`;
+  };
+  const nextNonEmptyIdx=from=>{
+    for(let k=from;k<lines.length;k++){
+      if(lines[k].trim()) return k;
+    }
+    return -1;
   };
   for(let idx=0;idx<lines.length;idx++){
     const ln=lines[idx];
-    if(/^@@CODE_\d+@@$/.test(ln.trim())||/^@@MATH_\d+@@$/.test(ln.trim())){closeAll();out+=ln+'\n';continue;}
-    if(/^---+$/.test(ln.trim())){closeAll();out+='<hr>';continue;}
-    if(/^(#{1,6})\s+(.+)/.test(ln)){const lvl=RegExp.$1.length;closeAll();out+=`<h${lvl}>${RegExp.$2}</h${lvl}>`;continue;}
-    if(/^&gt;\s?(.*)/.test(ln)){
-      if(!inQuote){closeAll();out+='<blockquote>';inQuote=true;}
-      const qt=RegExp.$1.replace(/^\[!(\w+)\]\s*(.*)/,'<b style="color:var(--cu)">[$1] $2</b>');
-      out+=qt+'<br>';continue;
-    }
-    if(/^\|(.+)\|$/.test(ln.trim())){
-      const cells=ln.trim().slice(1,-1).split('|').map(c=>c.trim());
-      if(cells.every(c=>/^:?-{2,}:?$/.test(c)))continue;
-      if(!inTable){
-        closeAll();
-        out+='<table><thead><tr>'+cells.map(c=>`<th>${c}</th>`).join('')+'</tr></thead><tbody>';
-        inTable=true;
+    const trimmed=ln.trim();
+    if(/^@@CODE_\d+@@$/.test(trimmed)||/^@@MATH_\d+@@$/.test(trimmed)){
+      if(listStack.length&&calcIndent(ln)>=listStack[listStack.length-1].indent+2){
+        out+=`<div class="li-block">${trimmed}</div>`;
       }else{
-        out+='<tr>'+cells.map(c=>`<td>${c}</td>`).join('')+'</tr>';
+        closeAll();out+=trimmed+'\n';
       }
       continue;
     }
-    if(/^\s*[-*]\s+(.+)/.test(ln)||/^\s*\d+\.\s+(.+)/.test(ln)){
-      if(!inList){closeAll();out+='<ul>';inList=true;}
-      out+=`<li>${RegExp.$1}</li>`;continue;
+    if(/^(?:---+|\*\*\*+|___+)$/.test(trimmed)){closeAll();out+='<hr>';continue;}
+    const hm=ln.match(/^\s{0,3}(#{1,6})\s+(.+?)\s*#*$/);
+    if(hm){const lvl=hm[1].length;closeAll();out+=`<h${lvl}>${hm[2]}</h${lvl}>`;continue;}
+    const qm=ln.match(/^\s*&gt;\s?(.*)$/);
+    if(qm){
+      if(!inQuote){
+        closeAll();inQuote=true;quoteKind='';quoteLines=[];
+        const cm=qm[1].match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$/i);
+        if(cm){
+          quoteKind=cm[1].toLowerCase();
+          const labels={note:'Not',tip:'İpucu',important:'Önemli',warning:'Uyarı',caution:'Dikkat'};
+          const title=cm[2]?` · ${cm[2]}`:'';
+          quoteLines.push(`<span class="md-co-hdr">${labels[quoteKind]||cm[1]}${title}</span>`);
+          continue;
+        }
+      }
+      const qt=qm[1].replace(/^\[!(\w+)\]\s*(.*)/,'<b style="color:var(--cu)">[$1] $2</b>');
+      quoteLines.push(qt);continue;
     }
-    if(!ln.trim()){closeAll();continue;}
+    if(/^\|(.+)\|$/.test(trimmed)){
+      const cells=trimmed.slice(1,-1).split('|').map(c=>c.trim());
+      if(cells.every(c=>/^:?-{2,}:?$/.test(c))){
+        tableAlign=cells.map(c=>c.startsWith(':')&&c.endsWith(':')?'center':c.endsWith(':')?'right':'');
+        continue;
+      }
+      if(!inTable){
+        closeAll();
+        let nextAlign=[];
+        if(idx+1<lines.length&&/^\|(.+)\|$/.test(lines[idx+1].trim())){
+          const sep=lines[idx+1].trim().slice(1,-1).split('|').map(c=>c.trim());
+          if(sep.every(c=>/^:?-{2,}:?$/.test(c))){
+            nextAlign=sep.map(c=>c.startsWith(':')&&c.endsWith(':')?'center':c.endsWith(':')?'right':'');
+          }
+        }
+        tableAlign=nextAlign;
+        out+='<div class="md-table-wrap"><table><thead><tr>'+cells.map((c,ci)=>`<th${tableAlign[ci]?` style="text-align:${tableAlign[ci]}"`:''}>${c}</th>`).join('')+'</tr></thead><tbody>';
+        inTable=true;
+      }else{
+        out+='<tr>'+cells.map((c,ci)=>`<td${tableAlign[ci]?` style="text-align:${tableAlign[ci]}"`:''}>${c}</td>`).join('')+'</tr>';
+      }
+      continue;
+    }
+    const li=parseListLine(ln);
+    if(li){
+      closeNonList();
+      closeListsTo(li.indent);
+      const top=listStack[listStack.length-1];
+      if(!top||li.indent>top.indent){
+        const startAttr=(li.type==='ol'&&li.start!==1)?` start="${li.start}"`:'';
+        out+=`<${li.type}${startAttr}>${formatLi(li.body)}`;
+        listStack.push({type:li.type,indent:li.indent,liOpen:true});
+      }else if(top.type===li.type){
+        if(top.liOpen) out+='</li>';
+        out+=formatLi(li.body);
+        top.liOpen=true;
+      }else{
+        if(top.liOpen) out+='</li>';
+        out+=`</${top.type}>`;
+        listStack.pop();
+        const startAttr=(li.type==='ol'&&li.start!==1)?` start="${li.start}"`:'';
+        out+=`<${li.type}${startAttr}>${formatLi(li.body)}`;
+        listStack.push({type:li.type,indent:li.indent,liOpen:true});
+      }
+      continue;
+    }
+    if(!trimmed){
+      closeNonList();
+      if(listStack.length){
+        const ni=nextNonEmptyIdx(idx+1);
+        const nextLi=ni>=0?parseListLine(lines[ni]):null;
+        const nextCont=ni>=0&&!nextLi&&calcIndent(lines[ni])>=listStack[listStack.length-1].indent+2;
+        if(!(nextLi&&nextLi.indent>=listStack[0].indent)&&!nextCont){
+          closeListsTo(-1);
+        }
+      }
+      continue;
+    }
+    if(listStack.length&&calcIndent(ln)>=listStack[listStack.length-1].indent+2){
+      out+=`<br>${trimmed}`;
+      continue;
+    }
     closeAll();
     out+=`<p>${ln}</p>`;
   }
@@ -1021,7 +1206,8 @@ const UI_SYNC_KEYS=[
   'agydesk_bat_mode',
   'agydesk_bat_thresh',
   'agydesk_pdf_filter',
-  'agydesk_rail'
+  'agydesk_rail',
+  'agydesk_weekly_schedule'
 ];
 let _restoringSession=false;
 let _uiStateHydrated=false;
@@ -1236,6 +1422,60 @@ function normTabIdForGroup(id){
   if(typeof id!=='string'||!id) return '';
   return id.startsWith('note:')?('note:'+normalizeVaultAssetRel(id.slice(5),'')):id;
 }
+function resolveGroupStudyKasa(grp,tabs=[]){
+  if(!Array.isArray(tabs)||!tabs.includes('studychat')) return null;
+  const rawKasa=(grp&&typeof grp.studyKasa==='string'&&grp.studyKasa.trim())?grp.studyKasa.trim():'';
+  if(rawKasa){
+    if(rawKasa==='all') return 'all';
+    if(!kasalarData.length||kasalarData.some(k=>k.key===rawKasa)) return rawKasa;
+  }
+  if(kasalarData.length){
+    const counts=new Map();
+    tabs.forEach(t=>{
+      if(typeof t!=='string'||!t.startsWith('note:')) return;
+      const k=t.slice(5).split('/')[0];
+      if(k&&kasalarData.some(x=>x.key===k)) counts.set(k,(counts.get(k)||0)+1);
+    });
+    if(counts.size){
+      let bestK=null, bestN=0;
+      counts.forEach((n,k)=>{ if(n>bestN){ bestN=n; bestK=k; } });
+      if(bestK) return bestK;
+    }
+    const titleNorm=String((grp&&grp.title)||'').trim().toLocaleLowerCase('tr-TR');
+    if(titleNorm){
+      const exact=kasalarData.find(k=>
+        String(k.key||'').trim().toLocaleLowerCase('tr-TR')===titleNorm||
+        String(k.title||'').trim().toLocaleLowerCase('tr-TR')===titleNorm
+      );
+      if(exact) return exact.key;
+      const partial=kasalarData.find(k=>{
+        const kk=String(k.key||'').trim().toLocaleLowerCase('tr-TR');
+        const kt=String(k.title||'').trim().toLocaleLowerCase('tr-TR');
+        return (kk&&titleNorm.includes(kk))||(kt&&titleNorm.includes(kt))||(kk&&kk.includes(titleNorm))||(kt&&kt.includes(titleNorm));
+      });
+      if(partial) return partial.key;
+    }
+  }
+  return null;
+}
+function applyStudyKasaSelection(kasaKey){
+  if(!kasaKey) return false;
+  const nextKasa=(kasaKey==='all'||!kasalarData.length||kasalarData.some(k=>k.key===kasaKey))?kasaKey:null;
+  if(!nextKasa||currentKasa===nextKasa) return false;
+  currentKasa=nextKasa;
+  if(currentKasa!=='all'){
+    const kObj=kasalarData.find(k=>k.key===currentKasa);
+    if(kObj&&kObj.space&&currentSpace!=='all'&&kObj.space!==currentSpace) currentSpace=kObj.space;
+  }
+  renderKasaFilterSelect();
+  syncCheckedSourcesForStudySession(studySourceKey(currentKasa),true);
+  rebuildTreeAndSources();
+  renderTree();
+  updateRightProps();
+  updateSideAiCtx();
+  renderStudio();
+  return true;
+}
 function getTabGroup(gid){
   return tabGroups.find(g=>g&&g.id===gid)||null;
 }
@@ -1321,7 +1561,8 @@ function readSavedGroupsStore(){
         title:String(g.title||'').trim()||(g.autoSession?'Önceki Oturum':'Grup'),
         color:TAB_GROUP_COLORS.some(c=>c.id===g.color)?g.color:(g.autoSession?'grey':'blue'),
         autoSession:!!g.autoSession,
-        tabs:cleanTabs
+        tabs:cleanTabs,
+        ...(typeof g.studyKasa==='string'&&g.studyKasa.trim()?{studyKasa:g.studyKasa.trim()}:{})
       });
     });
     return out;
@@ -1352,12 +1593,20 @@ function syncTabGroupsStore(opts={}){
     const isUser=!g.autoSession;
     const tabs=openTabs.filter(t=>tabGroupMap[t]===g.id&&isPersistableGroupTab(t,isUser));
     if(!tabs.length) return;
+    const prevSaved=byId.get(g.id);
+    const savedStudyKasa=tabs.includes('studychat')
+      ?((typeof g.studyKasa==='string'&&g.studyKasa.trim())?g.studyKasa.trim()
+        :((prevSaved&&typeof prevSaved.studyKasa==='string'&&prevSaved.studyKasa.trim())?prevSaved.studyKasa.trim()
+          :(currentKasa&&currentKasa!=='all'?currentKasa:'')))
+      :'';
+    if(savedStudyKasa&&!g.studyKasa) g.studyKasa=savedStudyKasa;
     const item={
       id:g.id,
       title:String(g.title||'').trim()||(g.autoSession?'Önceki Oturum':'Grup'),
       color:TAB_GROUP_COLORS.some(c=>c.id===g.color)?g.color:(g.autoSession?'grey':'blue'),
       autoSession:!!g.autoSession,
-      tabs:[...new Set(tabs)]
+      tabs:[...new Set(tabs)],
+      ...(savedStudyKasa?{studyKasa:savedStudyKasa}:{})
     };
     if(byId.has(g.id)){
       const idx=store.findIndex(x=>x.id===g.id);
@@ -1408,7 +1657,8 @@ function mergeExtraTabsIntoSavedStore(groupsArr,extraUngroupedTabs=[]){
         title:String(g.title||'').trim()||(g.autoSession?'Önceki Oturum':'Grup'),
         color:TAB_GROUP_COLORS.some(c=>c.id===g.color)?g.color:(g.autoSession?'grey':'blue'),
         autoSession:!!g.autoSession,
-        tabs:cleanTabs
+        tabs:cleanTabs,
+        ...(typeof g.studyKasa==='string'&&g.studyKasa.trim()?{studyKasa:g.studyKasa.trim()}:{})
       };
       store.push(item);
       byId.set(gid,item);
@@ -1447,6 +1697,7 @@ function loadFreshTabGroupsFromStorage(){
         if(Array.isArray(lastStore.tabGroups)&&lastStore.tabGroups.length){
           crashGroups=lastStore.tabGroups.map(g=>({
             id:g.id,title:g.title,color:g.color,autoSession:!!g.autoSession,
+            ...(typeof g.studyKasa==='string'&&g.studyKasa.trim()?{studyKasa:g.studyKasa.trim()}:{}),
             tabs:lastStore.openTabs.filter(t=>prevMap[t]===g.id)
           }));
         }
@@ -1489,6 +1740,7 @@ function getAllKnownGroups(){
       color:g.color,
       collapsed:!!g.collapsed,
       autoSession:!!g.autoSession,
+      ...(typeof g.studyKasa==='string'&&g.studyKasa.trim()?{studyKasa:g.studyKasa.trim()}:{}),
       tabs:[...tabs],
       isOpen:true
     });
@@ -1500,6 +1752,11 @@ function openSavedGroupInCurrentWindow(gid){
   if(openG){
     openG.collapsed=false;
     const gTabs=getGroupTabs(gid);
+    const gk=resolveGroupStudyKasa(openG,gTabs);
+    if(gk){
+      openG.studyKasa=gk;
+      applyStudyKasaSelection(gk);
+    }
     if(gTabs.length) openPage(gTabs[0],true);
     else renderTabs();
     return;
@@ -1516,14 +1773,20 @@ function openSavedGroupInCurrentWindow(gid){
     added.push(t);
   });
   if(!added.length) return;
+  const resolvedKasa=resolveGroupStudyKasa(sg,added);
   tabGroups.push({
     id:sg.id,
     title:sg.title,
     color:sg.color,
     collapsed:false,
-    autoSession:!!sg.autoSession
+    autoSession:!!sg.autoSession,
+    ...(resolvedKasa?{studyKasa:resolvedKasa}:(sg.studyKasa?{studyKasa:sg.studyKasa}:{}))
   });
   normalizeTabGroupsOrder();
+  if(resolvedKasa){
+    applyStudyKasaSelection(resolvedKasa);
+    if(sg.studyKasa!==resolvedKasa) syncTabGroupsStore({immediate:false});
+  }
   openPage(added[0],true);
 }
 function hideTabGroupToHub(gid){
@@ -1583,19 +1846,26 @@ function openGroupInNewWindow(gid,screenX,screenY){
   const token=Date.now().toString(36)+Math.random().toString(36).slice(2,7);
   const aiDataMap={};
   tabs.forEach(t=>{ if(isAI(t)&&ai[t]) aiDataMap[t]=ai[t]; });
+  const grpKasa=resolveGroupStudyKasa(grp,tabs);
+  const nextKasa=grpKasa||currentKasa;
+  let nextSpace=currentSpace;
+  if(grpKasa&&grpKasa!=='all'){
+    const kObj=kasalarData.find(k=>k.key===grpKasa);
+    if(kObj&&kObj.space&&nextSpace!=='all'&&kObj.space!==nextSpace) nextSpace=kObj.space;
+  }
   const handoff={
     tabId:tabs[0],
-    currentSpace,
-    currentKasa,
+    currentSpace:nextSpace,
+    currentKasa:nextKasa,
     aiData:(isAI(tabs[0])&&ai[tabs[0]])?ai[tabs[0]]:null,
     aiDataMap,
     restore:{
       openTabs:[...tabs],
       active:tabs[0],
-      tabGroups:[{id:grp.id,title:grp.title||'',color:grp.color||'blue',collapsed:false,autoSession:!!grp.autoSession}],
+      tabGroups:[{id:grp.id,title:grp.title||'',color:grp.color||'blue',collapsed:false,autoSession:!!grp.autoSession,...(grpKasa?{studyKasa:grpKasa}:(grp.studyKasa?{studyKasa:grp.studyKasa}:{}))}],
       tabGroupMap:Object.fromEntries(tabs.map(t=>[t,grp.id])),
-      currentSpace,
-      currentKasa,
+      currentSpace:nextSpace,
+      currentKasa:nextKasa,
       theme:curTheme
     }
   };
@@ -1624,7 +1894,8 @@ function createTabGroup(tabIds,opts={}){
   const usedCols=new Set(allExisting.map(g=>g.color));
   const pickCol=opts.color||(TAB_GROUP_COLORS.find(c=>!usedCols.has(c.id))||TAB_GROUP_COLORS[allExisting.length%TAB_GROUP_COLORS.length]).id;
   const gid='grp_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,6);
-  const grp={id:gid,title:typeof opts.title==='string'?opts.title:'',color:pickCol,collapsed:!!opts.collapsed,autoSession:!!opts.autoSession};
+  const studyKasa=clean.includes('studychat')?((typeof opts.studyKasa==='string'&&opts.studyKasa.trim())?opts.studyKasa.trim():(currentKasa||'all')):'';
+  const grp={id:gid,title:typeof opts.title==='string'?opts.title:'',color:pickCol,collapsed:!!opts.collapsed,autoSession:!!opts.autoSession,...(studyKasa?{studyKasa}:{})};
   tabGroups.push(grp);
   clean.forEach(t=>{ tabGroupMap[t]=gid; });
   normalizeTabGroupsOrder();
@@ -1639,6 +1910,7 @@ function addTabToGroup(tabId,gid){
     const sg=readSavedGroupsStore().find(x=>x.id===gid);
     if(!sg||!tabId||tabId==='kasalar'||!openTabs.includes(tabId)) return;
     if(!sg.tabs.includes(tabId)) sg.tabs.push(tabId);
+    if(tabId==='studychat') sg.studyKasa=currentKasa||'all';
     const store=readSavedGroupsStore().map(x=>x.id===gid?sg:x);
     writeSavedGroupsStore(store,true);
     closeTab(tabId,{silentUndo:true});
@@ -1647,6 +1919,7 @@ function addTabToGroup(tabId,gid){
   if(!tabId||tabId==='kasalar'||!openTabs.includes(tabId)) return;
   const oldGid=tabGroupMap[tabId];
   tabGroupMap[tabId]=gid;
+  if(tabId==='studychat') g.studyKasa=currentKasa||'all';
   if(active===tabId&&g.collapsed) g.collapsed=false;
   const removeIds=(oldGid&&oldGid!==gid&&!getGroupTabs(oldGid).length)?[oldGid]:[];
   normalizeTabGroupsOrder();
@@ -1895,7 +2168,8 @@ function restoreSessionTabs(){
           if(typeof rs.currentKasa==='string'&&rs.currentKasa) currentKasa=rs.currentKasa;
           if(Array.isArray(rs.tabGroups)){
             tabGroups=rs.tabGroups.filter(g=>g&&typeof g.id==='string').map(g=>({
-              id:g.id,title:String(g.title||''),color:TAB_GROUP_COLORS.some(c=>c.id===g.color)?g.color:'blue',collapsed:!!g.collapsed,autoSession:!!g.autoSession
+              id:g.id,title:String(g.title||''),color:TAB_GROUP_COLORS.some(c=>c.id===g.color)?g.color:'blue',collapsed:!!g.collapsed,autoSession:!!g.autoSession,
+              ...(typeof g.studyKasa==='string'&&g.studyKasa.trim()?{studyKasa:g.studyKasa.trim()}:{})
             }));
           }
           if(rs.tabGroupMap&&typeof rs.tabGroupMap==='object'){
@@ -1987,7 +2261,8 @@ function restoreSessionTabs(){
       title:String(g.title||''),
       color:TAB_GROUP_COLORS.some(c=>c.id===g.color)?g.color:'blue',
       collapsed:!!g.collapsed,
-      autoSession:!!g.autoSession
+      autoSession:!!g.autoSession,
+      ...(typeof g.studyKasa==='string'&&g.studyKasa.trim()?{studyKasa:g.studyKasa.trim()}:{})
     })):[];
     tabGroupMap={};
     if(saved.tabGroupMap&&typeof saved.tabGroupMap==='object'){
@@ -2447,6 +2722,11 @@ function selectSpaceFilter(spaceId,openHome=false){
   updateSideAiCtx();
   renderStudio();
   if(active==='studychat'&&$('#main')) renderStudyChat($('#main'));
+  const scGrp=getGroupOfTab('studychat');
+  if(scGrp&&(active==='studychat'||tabGroupMap[active]===scGrp.id)){
+    scGrp.studyKasa=currentKasa;
+    syncTabGroupsStore({immediate:false});
+  }
   saveSessionTabs();
   if(openHome){
     layoutMode('kasalar');
@@ -2479,6 +2759,11 @@ function selectKasaFilter(val){
   updateSideAiCtx();
   renderStudio();
   if(active==='studychat'&&$('#main')) renderStudyChat($('#main'));
+  const scGrp=getGroupOfTab('studychat');
+  if(scGrp&&(active==='studychat'||tabGroupMap[active]===scGrp.id)){
+    scGrp.studyKasa=currentKasa;
+    syncTabGroupsStore({immediate:false});
+  }
   saveSessionTabs();
   scheduleRecordNavState();
   if(typeof syncPetActivity==='function') syncPetActivity();
@@ -3582,29 +3867,30 @@ async function openDocxAsRamPdf(rel,stageEl,btnEl,nightMode){
     if(btnEl){ btnEl.disabled=false; btnEl.textContent='📄 Tam Görünüm (RAM PDF)'; }
   }
 }
-async function openRightViewer(relOrUrl,title){
+async function openRightViewer(relOrUrl,title,opts){
   let raw=String(relOrUrl||'').trim();
   if(raw.startsWith('note:'))raw=raw.slice(5);
   rvCurrentRawTarget=raw;
-  const isHttp=/^https?:\/\//i.test(raw)&&!raw.includes('/api/raw/');
-  const isLocalAbs=!isHttp&&isLocalAbsPathOrUri(raw);
+  const isDataOrBlob=/^(data:|blob:)/i.test(raw);
+  const isHttp=!isDataOrBlob&&/^https?:\/\//i.test(raw)&&!raw.includes('/api/raw/');
+  const isLocalAbs=!isDataOrBlob&&!isHttp&&isLocalAbsPathOrUri(raw);
   const cleanAbs=isLocalAbs?cleanLocalPathTarget(raw):'';
-  const cleanRel=isHttp?raw:normalizeVaultAssetRel(raw,typeof notionState!=='undefined'?notionState.baseDir:'');
-  const vaultNoteId=!isHttp?findVaultNoteIdForTarget(raw,cleanRel):null;
+  const cleanRel=(isDataOrBlob||isHttp)?raw:normalizeVaultAssetRel(raw,typeof notionState!=='undefined'?notionState.baseDir:'');
+  const vaultNoteId=(!isDataOrBlob&&!isHttp)?findVaultNoteIdForTarget(raw,cleanRel):null;
   const apiTarget=(isLocalAbs&&!vaultNoteId)?cleanAbs:(vaultNoteId?vaultNoteId.slice(5):cleanRel);
-  const url=isHttp?raw:rawUrlForRel(apiTarget);
-  const low=apiTarget.split('#')[0].split('?')[0].toLowerCase();
-  const name=title||decodeURIComponent(apiTarget.replace(/\\/g,'/').split('/').pop()||'Dosya');
+  const url=(isDataOrBlob||isHttp)?raw:rawUrlForRel(apiTarget);
+  const low=isDataOrBlob?'':apiTarget.split('#')[0].split('?')[0].toLowerCase();
+  const name=title||(isDataOrBlob?'Görsel':decodeURIComponent(apiTarget.replace(/\\/g,'/').split('/').pop()||'Dosya'));
   rvCurrentRel=vaultNoteId?vaultNoteId.slice(5):''; rvCurrentTitle=name;
   $('#rvTitle').textContent=name;
   const extBtn=$('#rvExtOpen');
   if(extBtn){
-    extBtn.style.display='';
+    extBtn.style.display=isDataOrBlob?'none':'';
     extBtn.onclick=e=>{ e.preventDefault(); openExternalTarget(null,rvCurrentRawTarget||apiTarget); };
   }
   const op=$('#rvOpen');
   if(op){
-    const canOpenTab=!isHttp||isLocalhostUrl(raw);
+    const canOpenTab=!isDataOrBlob&&(!isHttp||isLocalhostUrl(raw));
     op.style.display=canOpenTab?'':'none';
     op.onclick=e=>{ e.preventDefault(); openDocInTab(apiTarget,name); };
   }
@@ -3620,7 +3906,8 @@ async function openRightViewer(relOrUrl,title){
   const nextViewerPct=getViewerRightPct();
   if(!viewerPrev){
     const curRt=$('.rt.on');
-    viewerPrev={mode:mk,wasClosed:app.classList.contains('no-right'),rt:curRt?curRt.dataset.rt:'ai',pct:paneSizesByMode[mk].rightPct,w:rightW,viewerPct:nextViewerPct,parked:false};
+    const prevRt=(curRt&&curRt.dataset.rt&&curRt.dataset.rt!=='viewer')?curRt.dataset.rt:(curMode==='study'?'studio':(curMode==='ai'?'saved':'ai'));
+    viewerPrev={mode:mk,wasClosed:app.classList.contains('no-right'),rt:prevRt,pct:paneSizesByMode[mk].rightPct,w:rightW,viewerPct:nextViewerPct,parked:false};
   }else{
     viewerPrev.mode=mk;
     viewerPrev.parked=false;
@@ -3629,14 +3916,21 @@ async function openRightViewer(relOrUrl,title){
   if(typeof lockResizeAnchor==='function') lockResizeAnchor();
   rightPct=nextViewerPct;
   applyPaneWidths();
-  $('#rtabsBar').style.display='none';
+  $('#rtabsBar').style.display='';
+  $$('.rt[data-rt]').forEach(el=>el.classList.toggle('on',el.dataset.rt==='viewer'));
   $$('.rbody').forEach(el=>el.classList.toggle('on',el.id==='rb-viewer'));
   app.classList.remove('no-right');
   syncRightViewerControls();
   syncPaneBtns();
-  if(/\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(low)){
-    const safeRel=escAttr(apiTarget), safeName=escAttr(name);
-    b.innerHTML=`<div style="padding:14px;display:flex;flex-direction:column;align-items:center;gap:10px"><img src="${url}" data-rel="${safeRel}" data-title="${safeName}" style="max-width:100%;height:auto;border-radius:8px;border:1px solid var(--line);background:#fff;cursor:zoom-in" onclick="if(!isLocalAbsPathOrUri(this.dataset.rel))openDocInTab(this.dataset.rel,this.dataset.title)" title="Önizleme"><div class="mono" style="font-size:11px;color:var(--mut)">${escHtml(apiTarget)}</div></div>`;
+  const forceImg=Boolean(opts&&opts.forceImage);
+  if(forceImg||/^data:image\//i.test(raw)||/\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(low)){
+    const imgUrl=(opts&&opts.imgSrc)?opts.imgSrc:url;
+    const safeRel=escAttr(isDataOrBlob?'':apiTarget), safeName=escAttr(name);
+    const caption=isDataOrBlob?'':`<div class="mono" style="font-size:11px;color:var(--mut);word-break:break-all;text-align:center">${escHtml(apiTarget)}</div>`;
+    const onImgClick=(forceImg||isDataOrBlob||isHttp)
+      ? `openChatImageLightbox(this)`
+      : `if(!isLocalAbsPathOrUri(this.dataset.rel))openDocInTab(this.dataset.rel,this.dataset.title);else openChatImageLightbox(this)`;
+    b.innerHTML=`<div style="padding:14px;display:flex;flex-direction:column;align-items:center;gap:10px"><img src="${escAttr(imgUrl)}" data-rel="${safeRel}" data-name="${safeName}" data-title="${safeName}" style="max-width:100%;height:auto;border-radius:8px;border:1px solid var(--line);background:#fff;cursor:zoom-in" onclick="${onImgClick}" title="Tıkla: Büyük önizle">${caption}</div>`;
   }else if(VIDEO_EXT_RE.test(low)){
     b.innerHTML=`<div style="padding:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;flex:1;min-height:0;background:radial-gradient(circle at center,var(--bg3) 0%,var(--bg) 100%)"><video controls preload="metadata" playsinline src="${escAttr(url)}" style="max-width:100%;max-height:100%;border-radius:8px;border:1px solid var(--line);background:#000;outline:none"></video><div class="mono" style="font-size:11px;color:var(--mut);word-break:break-all">${escHtml(apiTarget)}</div></div>`;
   }else if(low.endsWith('.pdf')){
@@ -3748,15 +4042,15 @@ function isRightViewerShown(){
 }
 function syncRightViewerControls(){
   const aiBtn=$('#rvAiBtn');
-  if(aiBtn) aiBtn.style.display=(curMode==='write')?'':'none';
-  const ret=$('#rtViewerReturn');
-  if(ret){
-    const showRet=Boolean(viewerPrev&&viewerPrev.parked&&getPaneModeKey(curMode)===viewerPrev.mode);
-    ret.style.display=showRet?'':'none';
-    if(showRet){
-      const shortName=(rvCurrentTitle||'Belge').replace(/\.[^.]+$/,'');
-      ret.textContent='📄 '+(shortName.length>16?shortName.slice(0,15)+'…':shortName);
-      ret.title=`${rvCurrentTitle||'Belge'} önizlemesine dön (sayfa korunur)`;
+  if(aiBtn) aiBtn.style.display='none';
+  const vt=$('#rtViewerTab');
+  if(vt){
+    const hasDoc=Boolean(viewerPrev);
+    vt.style.display=hasDoc?'':'none';
+    if(hasDoc){
+      const shortName=(rvCurrentTitle||'Önizleme').replace(/\.[^.]+$/,'');
+      vt.textContent='👁 '+(shortName.length>14?shortName.slice(0,13)+'…':shortName);
+      vt.title=`${rvCurrentTitle||'Önizleme'} (sağ panelde açık)`;
     }
   }
 }
@@ -3767,7 +4061,8 @@ function showRightViewerPane(){
   rightPct=getViewerRightPct();
   viewerPrev.viewerPct=rightPct;
   applyPaneWidths();
-  $('#rtabsBar').style.display='none';
+  $('#rtabsBar').style.display='';
+  $$('.rt[data-rt]').forEach(el=>el.classList.toggle('on',el.dataset.rt==='viewer'));
   $$('.rbody').forEach(el=>el.classList.toggle('on',el.id==='rb-viewer'));
   app.classList.remove('no-right');
   syncRightViewerControls();
@@ -3782,6 +4077,7 @@ function parkRightViewerToTab(n){
   syncRightViewerControls();
 }
 function closeRightViewer(){
+  if(typeof stopLiveOfficePreview==='function') stopLiveOfficePreview(false);
   $('#rvBody')?.querySelectorAll('video,audio').forEach(el=>{ try{ el.pause(); }catch(e){} });
   if(window._rvPptxRel){ evictPptxPdf(window._rvPptxRel); window._rvPptxRel=null; }
   $('#rtabsBar').style.display='';
@@ -3892,6 +4188,16 @@ function openPage(id,forceTab=false,opts={}){
     renderKasaFilterSelect();
     rebuildTreeAndSources();
     kasaChanged=true;
+  }
+  if(id==='studychat'&&targetGrp){
+    const gk=resolveGroupStudyKasa(targetGrp,getGroupTabs(targetGrp.id));
+    if(gk){
+      targetGrp.studyKasa=gk;
+      if(applyStudyKasaSelection(gk)) kasaChanged=true;
+    }else if(currentKasa&&currentKasa!=='all'){
+      targetGrp.studyKasa=currentKasa;
+      syncTabGroupsStore({immediate:false});
+    }
   }
   if(id==='kasalar'&&curMode!=='kasalar') layoutMode('kasalar');
   else if(isAI(id)&&curMode!=='ai') layoutMode('ai');
@@ -4542,6 +4848,16 @@ function renderTabs(){
   ensureTabBarHoverListeners();
   normalizeTabGroupsOrder();
   const t=$('#tabs'); t.innerHTML='';
+  if(!t._wheelBound){
+    t._wheelBound=true;
+    t.addEventListener('wheel',ev=>{
+      if(t.scrollWidth<=t.clientWidth+1) return;
+      if(Math.abs(ev.deltaY)>=Math.abs(ev.deltaX)){
+        t.scrollLeft+=ev.deltaY;
+        ev.preventDefault();
+      }
+    },{passive:false});
+  }
   if(_tabWidthLocked&&_lockedTabW>0){
     t.classList.add('width-locked');
     t.style.setProperty('--tab-lock-w',_lockedTabW.toFixed(2)+'px');
@@ -4588,11 +4904,12 @@ function renderTabs(){
       const hex=tabGroupColorHex(grp.color);
       const chip=document.createElement('div');
       const titleStr=String(grp.title||'').trim();
-      chip.className='tab-grp-chip'+(grp.collapsed?' collapsed':'')+(gTabs.includes(active)?' has-active':'')+(!titleStr?' no-title':'');
+      const grpHasAgent=typeof getActiveAgentsForNote==='function'&&gTabs.some(tid=>getActiveAgentsForNote(tid).some(a=>a.phase!=='done'));
+      chip.className='tab-grp-chip'+(grp.collapsed?' collapsed':'')+(gTabs.includes(active)?' has-active':'')+(!titleStr?' no-title':'')+(grpHasAgent?' has-agent-live':'');
       chip.dataset.groupId=grp.id;
       chip.style.setProperty('--grp-c',hex);
-      chip.title=`${titleStr||'Sekme Grubu'} (${gTabs.length} sekme) · Tıkla: ${grp.collapsed?'Genişlet':'Daralt'} · Sağ tık: Düzenle · Aşağı çek: Yeni pencere`;
-      chip.innerHTML=`<span class="tgc-dot"></span><span class="tgc-lbl">${escHtml(titleStr)}</span>${grp.collapsed?`<span class="tgc-cnt">${gTabs.length}</span>`:''}`;
+      chip.title=`${titleStr||'Sekme Grubu'} (${gTabs.length} sekme)${grpHasAgent?' · Ajan içeride çalışıyor':''} · Tıkla: ${grp.collapsed?'Genişlet':'Daralt'} · Sağ tık: Düzenle · Aşağı çek: Yeni pencere`;
+      chip.innerHTML=`<span class="tgc-dot"></span><span class="tgc-lbl">${escHtml(titleStr)}</span>${grpHasAgent?'<span class="tgc-agent-dot" title="Ajan bu gruptaki bir sekmede çalışıyor"></span>':''}${grp.collapsed?`<span class="tgc-cnt">${gTabs.length}</span>`:''}`;
       let chipDragged=false;
       chip.onpointerdown=e=>{
         if(e.button!==0) return;
@@ -4681,13 +4998,33 @@ function renderTabs(){
       }
     }
     const stateBadge=s?(s.running?'<span class="spin"></span>':(s.pending?'<span class="udot" style="background:var(--cu)"></span>':(s.unread?'<span class="udot"></span>':''))):'';
-    const noteAgents=(typeof getActiveAgentsForNote==='function'&&String(id).startsWith('note:'))?getActiveAgentsForNote(id):[];
-    const agentLiveBadge=noteAgents.length?`<span class="tab-agent-live" title="${escAttr(noteAgents.map(a=>`${a.label} · Satır ${a.line}`).join(' · '))}">${noteAgents.slice(0,3).map(a=>`<i style="background:${a.color}"></i>`).join('')}</span>`:'';
-    const newBadge=isNewlyOpened?'<span class="tab-new-badge" title="AgyAI tarafından güncellendi"><span class="tab-new-dot"></span>Yeni</span>':'';
-    const badge=(s?(isAI(id)?`<span class="md ${s.mode}" title="${MODES[s.mode].n}"></span>`:'')+stateBadge:calBadge)+agentLiveBadge+newBadge;
+    const noteAgents=(typeof getActiveAgentsForNote==='function')?getActiveAgentsForNote(id):[];
+    const hasWorkingAgent=noteAgents.some(a=>a.phase!=='done');
+    const hasDoneAgent=!hasWorkingAgent&&noteAgents.length>0;
+    if(hasWorkingAgent){
+      d.classList.add('tab-agent-working');
+      d.style.setProperty('--agent-c',noteAgents[0].color||'#10b981');
+    }else if(hasDoneAgent){
+      d.classList.add('tab-agent-done');
+      d.style.setProperty('--agent-c',noteAgents[0].color||'#10b981');
+    }
+    if(noteAgents.length){
+      const a0=noteAgents[0];
+      const aTip=noteAgents.map(a=>{
+        const st=a.phase==='done'?'Güncellendi':(a.stepText||`Satır ${a.line} · çalışıyor`);
+        return `${a.label}: ${st}`;
+      }).join(' | ');
+      d.title=`🤖 ${aTip} · ${info.t}${shortcutHint}`;
+    }
+    const agentLiveBadge=noteAgents.length
+      ?`<span class="tab-agent-live ${hasWorkingAgent?'working':'done'}" title="${escAttr(noteAgents.map(a=>`${a.label} · ${a.phase==='done'?'Güncellendi':(a.stepText||('Satır '+a.line))}`).join(' · '))}">${hasWorkingAgent?noteAgents.slice(0,2).map(a=>`<i style="background:${a.color}"></i>`).join(''):`<span class="tab-agent-chk">✓</span>`}</span>`
+      :'';
+    const newBadge=(isNewlyOpened&&!hasWorkingAgent)?'<span class="tab-new-badge" title="AgyAI tarafından güncellendi"><span class="tab-new-dot"></span>Yeni</span>':'';
+    const badge=(s?(isAI(id)?`<span class="md ${s.mode}" title="${MODES[s.mode].n}"></span>`:'')+stateBadge:calBadge)+newBadge;
     const tabFt=String(id||'').startsWith('note:')?fileTypeKey((info&&info.rel)||id):'';
     const tabIcHtml=tabFt?fileTypeSvg(tabFt,false):svgIcon(info.i);
-    d.innerHTML=`<span class="tic">${tabIcHtml}</span><span class="tt">${info.t}</span>${badge}<span class="x" data-x="${id}" title="Sekmeyi kapat (Ctrl+W)">✕</span>`;
+    const agentBarHtml=hasWorkingAgent?'<span class="tab-agent-bar" aria-hidden="true"></span>':'';
+    d.innerHTML=`<span class="tic">${tabIcHtml}</span>${agentLiveBadge}<span class="tt">${info.t}</span>${badge}<span class="x" data-x="${id}" title="Sekmeyi kapat (Ctrl+W)">✕</span>${agentBarHtml}`;
     d.oncontextmenu=e=>{
       e.preventDefault();
       e.stopPropagation();
@@ -4935,6 +5272,10 @@ function renderTabs(){
     a.onclick=()=>{ newBlankTab(); };
   }
   t.appendChild(a);
+  if(t.scrollWidth>t.clientWidth+1){
+    const activeTabEl=t.querySelector('.tab.on');
+    if(activeTabEl) requestAnimationFrame(()=>{ try{ activeTabEl.scrollIntoView({inline:'nearest',block:'nearest'}); }catch(_){} });
+  }
   const n=Object.values(ai).filter(s=>s.running).length;
   $('#bgStat').innerHTML=n?`<span class="spin"></span> ${n} AI görevi çalışıyor`:'<i class="dot"></i>Yönlendirici hazır';
   saveSessionTabs();
@@ -5316,7 +5657,9 @@ const MSG_ICONS={
   retry:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>',
   note:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M12 18v-6M9 15h6"/></svg>',
   pin:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1Z"/></svg>',
+  pinFilled:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path fill="currentColor" d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1Z"/></svg>',
   bookmark:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>',
+  bookmarkFilled:'<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>',
   speak:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>',
   print:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>'
 };
@@ -5508,25 +5851,69 @@ async function appendChatMsgToNote(sessId,idx,btn){
   }
   await appendMarkdownToNoteId(active,raw,btn,false);
 }
+function findChatSavedEntry(list,sessId,idx,m){
+  if(!Array.isArray(list)||!sessId) return null;
+  const ts=m&&m.ts?m.ts:0;
+  return list.find(n=>{
+    if(!n||n.srcSess!==sessId) return false;
+    if(ts&&n.srcTs) return n.srcTs===ts;
+    return n.srcIdx===idx;
+  })||null;
+}
+function syncChatMsgPinSaveBtns(){
+  $$('.msg-row[data-sess][data-idx]').forEach(row=>{
+    const sid=row.dataset.sess, idx=Number(row.dataset.idx);
+    const s=ai[sid], m=s&&s.msgs&&s.msgs[idx];
+    if(!m||m.w==='me') return;
+    const pinBtn=row.querySelector('.mact[data-mact="pin"]');
+    if(pinBtn){
+      const isPinned=Boolean(findChatSavedEntry(studioNotes,sid,idx,m));
+      pinBtn.classList.toggle('on',isPinned);
+      pinBtn.innerHTML=isPinned?MSG_ICONS.pinFilled:MSG_ICONS.pin;
+      pinBtn.title=isPinned?'Studio sabitlemesini kaldır':'Studio notlarına sabitle';
+    }
+    const saveBtn=row.querySelector('.mact[data-mact="bookmark"]');
+    if(saveBtn){
+      const isSaved=Boolean(findChatSavedEntry(aiSavedNotes,sid,idx,m));
+      saveBtn.classList.toggle('on',isSaved);
+      saveBtn.innerHTML=isSaved?MSG_ICONS.bookmarkFilled:MSG_ICONS.bookmark;
+      saveBtn.title=isSaved?'Kayıtlardan kaldır':'Kayıtlara kaydet';
+    }
+  });
+}
 function saveChatMsgToStudio(sessId,idx,btn){
   const s=ai[sessId], m=s&&s.msgs&&s.msgs[idx];
   if(!m) return;
+  const existing=findChatSavedEntry(studioNotes,sessId,idx,m);
+  if(existing){
+    studioDel(existing.id);
+    syncChatMsgPinSaveBtns();
+    toast('📌 Studio sabitlemesi kaldırıldı');
+    return;
+  }
   const d=extractMsgCleanHtml(m);
   const txt=extractMsgText(sessId,idx);
-  studioAdd((txt.split('\n')[0]||txt).slice(0,48)||'Not',txt,d.innerHTML);
-  flashMsgBtn(btn);
-  toast('📌 Studio notlarına kaydedildi');
+  studioAdd((txt.split('\n')[0]||txt).slice(0,48)||'Not',txt,d.innerHTML,currentKasa,{srcSess:sessId,srcIdx:idx,srcTs:m.ts||0});
+  syncChatMsgPinSaveBtns();
+  toast('📌 Studio notlarına sabitlendi');
 }
 function saveChatMsgToNotebook(sessId,idx,btn){
   const s=ai[sessId], m=s&&s.msgs&&s.msgs[idx];
   if(!m) return;
+  const existing=findChatSavedEntry(aiSavedNotes,sessId,idx,m);
+  if(existing){
+    aiSavedDel(existing.id);
+    syncChatMsgPinSaveBtns();
+    toast('🔖 Kayıtlardan kaldırıldı');
+    return;
+  }
   const d=extractMsgCleanHtml(m);
   const txt=extractMsgText(sessId,idx);
   const firstLine=(txt.split('\n').find(l=>l.trim())||txt).replace(/^[#>*\-\s]+/,'').trim();
   const title=firstLine.slice(0,56)||'Kayıt';
   const sessTitle=isAI(sessId)?getAiSessionTitle(sessId):(sessId==='side_ai'?'Yan AI':'AgyStudy');
-  aiSavedAdd(title,txt,d.innerHTML,isAI(sessId)?sessId:'',sessTitle);
-  flashMsgBtn(btn);
+  aiSavedAdd(title,txt,d.innerHTML,isAI(sessId)?sessId:'',sessTitle,{srcSess:sessId,srcIdx:idx,srcTs:m.ts||0});
+  syncChatMsgPinSaveBtns();
   if(curMode==='ai') rtab('saved');
   toast('🔖 Kayıtlara kaydedildi');
 }
@@ -6465,7 +6852,9 @@ function renderMsgRowHtml(sessId,x,i,isStudy){
     const meH=String(x.h||'').replace(/title="Tıkla: Sağda önizle[^"]*"/g,'title="Tıkla: Büyük önizle"');
     return `<div class="${rowBase} me" data-sess="${sid}" data-idx="${i}"><div class="${clsMe}">${meH}</div><div class="msg-foot">${actHtml}${timeHtml}</div></div>`;
   }
-  const actHtml=`<div class="msg-act"><button type="button" class="mact" onclick="copyChatMsg('${sid}',${i},this)" title="Yanıtı kopyala">${MSG_ICONS.copy}</button><button type="button" class="mact" onclick="regenChatMsg('${sid}',${i})" title="Yanıtı yeniden üret">${MSG_ICONS.retry}</button><button type="button" class="mact" onclick="appendChatMsgToNote('${sid}',${i},this)" title="Açık olan nota ekle">${MSG_ICONS.note}</button><button type="button" class="mact" onclick="saveChatMsgToStudio('${sid}',${i},this)" title="Studio notlarına sabitle">${MSG_ICONS.pin}</button><button type="button" class="mact" onclick="saveChatMsgToNotebook('${sid}',${i},this)" title="Kayıtlara kaydet">${MSG_ICONS.bookmark}</button><button type="button" class="mact" onclick="speakChatMsg('${sid}',${i},this)" oncontextmenu="openTtsVoiceMenu(event,this)" title="Sesli oku / durdur (Sağ tık: ses motoru ve hız)">${MSG_ICONS.speak}</button><button type="button" class="mact" onclick="printChatMsg('${sid}',${i})" title="A4 yazdır">${MSG_ICONS.print}</button></div>`;
+  const isPinned=Boolean(findChatSavedEntry(studioNotes,sessId,i,x));
+  const isSaved=Boolean(findChatSavedEntry(aiSavedNotes,sessId,i,x));
+  const actHtml=`<div class="msg-act"><button type="button" class="mact" onclick="copyChatMsg('${sid}',${i},this)" title="Yanıtı kopyala">${MSG_ICONS.copy}</button><button type="button" class="mact" onclick="regenChatMsg('${sid}',${i})" title="Yanıtı yeniden üret">${MSG_ICONS.retry}</button><button type="button" class="mact" onclick="appendChatMsgToNote('${sid}',${i},this)" title="Açık olan nota ekle">${MSG_ICONS.note}</button><button type="button" class="mact${isPinned?' on':''}" data-mact="pin" onclick="saveChatMsgToStudio('${sid}',${i},this)" title="${isPinned?'Studio sabitlemesini kaldır':'Studio notlarına sabitle'}">${isPinned?MSG_ICONS.pinFilled:MSG_ICONS.pin}</button><button type="button" class="mact${isSaved?' on':''}" data-mact="bookmark" onclick="saveChatMsgToNotebook('${sid}',${i},this)" title="${isSaved?'Kayıtlardan kaldır':'Kayıtlara kaydet'}">${isSaved?MSG_ICONS.bookmarkFilled:MSG_ICONS.bookmark}</button><button type="button" class="mact" onclick="speakChatMsg('${sid}',${i},this)" oncontextmenu="openTtsVoiceMenu(event,this)" title="Sesli oku / durdur (Sağ tık: ses motoru ve hız)">${MSG_ICONS.speak}</button><button type="button" class="mact" onclick="printChatMsg('${sid}',${i})" title="A4 yazdır">${MSG_ICONS.print}</button></div>`;
   const choiceHtml=renderAiChoiceCardHtml(sessId,x,i);
   return `<div class="${rowBase} a" data-sess="${sid}" data-idx="${i}"><div class="${clsAi}">${upgradeLegacyHeadings(x.h,sessId)}</div>${choiceHtml}<div class="msg-foot">${timeHtml}${actHtml}</div></div>`;
 }
@@ -6777,7 +7166,7 @@ function gemComposerHtml(opts){
       ${effControl}
       <button class="gem-ic mem-toggle${memoryEnabled?' on':''}" type="button" title="İkinci Beyin Hafızası (açık/kapalı)" onclick="toggleMemoryEnabled(event)">🧠</button>
       <button class="gem-ic gem-mic" type="button" title="Sesle yaz (Türkçe dikte)" onclick="toggleGemMic(this,'${opts.inputId}')"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v4M8 21h8"/></svg></button>
-      <button class="gem-send" id="${opts.sendId}" type="button" title="Gönder (Enter)"><svg class="ic-up" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg><svg class="ic-stop" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" style="display:none"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg></button>
+      <button class="gem-send" id="${opts.sendId}" type="button" title="Gönder (Enter) · Sağ tık: Zamanlı gönder" oncontextmenu="openGemSchedContextMenu(event,this,'${sid}','${opts.inputId}')"><svg class="ic-up" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg><svg class="ic-stop" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" style="display:none"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg></button>
     </div>
   </div>${opts.showDisclaimer?`<div class="gem-note">${opts.disclaimer||'AgyDesk yerel not ve kaynaklarla çalışır · Ctrl+V görsel · / komut'}</div>`:''}</div>`;
 }
@@ -6821,7 +7210,7 @@ function syncGemBoxState(inputEl){
   box.classList.toggle('is-running',showStop);
   box.classList.toggle('is-queueing',running&&hasVal);
   const sendBtn=box.querySelector('.gem-send');
-  if(sendBtn) sendBtn.title=showStop?'Durdur (Esc)':(running?'Sıraya ekle (Enter)':'Gönder (Enter)');
+  if(sendBtn) sendBtn.title=showStop?'Durdur (Esc)':(running?'Sıraya ekle (Enter) · Sağ tık: Zamanlı gönder':'Gönder (Enter) · Sağ tık: Zamanlı gönder');
   if(typeof syncGemMathPreview==='function') syncGemMathPreview(inputEl);
 }
 function enqueueChatReq(id,text,skill){
@@ -6847,24 +7236,35 @@ function enqueueChatReq(id,text,skill){
 function renderChatQueue(id){
   const s=ai[id];
   const q=(s&&Array.isArray(s.queue))?s.queue:[];
+  const spList=(typeof _schedPrompts!=='undefined'?_schedPrompts.filter(x=>x.sid===id):[]);
   const hosts=document.querySelectorAll(`.chat-queue[data-queue-for="${CSS.escape(id)}"]`);
   hosts.forEach(host=>{
-    if(!q.length){
+    if(!q.length&&!spList.length){
       host.classList.remove('show');
       host.innerHTML='';
       return;
     }
     const isBusy=Boolean(s&&(s.running||s.pending));
     const sidEsc=escAttr(id);
+    const schedRows=spList.map(sp=>{
+      const label=sp.text||(sp.images&&sp.images.length?'[Görsel]':'[Kaynak]');
+      const rem=formatSchedRem(sp.fireAt-Date.now());
+      const dt=new Date(sp.fireAt);
+      const hhmm=`${String(dt.getHours()).padStart(2,'0')}:${String(dt.getMinutes()).padStart(2,'0')}`;
+      return `<div class="cq-row"><span class="cq-sched-badge" data-sched-cd="${escAttr(sp.id)}">⏰ ${rem} · ${hhmm}</span><span class="cq-txt" title="${escAttr(label)}">${escHtml(label)}</span><span class="cq-act"><button type="button" title="Şimdi gönder" onclick="runSchedPromptNow('${escAttr(sp.id)}')">▶</button><button type="button" title="Kutuya geri al" onclick="editSchedPrompt('${escAttr(sp.id)}')">✎</button><button type="button" class="del" title="Zamanlamayı iptal et" onclick="cancelSchedPrompt('${escAttr(sp.id)}')">×</button></span></div>`;
+    }).join('');
     const rows=q.map((item,idx)=>{
       const label=item.text||(item.images&&item.images.length?'[Görsel]':'[Kaynak]');
       const extraCnt=(item.images?item.images.length:0)+(item.sources?item.sources.length:0);
       const attBadge=extraCnt?`<span class="cq-att">+${extraCnt} ek</span>`:'';
       return `<div class="cq-row"><span class="cq-idx">#${idx+1}</span><span class="cq-txt" title="${escAttr(label)}">${escHtml(label)}</span>${attBadge}<span class="cq-act"><button type="button" title="Kutuya geri al" onclick="editQueuedReq('${sidEsc}','${escAttr(item.id)}')">✎</button><button type="button" class="del" title="Sıradan çıkar" onclick="removeQueuedReq('${sidEsc}','${escAttr(item.id)}')">×</button></span></div>`;
     }).join('');
-    const runBtn=!isBusy?`<button type="button" onclick="drainChatQueue('${sidEsc}')" title="Sıradaki isteği şimdi gönder">▶ Gönder</button>`:'';
+    const runBtn=(!isBusy&&q.length)?`<button type="button" onclick="drainChatQueue('${sidEsc}')" title="Sıradaki isteği şimdi gönder">▶ Gönder</button>`:'';
     const clrBtn=q.length>1?`<button type="button" onclick="clearChatQueue('${sidEsc}')">Temizle</button>`:'';
-    host.innerHTML=`<div class="cq-head"><span>⏳ Sırada ${q.length} istek</span><span class="cq-sp"></span>${runBtn}${clrBtn}</div>${rows}`;
+    const hdrParts=[];
+    if(spList.length) hdrParts.push(`⏰ ${spList.length} zamanlı`);
+    if(q.length) hdrParts.push(`⏳ ${q.length} sırada`);
+    host.innerHTML=`<div class="cq-head"><span>${hdrParts.join(' · ')}</span><span class="cq-sp"></span>${runBtn}${clrBtn}</div>${schedRows}${rows}`;
     host.classList.add('show');
   });
 }
@@ -6906,6 +7306,234 @@ function drainChatQueue(id){
     aiSend(id,next.text,next.skill,false,false,next.images||[],{sources:next.sources||[]});
   },60);
 }
+
+/* ---------- Zamanlı AgyAI Mesajları (Scheduled Prompts) ---------- */
+const SCHED_PROMPTS_KEY='agydesk_sched_prompts_v1';
+let _schedPrompts=[];
+let _schedPopEl=null;
+function loadSchedPrompts(){
+  try{
+    const raw=localStorage.getItem(SCHED_PROMPTS_KEY);
+    const arr=raw?JSON.parse(raw):[];
+    if(Array.isArray(arr)) _schedPrompts=arr.filter(x=>x&&x.id&&x.sid&&x.fireAt);
+  }catch(_){ _schedPrompts=[]; }
+}
+function saveSchedPrompts(){
+  try{ localStorage.setItem(SCHED_PROMPTS_KEY,JSON.stringify(_schedPrompts)); }catch(_){}
+}
+loadSchedPrompts();
+
+function formatSchedRem(ms){
+  const sec=Math.max(0,Math.ceil(ms/1000));
+  const h=Math.floor(sec/3600), m=Math.floor((sec%3600)/60), s=sec%60;
+  if(h>0) return `${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+  return `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+}
+
+function parseInlineScheduleCmd(raw){
+  if(!raw) return null;
+  const s=String(raw).trim();
+  // /10dk ..., /10m ..., /30sn ..., /2sa ..., /in 10m ...
+  let m=s.match(/^\/(?:in\s+)?(\d+(?:[.,]\d+)?)\s*(sn|s|sec|dk|d|m|min|sa|saat|h|hr)\s+([\s\S]+)$/i);
+  if(m){
+    const num=parseFloat(m[1].replace(',','.'));
+    const unit=m[2].toLowerCase();
+    const body=m[3].trim();
+    if(!body||!(num>0)) return null;
+    const mult=(unit==='sn'||unit==='s'||unit==='sec')?1000:(unit==='sa'||unit==='saat'||unit==='h'||unit==='hr')?3600000:60000;
+    return {delayMs:Math.round(num*mult),text:body};
+  }
+  // /at 16:30 ... veya /saat 16:30 ...
+  m=s.match(/^\/(?:at|saat)\s+(\d{1,2}):(\d{2})\s+([\s\S]+)$/i);
+  if(m){
+    const hh=Math.min(23,Math.max(0,parseInt(m[1],10)));
+    const mm=Math.min(59,Math.max(0,parseInt(m[2],10)));
+    const body=m[3].trim();
+    if(!body) return null;
+    const now=new Date();
+    const tgt=new Date(now.getFullYear(),now.getMonth(),now.getDate(),hh,mm,0,0);
+    if(tgt.getTime()<=now.getTime()) tgt.setDate(tgt.getDate()+1);
+    return {delayMs:tgt.getTime()-now.getTime(),text:body};
+  }
+  return null;
+}
+
+function scheduleAiPrompt(sid,text,delayMs,opts={}){
+  const s=ai[sid]; if(!s) return;
+  const raw=String(text||'').trim();
+  const imgs=opts.images!==undefined?opts.images:[...(s.attachments||[])];
+  const srcs=opts.sources!==undefined?opts.sources:[...(s.sources||[])];
+  if(!raw&&!imgs.length&&!srcs.length){
+    toast('Önce zamanlanacak mesajı yaz');
+    return;
+  }
+  if(opts.clearAttachments!==false){
+    s.attachments=[]; s.sources=[];
+    renderChatAttachments(sid);
+  }
+  const fireAt=Date.now()+Math.max(1000,Number(delayMs)||60000);
+  _schedPrompts.push({
+    id:'sp_'+Date.now()+'_'+Math.random().toString(36).slice(2,6),
+    sid,
+    text:raw,
+    images:imgs,
+    sources:srcs,
+    fireAt
+  });
+  _schedPrompts.sort((a,b)=>a.fireAt-b.fireAt);
+  saveSchedPrompts();
+  renderChatQueue(sid);
+  syncAllGemBoxes();
+  const dt=new Date(fireAt);
+  const hhmm=`${String(dt.getHours()).padStart(2,'0')}:${String(dt.getMinutes()).padStart(2,'0')}`;
+  toast(`⏰ Mesaj zamanlandı (${formatSchedRem(fireAt-Date.now())} sonra · ${hhmm})`);
+}
+
+function cancelSchedPrompt(spId){
+  const item=_schedPrompts.find(x=>x.id===spId);
+  _schedPrompts=_schedPrompts.filter(x=>x.id!==spId);
+  saveSchedPrompts();
+  if(item) renderChatQueue(item.sid);
+}
+
+function editSchedPrompt(spId){
+  const idx=_schedPrompts.findIndex(x=>x.id===spId);
+  if(idx<0) return;
+  const [item]=_schedPrompts.splice(idx,1);
+  saveSchedPrompts();
+  renderChatQueue(item.sid);
+  const inp=item.sid==='side_ai'?$('#chatIn'):(isStudySessId(item.sid)?$('#scIn'):$('#aiInput'));
+  if(inp){
+    inp.value=item.text||'';
+    inp.focus();
+    autoGrow(inp);
+    syncGemBoxState(inp);
+  }
+  const s=ai[item.sid];
+  if(s){
+    if(item.images&&item.images.length) s.attachments=[...(s.attachments||[]),...item.images];
+    if(item.sources&&item.sources.length) s.sources=[...(s.sources||[]),...item.sources];
+    renderChatAttachments(item.sid);
+  }
+}
+
+function runSchedPromptNow(spId){
+  const idx=_schedPrompts.findIndex(x=>x.id===spId);
+  if(idx<0) return;
+  const [item]=_schedPrompts.splice(idx,1);
+  saveSchedPrompts();
+  renderChatQueue(item.sid);
+  const s=ai[item.sid];
+  if(!s) return;
+  if(s.running||s.pending){
+    if(!Array.isArray(s.queue)) s.queue=[];
+    s.queue.push({id:'q_'+Date.now(),text:item.text,skill:null,images:item.images||[],sources:item.sources||[]});
+    renderChatQueue(item.sid);
+    toast('⏰ Süre doldu — oturum meşgul olduğu için sıraya alındı');
+  }else{
+    toast('⏰ Zamanlı mesaj gönderiliyor…');
+    aiSend(item.sid,item.text,null,false,false,item.images||[],{sources:item.sources||[]});
+  }
+}
+
+function closeGemSchedMenu(){
+  if(_schedPopEl){ _schedPopEl.remove(); _schedPopEl=null; }
+}
+
+function openGemSchedContextMenu(ev,btn,sid,inputId){
+  if(ev){ ev.preventDefault(); ev.stopPropagation(); }
+  const box=btn&&btn.closest?btn.closest('.gem-box'):null;
+  if(box&&box.classList.contains('is-running')) return;
+  toggleGemSchedMenu(btn,sid,inputId);
+}
+
+function toggleGemSchedMenu(btn,sid,inputId){
+  if(_schedPopEl){ closeGemSchedMenu(); return; }
+  const pop=document.createElement('div');
+  pop.className='gem-sched-pop';
+  const defTime=(()=>{
+    const d=new Date(Date.now()+10*60000);
+    return `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+  })();
+  const fireWithDelay=(ms)=>{
+    const inp=document.getElementById(inputId);
+    const txt=inp?inp.value.trim():'';
+    const s=ai[sid];
+    const hasAtt=Boolean(s&&((s.attachments&&s.attachments.length)||(s.sources&&s.sources.length)));
+    if(!txt&&!hasAtt){ toast('Önce kutuya mesajını yaz'); inp?.focus(); return; }
+    if(inp){ inp.value=''; autoGrow(inp); syncGemBoxState(inp); }
+    closeGemSchedMenu();
+    scheduleAiPrompt(sid,txt,ms);
+  };
+  pop.innerHTML=`
+    <h4><span>⏰ Zamanlı Gönder</span><button type="button" class="gtask-ic" onclick="closeGemSchedMenu()">✕</button></h4>
+    <div class="gem-sched-chips">
+      <button type="button" class="gem-sched-chip" data-min="5">+5 dk</button>
+      <button type="button" class="gem-sched-chip" data-min="10">+10 dk</button>
+      <button type="button" class="gem-sched-chip" data-min="15">+15 dk</button>
+      <button type="button" class="gem-sched-chip" data-min="30">+30 dk</button>
+      <button type="button" class="gem-sched-chip" data-min="60">+1 sa</button>
+    </div>
+    <div class="gem-sched-row">
+      <input type="number" id="gspMin" min="1" max="1440" value="10" placeholder="dk">
+      <span style="color:var(--mut);font-size:11px">dk sonra</span>
+      <button type="button" class="gem-sched-go" id="gspMinGo">Zamanla</button>
+    </div>
+    <div class="gem-sched-row">
+      <input type="time" id="gspTime" value="${defTime}">
+      <button type="button" class="gem-sched-go" id="gspTimeGo">Saatinde</button>
+    </div>
+    <div style="font:10.5px var(--sans);color:var(--mut)">İpucu: Kutuya doğrudan <code>/10dk mesajın</code> veya <code>/saat 16:30 mesajın</code> da yazabilirsin.</div>
+  `;
+  document.body.appendChild(pop);
+  _schedPopEl=pop;
+  const r=btn.getBoundingClientRect();
+  const pw=274, ph=pop.offsetHeight||210;
+  pop.style.left=Math.max(10,Math.min(innerWidth-pw-10,r.right-pw))+'px';
+  pop.style.top=Math.max(10,r.top-ph-8)+'px';
+  pop.querySelectorAll('.gem-sched-chip').forEach(ch=>{
+    ch.onclick=()=>fireWithDelay(Number(ch.dataset.min)*60000);
+  });
+  pop.querySelector('#gspMinGo').onclick=()=>{
+    const mins=Math.max(1,Number(pop.querySelector('#gspMin').value)||10);
+    fireWithDelay(mins*60000);
+  };
+  pop.querySelector('#gspMin').onkeydown=(ev)=>{
+    if(ev.key==='Enter'){ ev.preventDefault(); pop.querySelector('#gspMinGo').click(); }
+  };
+  pop.querySelector('#gspTimeGo').onclick=()=>{
+    const val=pop.querySelector('#gspTime').value;
+    if(!val||!val.includes(':')) return;
+    const [hh,mm]=val.split(':').map(Number);
+    const now=new Date();
+    const tgt=new Date(now.getFullYear(),now.getMonth(),now.getDate(),hh,mm,0,0);
+    if(tgt.getTime()<=now.getTime()) tgt.setDate(tgt.getDate()+1);
+    fireWithDelay(tgt.getTime()-now.getTime());
+  };
+  setTimeout(()=>{
+    const onDoc=(ev)=>{
+      if(!_schedPopEl||_schedPopEl.contains(ev.target)||btn.contains(ev.target)) return;
+      closeGemSchedMenu();
+      document.removeEventListener('mousedown',onDoc);
+    };
+    document.addEventListener('mousedown',onDoc);
+  },0);
+}
+
+setInterval(()=>{
+  if(!_schedPrompts.length) return;
+  const now=Date.now();
+  const due=_schedPrompts.filter(x=>x.fireAt<=now);
+  due.forEach(sp=>runSchedPromptNow(sp.id));
+  _schedPrompts.forEach(sp=>{
+    const el=document.querySelector(`[data-sched-cd="${CSS.escape(sp.id)}"]`);
+    if(el){
+      const dt=new Date(sp.fireAt);
+      const hhmm=`${String(dt.getHours()).padStart(2,'0')}:${String(dt.getMinutes()).padStart(2,'0')}`;
+      el.textContent=`⏰ ${formatSchedRem(sp.fireAt-now)} · ${hhmm}`;
+    }
+  });
+},1000);
 function getActiveRunningChatSession(target){
   if(target&&target.closest&&target.closest('#rb-ai')){
     return (ai.side_ai&&(ai.side_ai.running||ai.side_ai.pending))?'side_ai':null;
@@ -7188,6 +7816,7 @@ function renderHudGuardApprovalHtml(d){
     <label class="run-hud-appr-rem"><input type="checkbox" id="galw-${idA}"${chk} onchange="setGuardRemember('${idA}',this.checked)"> ${rememberTxt}</label>
     <div class="run-hud-appr-btns">
       <button type="button" class="btn" data-appr-allow="1" onclick="guardDecide('${sidA}','${idA}','${rkA}',true)">İzin ver (Enter)</button>
+      ${(!isSideId(d.session)&&!isStudySessId(d.session))?`<button type="button" class="hb" onclick="switchToFullAuto('${sidA}')" title="Bu oturumu Tam otomatik (🔴) moda geçir; bekleyen ve sonraki tüm izinler otomatik onaylanır">🔴 Tam otomatik</button>`:''}
       <button type="button" class="hb" data-appr-deny="1" onclick="guardDecide('${sidA}','${idA}','${rkA}',false)">Reddet</button>
     </div>
     <div class="run-hud-appr-bar"><i data-bar="${idA}" style="width:${pct.toFixed(1)}%"></i></div>
@@ -7240,6 +7869,10 @@ function renderRunHudHtml(sid){
     :'';
 
   const countBadge=log.length>1?`<span class="run-hud-cnt">${log.length} adım</span>`:'';
+  const liveTokInfo=formatLiveHudTokens(s);
+  const tokBadge=liveTokInfo
+    ?`<span class="run-hud-tok" data-live-tok="${sidA}" title="${escAttr(liveTokInfo.tip)}">${escHtml(liveTokInfo.label)}</span>`
+    :`<span class="run-hud-tok" data-live-tok="${sidA}" style="display:none"></span>`;
 
   return `<div class="run-hud kind-${p.kind}${guards.length?' has-approval':''}" data-run-sid="${sidA}">
     <div class="run-hud-bar" aria-hidden="true"><i></i></div>
@@ -7249,6 +7882,7 @@ function renderRunHudHtml(sid){
       <span class="run-step-tag active ${p.kind}">${escHtml(p.badge)}</span>
       <span class="run-hud-title" data-step-sid="${sidA}">${escHtml(p.title)}</span>
       <span class="run-hud-meta">
+        ${tokBadge}
         ${countBadge}
         <span class="run-hud-time" data-step-timer="${sidA}" title="Bu adımın süresi">${curTxt}</span>
         ${log.length>1?`<span class="run-hud-tot" data-run-timer="${sidA}" title="Toplam süre">Σ ${totalTxt}</span>`:`<span class="run-hud-tot" data-run-timer="${sidA}" style="display:none">${totalTxt}</span>`}
@@ -7257,6 +7891,41 @@ function renderRunHudHtml(sid){
     ${detailHtml}
     ${guardsHtml}
   </div>`;
+}
+function formatLiveHudTokens(s){
+  if(!s) return null;
+  const fmt=n=>n>=1000?(n/1000).toFixed(1)+'K':String(n);
+  const real=Number(s._liveTokens||0);
+  if(real>0){
+    const base=Number(s.sessionTokens||0);
+    const delta=base>0&&real>base?real-base:0;
+    const tip=delta>0
+      ?`Anlık oturum toplamı: ${real.toLocaleString('tr-TR')} token (bu tur: +${delta.toLocaleString('tr-TR')})`
+      :`Anlık kullanılan token: ${real.toLocaleString('tr-TR')}`;
+    return { label:`${fmt(real)} tok`, tip };
+  }
+  const base=Number(s.sessionTokens||0);
+  const streamEst=s.streamText?Math.ceil(s.streamText.length/3.8):0;
+  const est=base+streamEst;
+  if(est>0){
+    const prefix=streamEst>0?'~':'';
+    const tip=streamEst>0
+      ?`Tahmini anlık toplam: ~${est.toLocaleString('tr-TR')} token (önceki: ${base.toLocaleString('tr-TR')}, akış: ~${streamEst.toLocaleString('tr-TR')})`
+      :`Oturumda şimdiye kadar: ${base.toLocaleString('tr-TR')} token`;
+    return { label:`${prefix}${fmt(est)} tok`, tip };
+  }
+  return null;
+}
+function updateLiveTokensInPlace(sid){
+  const s=ai[sid]; if(!s) return;
+  const info=formatLiveHudTokens(s);
+  $$('[data-live-tok]').forEach(el=>{
+    if(el.dataset.liveTok!==sid) return;
+    if(!info){ el.style.display='none'; return; }
+    el.style.display='';
+    el.textContent=info.label;
+    el.title=info.tip;
+  });
 }
 function buildDoneStepsSummaryHtml(s){
   if(!s||!Array.isArray(s._stepLog)||!s._stepLog.length) return '';
@@ -8221,9 +8890,24 @@ function setMode2(id,m){
   if(!ai[id]||!MODES[m]) return;
   ai[id].mode=m;
   logAct(id,`İzin modu → ${MODES[m].n}`,'m');
+  if(!isSideId(id)&&!isStudySessId(id)){
+    api('/api/guard/mode',{session:id,mode:m,approve_pending:m==='r'}).catch(()=>{});
+    if(m==='r'){
+      const pendingGuards=getSessionGuardApprovals(id);
+      pendingGuards.forEach(g=>guardDecide(id,g.id,g.root_key||'',true));
+      if(ai[id].pending&&ai[id].pending.kind!=='model'){
+        approve(id,true);
+      }
+    }
+  }
   syncUnifiedModelPills();
   aiHead(id);
   renderTabs();
+}
+function switchToFullAuto(id){
+  if(!id||isSideId(id)||isStudySessId(id)||!ai[id]) return;
+  setMode2(id,'r');
+  if(typeof toast==='function') toast('🔴 Tam otomatik mod aktif — bu oturumdaki izinler otomatik onaylanacak');
 }
 function cycleMode(id){ const o=['g','y','r']; setMode2(id,o[(o.indexOf(ai[id].mode)+1)%3]); }
 const sessionCwds={};
@@ -8304,6 +8988,7 @@ function aiHead(id){
    ${cwdBtn}
    <span style="flex:1"></span>
    ${s.checkpoints?`<button class="hb" onclick="aiUndo('${id}')">↶ Geri al (${s.checkpoints})</button>`:''}
+   ${(!isSideId(id)&&s.running)?(s.mode==='r'?`<button class="hb" style="color:#ef4444;border-color:rgba(239,68,68,.38)" onclick="setMode2('${escAttr(id)}','y')" title="Tam otomatik mod aktif — sonraki tüm izinler otomatik onaylanır (Tıkla: Akıllı moda dön)">🔴 Tam oto</button>`:`<button class="hb" onclick="switchToFullAuto('${escAttr(id)}')" title="AI çalışırken Tam otomatik (🔴) moda geç; bekleyen ve sonraki tüm izinler otomatik onaylanır">🔴 Tam oto</button>`):''}
    ${(s.running||s.pending)?`<button class="hb stop" onclick="aiStop('${id}')">■ Dur</button>`:''}
    <button class="hb" onclick="newSession()" title="Yeni sohbet başlat">＋ Yeni</button>`;
 }
@@ -8478,6 +9163,11 @@ async function aiSend(id,text,skill,ok,resume,explicitImgs,extraOpts){
     aiCdCommand(id,(cdMatch[1]||'').trim());
     return;
   }
+  const schedMatch=!skipUser?parseInlineScheduleCmd(rawText):null;
+  if(schedMatch){
+    scheduleAiPrompt(id,schedMatch.text,schedMatch.delayMs);
+    return;
+  }
   if(!skipUser&&rawText&&typeof learnPetTasteFromText==='function') learnPetTasteFromText(rawText);
   if(!skill&&rawText.startsWith('/')){const k=rawText.slice(1).split(' ')[0]; if(SK[k])skill=k;}
   if(skill&&SK[skill]&&(SK[skill].kind==='cmd'||SK[skill].kind==='mode')){s.msgs.push({w:'me',ts:nowMsgTs(),h:'/'+skill});aiInstant(id,skill);return;}
@@ -8523,6 +9213,7 @@ async function aiSend(id,text,skill,ok,resume,explicitImgs,extraOpts){
   s._scrollToLastReply=false;
   s.running=true;
   s.streamText='';
+  s._liveTokens=0;
   s.step='İstek gönderiliyor…';
   resetAiRunTrace(s,s.step);
   aiRefresh(id);
@@ -8584,20 +9275,24 @@ async function aiSend(id,text,skill,ok,resume,explicitImgs,extraOpts){
   s.running=true; s.checkpoints=res.checkpoints; s.step='Yönlendiriliyor → '+res.route.label;
   if(!updateChatStepInPlace(id,s.step)) aiRefresh(id);
 }
-function isChatOpenInThisWindow(sessId,wasRunning=false){
+function isChatOpenInThisWindow(sessId,wasRunning=false,eventWinId=''){
+  if(eventWinId){
+    return eventWinId===WIN_ID;
+  }
   if(!sessId) return true;
   if(sessId==='side_ai'){
     return !!wasRunning&&curMode==='write'&&!app.classList.contains('no-right');
   }
   if(isStudySessId(sessId)){
-    return openTabs.includes('studychat')&&getStudySessId()===sessId;
+    return Boolean(wasRunning)&&openTabs.includes('studychat')&&getStudySessId()===sessId;
   }
-  return openTabs.includes(sessId);
+  return Boolean(wasRunning)&&openTabs.includes(sessId);
 }
-async function autoOpenTouchedFiles(touched,sessId='',wasRunning=false){
+async function autoOpenTouchedFiles(touched,sessId='',wasRunning=false,eventWinId=''){
   if(!Array.isArray(touched)||!touched.length) return;
+  if(eventWinId&&eventWinId!==WIN_ID) return;
   await loadVault();
-  if(sessId&&!isChatOpenInThisWindow(sessId,wasRunning)) return;
+  if(sessId&&!isChatOpenInThisWindow(sessId,wasRunning,eventWinId)) return;
   const f=touched[0];
   if(!f) return;
   const afterTab=(sessId&&isStudySessId(sessId))?'studychat':sessId;
@@ -8707,6 +9402,7 @@ function renderGuardBanners(){
         ${pathTxt?`<code title="${escAttr(pathTxt)}">${escHtml(pathTxt)}</code>`:''}
         <div class="gb-btns">
           <button type="button" class="btn" onclick="guardDecide('${sidA}','${idA}','${rkA}',true)">İzin ver</button>
+          ${(!isSideId(item.session)&&!isStudySessId(item.session))?`<button type="button" class="hb" onclick="switchToFullAuto('${sidA}')" title="Bu oturumu Tam otomatik (🔴) moda geçir ve tüm izinleri onayla">🔴 Tam oto</button>`:''}
           <button type="button" class="hb" onclick="guardDecide('${sidA}','${idA}','${rkA}',false)">Reddet</button>
           <span style="flex:1"></span>
           <button type="button" class="hb" onclick="openGuardSession('${sidA}')">Sekmeye git ↗</button>
@@ -8757,6 +9453,10 @@ function tickGuardCountdowns(){
 }
 function upsertGuardApproval(d){
   if(!d||!d.id) return;
+  if(d.session&&!isSideId(d.session)&&!isStudySessId(d.session)&&ai[d.session]&&ai[d.session].mode==='r'){
+    guardDecide(d.session,d.id,d.root_key||'',true);
+    return;
+  }
   const timeoutSec=Number(d.timeout_sec)||120;
   const expiresAt=Number(d.expires_at)||(Date.now()+timeoutSec*1000);
   if(expiresAt<=Date.now()) return;
@@ -8827,12 +9527,57 @@ document.addEventListener('visibilitychange',()=>{
 });
 setInterval(()=>{ reportClientFocus(); },2000);
 /* ---------- Canlı Ajan Not İşbirliği (Google Docs / Canvas tarzı) ---------- */
-const NOTE_AGENT_COLORS=['#7c3aed','#0ea5e9','#10b981','#f59e0b','#ec4899','#6366f1'];
+const NOTE_AGENT_COLORS=['#10b981','#0ea5e9','#d97706','#7c3aed','#ec4899','#6366f1'];
 const noteAgentState=new Map();
+const _noteLiveFetchPending=new Set();
 function pickAgentColor(key){
   let h=0;
   for(let i=0;i<key.length;i++) h=((h<<5)-h+key.charCodeAt(i))|0;
   return NOTE_AGENT_COLORS[Math.abs(h)%NOTE_AGENT_COLORS.length];
+}
+function normalizeTargetPathKey(p){
+  return String(p||'').replace(/^file:\/\/\/?/i,'').replace(/\\/g,'/').replace(/^\/+(?=[A-Za-z]:\/)/,'').split('#')[0].split('?')[0].toLowerCase().trim();
+}
+function resolveAnyNoteId(target){
+  if(!target) return null;
+  if(String(target).startsWith('note:')&&(pages[target]||noteCache[target]||openTabs.includes(target))) return target;
+  const vaultId=typeof resolveLocalNoteId==='function'?resolveLocalNoteId(target):null;
+  if(vaultId) return vaultId;
+  const clean=normalizeTargetPathKey(target);
+  if(!clean) return null;
+  const base=clean.split('/').pop();
+  // Açık harici .md / metin sekmeleriyle eşleştir
+  for(const tid of openTabs){
+    if(!String(tid).startsWith('note:')) continue;
+    const nc=noteCache[tid];
+    const extP=normalizeTargetPathKey(nc&&(nc._extPath||nc.path||nc.rel)||'');
+    if(extP&&(extP===clean||extP.endsWith('/'+clean)||clean.endsWith('/'+extP))) return tid;
+    const fn=String((nc&&nc._fileName)||(pages[tid]&&pages[tid].t)||'').toLowerCase();
+    if(base&&fn&&(fn===base||fn+'.md'===base)) return tid;
+  }
+  return null;
+}
+function computeFirstChangedLine(oldText,newText){
+  const a=String(oldText||'').split(/\r?\n/);
+  const b=String(newText||'').split(/\r?\n/);
+  const minLen=Math.min(a.length,b.length);
+  let firstDiff=minLen;
+  for(let i=0;i<minLen;i++){
+    if(a[i]!==b[i]){ firstDiff=i; break; }
+  }
+  const line=Math.max(1,firstDiff+1);
+  const added=Math.max(0,b.length-a.length);
+  const isAppend=a.length>0&&firstDiff>=a.length-1&&b.length>a.length;
+  const op=!oldText?'write':(isAppend?'append':'edit');
+  return {line,endLine:Math.max(line,b.length),addedLines:added,op};
+}
+function formatLiveStepBrief(rawStep){
+  if(!rawStep) return '';
+  if(typeof parseLiveStep==='function'){
+    const p=parseLiveStep(rawStep);
+    if(p&&p.title) return String(p.title).slice(0,72);
+  }
+  return String(rawStep).replace(/^[\u{1F300}-\u{1FAFF}\u2600-\u27BF🛠🔧✏️📝⚡]+\s*/u,'').trim().slice(0,72);
 }
 function getActiveAgentsForNote(noteId){
   const out=[];
@@ -8841,10 +9586,35 @@ function getActiveAgentsForNote(noteId){
   }
   return out;
 }
+function scrollToAgentNoteChange(noteId){
+  const agents=getActiveAgentsForNote(noteId||active);
+  if(!agents.length) return;
+  const a=agents[0];
+  const view=$('#mdView');
+  if(!view) return;
+  const bIdx=findBlockIndexForLine(notionState.blocks,a.line);
+  const blk=view.querySelector(`.nblock[data-bidx="${bIdx}"]`);
+  if(blk){
+    blk.scrollIntoView({behavior:'smooth',block:'center'});
+    blk.classList.remove('nblock-agent-edited');
+    void blk.offsetWidth;
+    blk.classList.add('nblock-agent-edited');
+    blk.style.setProperty('--agent-c',a.color||'#10b981');
+    setTimeout(()=>blk.classList.remove('nblock-agent-edited'),2400);
+  }
+}
+function jumpToAgentSession(sessionId){
+  if(!sessionId) return;
+  if(typeof openPage==='function'&&(isAI(sessionId)||sessionId==='studychat')){
+    openPage(sessionId);
+  }else if(sessionId==='side_ai'&&typeof rtab==='function'){
+    rtab('ai');
+  }
+}
 function syncTreeAgentBadges(){
   const activeRels=new Set();
   for(const st of noteAgentState.values()){
-    if(st.rel) activeRels.add(st.rel);
+    if(st.rel&&st.phase!=='done') activeRels.add(st.rel);
   }
   document.querySelectorAll('.ti[data-rel]').forEach(el=>{
     const rel=el.dataset.rel||'';
@@ -8880,7 +9650,7 @@ function renderNoteAgentOverlays(){
   const doc=$('#doc');
   if(!doc||!active||!String(active).startsWith('note:')) return;
   const agents=getActiveAgentsForNote(active);
-  // 1. Topbar presence pills
+  // 1. Not üst araç çubuğunda canlı "Ajan çalışıyor" bildirimi (sağ panelle uyumlu estetik)
   let bar=document.getElementById('notionAgentPresence');
   const topbar=doc.querySelector('.notion-topbar');
   if(agents.length&&topbar){
@@ -8893,13 +9663,24 @@ function renderNoteAgentOverlays(){
       else topbar.appendChild(bar);
     }
     bar.innerHTML=agents.map(a=>{
-      const actWord=a.phase==='done'?'güncelledi':(a.op==='append'?'ekliyor…':(a.op==='write'?'yazıyor…':'düzenliyor…'));
-      return `<span class="nap-pill" style="--ac:${a.color}" title="${escAttr(`${a.label} · Satır ${a.line}${a.endLine>a.line?'-'+a.endLine:''}`)}"><i class="nap-dot"></i><b>${escHtml(a.label)}</b><span>Satır ${a.line} · ${actWord}</span></span>`;
+      const isDone=a.phase==='done';
+      const statusTxt=isDone?'Ajan güncelledi':'Ajan çalışıyor';
+      const verb=isDone?'tamamlandı':(a.op==='append'?'ekliyor…':(a.op==='write'?'yazıyor…':'düzenliyor…'));
+      const detailTxt=a.stepText&&!isDone?a.stepText:`Satır ${a.line} · ${verb}`;
+      const stats=[];
+      if(a.addedBlocks>0) stats.push(`+${a.addedBlocks} blok`);
+      if(a.editedBlocks>0&&a.addedBlocks===0) stats.push(`${a.editedBlocks} blok düzenlendi`);
+      const statHtml=stats.length?`<span class="nap-stat">${escHtml(stats.join(' · '))}</span>`:'';
+      const goChangeBtn=`<button type="button" class="nap-btn" onclick="scrollToAgentNoteChange('${escAttr(active)}')" title="Ajanın düzenlediği bloğa git">↓</button>`;
+      const goChatBtn=(a.session&&(isAI(a.session)||a.session==='studychat'||a.session==='side_ai'))
+        ?`<button type="button" class="nap-btn" onclick="jumpToAgentSession('${escAttr(a.session)}')" title="Bu ajanı çalıştıran sohbete dön">↩</button>`
+        :'';
+      return `<div class="nap-pill ${isDone?'done':'working'}" style="--ac:${a.color}" title="${escAttr(`${a.label} · ${detailTxt}`)}"><i class="nap-dot"></i><b class="nap-status">${statusTxt}</b><span class="nap-detail">${escHtml(detailTxt)}</span>${statHtml}<span class="nap-btns">${goChangeBtn}${goChatBtn}</span></div>`;
     }).join('');
   }else if(bar){
     bar.remove();
   }
-  // 2. Block-level Google Docs style cursor badges & active borders
+  // 2. Blok düzeyinde canlı ajan imleci & aktif kenarlık
   const view=$('#mdView');
   if(!view) return;
   view.querySelectorAll('.nblock-agent-tag').forEach(el=>el.remove());
@@ -8924,8 +9705,13 @@ function renderNoteAgentOverlays(){
 }
 function applyLiveNoteUpdate(noteId,newContent,d,agentEntry){
   if(typeof newContent!=='string') return;
+  const prevContent=noteCache[noteId]?String(noteCache[noteId].content||''):'';
+  if(prevContent===newContent){
+    if(active===noteId) renderNoteAgentOverlays();
+    return;
+  }
   if(noteCache[noteId]) noteCache[noteId].content=newContent;
-  else noteCache[noteId]={rel:d.rel,content:newContent};
+  else noteCache[noteId]={rel:d.rel||noteId.slice(5),content:newContent};
   if(typeof noteDomCache!=='undefined') noteDomCache.delete(noteId);
   if(active!==noteId){
     if(openTabs.includes(noteId)) newlyOpenedTabs.add(noteId);
@@ -8968,6 +9754,10 @@ function applyLiveNoteUpdate(noteId,newContent,d,agentEntry){
       editedIdxs.push(i);
     }
   }
+  if(agentEntry){
+    agentEntry.addedBlocks=(agentEntry.addedBlocks||0)+addedIdxs.length;
+    agentEntry.editedBlocks=(agentEntry.editedBlocks||0)+editedIdxs.length;
+  }
   notionState.blocks=nextBlocks;
   _notionLoadingNote=true;
   renderNotionCanvasDOM();
@@ -8975,32 +9765,140 @@ function applyLiveNoteUpdate(noteId,newContent,d,agentEntry){
   if(mainEl) mainEl.scrollTop=prevScroll;
   const view=$('#mdView');
   if(view){
+    let firstChangedEl=null;
     addedIdxs.forEach(idx=>{
       const el=view.querySelector(`.nblock[data-bidx="${idx}"]`);
       if(el){
+        if(!firstChangedEl) firstChangedEl=el;
         el.classList.add('nblock-agent-added');
         el.style.setProperty('--agent-c',agentEntry.color);
-        setTimeout(()=>el.classList.remove('nblock-agent-added'),3200);
+        setTimeout(()=>el.classList.remove('nblock-agent-added'),3400);
       }
     });
     editedIdxs.forEach(idx=>{
       const el=view.querySelector(`.nblock[data-bidx="${idx}"]`);
       if(el&&!el.classList.contains('nblock-agent-added')){
+        if(!firstChangedEl) firstChangedEl=el;
         el.classList.add('nblock-agent-edited');
         el.style.setProperty('--agent-c',agentEntry.color);
-        setTimeout(()=>el.classList.remove('nblock-agent-edited'),3200);
+        setTimeout(()=>el.classList.remove('nblock-agent-edited'),3400);
       }
     });
+    if(firstChangedEl&&mainEl){
+      const mr=mainEl.getBoundingClientRect();
+      const er=firstChangedEl.getBoundingClientRect();
+      if(er.bottom>mr.bottom-40&&mainEl.scrollHeight-mainEl.scrollTop-mainEl.clientHeight<420){
+        firstChangedEl.scrollIntoView({behavior:'smooth',block:'nearest'});
+      }
+    }
   }
   updateRightProps();
   renderNoteAgentOverlays();
+}
+function upsertNoteAgentEntry(session,noteId,opts={}){
+  if(!noteId) return null;
+  const rel=opts.rel||String(noteId).replace(/^note:/,'');
+  const agentKey=`${session||''}::${opts.agentId||session||'agent'}`;
+  const prev=noteAgentState.get(agentKey);
+  if(prev&&prev.clearTimer) clearTimeout(prev.clearTimer);
+  const existingOnNote=getActiveAgentsForNote(noteId).filter(a=>a.key!==agentKey);
+  const baseLabel=opts.label||(session==='side_ai'?'AgyNote':'AgyAI');
+  const label=existingOnNote.length?`${baseLabel} #${existingOnNote.length+1}`:baseLabel;
+  const sameNote=prev&&prev.noteId===noteId;
+  const phase=opts.phase||'working';
+  const entry={
+    key:agentKey,
+    session:session||'',
+    agentId:opts.agentId||'',
+    label,
+    color:prev?prev.color:pickAgentColor(agentKey),
+    rel,
+    noteId,
+    op:opts.op||(sameNote?prev.op:'edit'),
+    line:Math.max(1,Number(opts.line)||(sameNote?prev.line:1)),
+    endLine:Math.max(1,Number(opts.endLine)||Number(opts.line)||(sameNote?prev.endLine:1)),
+    phase,
+    stepText:opts.stepText!==undefined?opts.stepText:(sameNote?prev.stepText:''),
+    addedBlocks:sameNote?(prev.addedBlocks||0):0,
+    editedBlocks:sameNote?(prev.editedBlocks||0):0,
+    updatedAt:Date.now(),
+    clearTimer:null
+  };
+  const ttlMs=phase==='done'?4800:35000;
+  entry.clearTimer=setTimeout(()=>{
+    const cur=noteAgentState.get(agentKey);
+    if(cur&&cur.updatedAt===entry.updatedAt){
+      noteAgentState.delete(agentKey);
+      renderTabs();
+      syncTreeAgentBadges();
+      renderNoteAgentOverlays();
+    }
+  },ttlMs);
+  noteAgentState.set(agentKey,entry);
+  renderTabs();
+  syncTreeAgentBadges();
+  if(active===noteId) renderNoteAgentOverlays();
+  return entry;
+}
+function finishNoteAgentsForSession(session){
+  if(!session) return;
+  let changed=false;
+  for(const [k,st] of Array.from(noteAgentState.entries())){
+    if(st.session!==session) continue;
+    if(st.phase==='done') continue;
+    if(st.clearTimer) clearTimeout(st.clearTimer);
+    st.phase='done';
+    st.updatedAt=Date.now();
+    st.clearTimer=setTimeout(()=>{
+      const cur=noteAgentState.get(k);
+      if(cur&&cur.updatedAt===st.updatedAt){
+        noteAgentState.delete(k);
+        renderTabs();
+        syncTreeAgentBadges();
+        renderNoteAgentOverlays();
+      }
+    },4800);
+    changed=true;
+  }
+  if(changed){
+    renderTabs();
+    syncTreeAgentBadges();
+    renderNoteAgentOverlays();
+  }
+}
+function syncLiveNoteFromDisk(session,noteId,targetPath,stepText=''){
+  if(!noteId||!targetPath) return;
+  const entry=upsertNoteAgentEntry(session,noteId,{
+    phase:'working',
+    stepText:stepText||'Dosya güncelleniyor…'
+  });
+  if(_noteLiveFetchPending.has(noteId)) return;
+  _noteLiveFetchPending.add(noteId);
+  api('/api/local_text?path='+encodeURIComponent(targetPath)).then(d=>{
+    if(!d||typeof d.content!=='string') return;
+    const oldTxt=noteCache[noteId]?String(noteCache[noteId].content||''):'';
+    const diff=computeFirstChangedLine(oldTxt,d.content);
+    const updated=upsertNoteAgentEntry(session,noteId,{
+      phase:'working',
+      op:diff.op,
+      line:diff.line,
+      endLine:diff.endLine,
+      stepText:stepText||(diff.op==='append'?`Satır ${diff.line} · bölüm ekleniyor…`:`Satır ${diff.line} · güncelleniyor…`)
+    });
+    applyLiveNoteUpdate(noteId,d.content,{rel:noteId.slice(5),op:diff.op,line:diff.line,end_line:diff.endLine},updated||entry);
+  }).catch(()=>{}).finally(()=>{
+    _noteLiveFetchPending.delete(noteId);
+  });
 }
 function handleNoteAgentActivity(d){
   if(!d) return;
   if(d.phase==='idle'){
     let changed=false;
+    const now=Date.now();
     for(const [k,st] of Array.from(noteAgentState.entries())){
       if(!d.session||st.session===d.session){
+        // Yeni tamamlanan "✓ Ajan güncelledi" bildirimini hemen silme; 4.8 sn görünmesine izin ver
+        if(st.phase==='done'&&(now-st.updatedAt)<4200) continue;
         if(st.clearTimer) clearTimeout(st.clearTimer);
         noteAgentState.delete(k);
         changed=true;
@@ -9014,45 +9912,23 @@ function handleNoteAgentActivity(d){
     return;
   }
   if(!d.rel) return;
-  const noteId='note:'+d.rel;
-  const agentKey=`${d.session||''}::${d.agent_id||d.session||'agent'}`;
-  const prev=noteAgentState.get(agentKey);
-  if(prev&&prev.clearTimer) clearTimeout(prev.clearTimer);
-  const existingOnNote=getActiveAgentsForNote(noteId).filter(a=>a.key!==agentKey);
-  const baseLabel=d.agent_label||'AgyAI';
-  const label=existingOnNote.length?`${baseLabel} #${existingOnNote.length+1}`:baseLabel;
-  const entry={
-    key:agentKey,
-    session:d.session||'',
-    agentId:d.agent_id||'',
-    label,
-    color:prev?prev.color:pickAgentColor(agentKey),
+  const noteId=resolveAnyNoteId(d.rel)||('note:'+d.rel);
+  const entry=upsertNoteAgentEntry(d.session||'',noteId,{
     rel:d.rel,
-    noteId,
+    agentId:d.agent_id||'',
+    label:d.agent_label||'AgyAI',
     op:d.op||'edit',
     line:Math.max(1,Number(d.line)||1),
     endLine:Math.max(1,Number(d.end_line)||Number(d.line)||1),
-    phase:d.phase||'start',
-    updatedAt:Date.now(),
-    clearTimer:null
-  };
-  const ttlMs=d.phase==='done'?4000:25000;
-  entry.clearTimer=setTimeout(()=>{
-    const cur=noteAgentState.get(agentKey);
-    if(cur&&cur.updatedAt===entry.updatedAt){
-      noteAgentState.delete(agentKey);
-      renderTabs();
-      syncTreeAgentBadges();
-      renderNoteAgentOverlays();
-    }
-  },ttlMs);
-  noteAgentState.set(agentKey,entry);
-  renderTabs();
-  syncTreeAgentBadges();
+    phase:d.phase||'start'
+  });
   if(d.phase==='done'&&typeof d.content==='string'){
     applyLiveNoteUpdate(noteId,d.content,d,entry);
   }else if(active===noteId){
     renderNoteAgentOverlays();
+  }
+  if(typeof handleLiveNoteInRightViewer==='function'){
+    handleLiveNoteInRightViewer(d);
   }
 }
 /* ---------- Sunucu olayları (SSE) ---------- */
@@ -9070,10 +9946,20 @@ function startEvents(){
     else if(d.event==='delta'&&s){
       s.streamText=(s.streamText||'')+(d.delta||'');
       if(!updateChatDeltaInPlace(d.session,s.streamText)) aiRefresh(d.session);
+      if(!s._liveTokens) updateLiveTokensInPlace(d.session);
+    }
+    else if(d.event==='live_tokens'&&s){
+      const tok=Number(d.tokens||0);
+      if(tok>0){
+        s._liveTokens=tok;
+        updateLiveTokensInPlace(d.session);
+      }
     }
     else if(d.event==='step'&&s){
       s.step=d.step;
       if(!updateChatStepInPlace(d.session,d.step)) aiRefresh(d.session);
+      if(typeof handleLiveOfficeStep==='function') handleLiveOfficeStep(d.session,d.step,d.win_id||'');
+      if(typeof handleLiveCodeStep==='function') handleLiveCodeStep(d.session,d.step,d.win_id||'');
     }
     else if(d.event==='memory_hit'&&s){
       s._lastMemHit=d;
@@ -9099,13 +9985,30 @@ function startEvents(){
     else if(d.event==='note_agent_activity'){
       handleNoteAgentActivity(d);
     }
+    else if(d.event==='tasks_changed'){
+      if(typeof loadTasksState==='function') loadTasksState(true);
+    }
+    else if(d.event==='calendar_changed'){
+      if(typeof loadCalEvents==='function'){
+        loadCalEvents(true).then(()=>{
+          if(active==='cal') renderCal($('#main'),false);
+          else if(typeof renderTabs==='function') renderTabs();
+        });
+      }
+    }
+    else if(d.event==='doc_live_update'){
+      if(typeof handleDocLiveUpdate==='function') handleDocLiveUpdate(d);
+    }
     else if(d.event==='done'&&s){
       const wasRunning=!!s.running;
-      s.running=false; s.streamText=''; if(d.quota)applyQuota(d.quota);
+      s.running=false; s.streamText=''; s._liveTokens=0; if(d.quota)applyQuota(d.quota);
       const prevMsg=s.msgs[s.msgs.length-1];
       if(prevMsg&&prevMsg.w==='a'&&prevMsg.raw===d.reply){ aiRefresh(d.session); return; }
-      const chatOpenHere=isChatOpenInThisWindow(d.session,wasRunning);
+      const chatOpenHere=isChatOpenInThisWindow(d.session,wasRunning,d.win_id||'');
       linkifyAndOpen(d.reply,chatOpenHere);
+      if(typeof finishNoteAgentsForSession==='function') finishNoteAgentsForSession(d.session);
+      if(typeof finishLiveOfficePreview==='function') finishLiveOfficePreview(d.session,d.touched_files,d.reply,chatOpenHere);
+      if(typeof finishLiveCodePreview==='function') finishLiveCodePreview(d.session,d.touched_files,d.reply,chatOpenHere);
       const r=d.route, c=r.provider==='local'?'l':'c', safe=enhanceChatMessageImages(mdToHtml(d.reply),d.session,d.touched_files);
       const effChip=d.effort?`<span class="chip">${d.effort}</span>`:'';
       const fmtTok=n=>n>=10000?(n/1000).toFixed(1)+'K':n>=1000?(n/1000).toFixed(1)+'K':String(n);
@@ -9148,7 +10051,7 @@ function startEvents(){
       else if(!isSideId(d.session)&&active!==d.session){s.unread=true;toast(`✓ "${s.title}" tamamlandı`,d.session);}
       aiRefresh(d.session);
       renderChatQueue(d.session);
-      if(Array.isArray(d.touched_files)&&d.touched_files.length) autoOpenTouchedFiles(d.touched_files,d.session,wasRunning);
+      if(Array.isArray(d.touched_files)&&d.touched_files.length) autoOpenTouchedFiles(d.touched_files,d.session,wasRunning,d.win_id||'');
       else loadVault();
       drainChatQueue(d.session);
     }
@@ -11434,6 +12337,7 @@ async function renderVaultNote(m,id){
     m.replaceChildren(cachedDom.node);
     ensureNotionOverlays();
     renderNotionMinimap();
+    if(typeof renderNoteAgentOverlays==='function') renderNoteAgentOverlays();
     _mountedNoteScrollId=id;
     restoreMainScroll(id);
     wireDrop();
@@ -11502,6 +12406,7 @@ async function renderVaultNote(m,id){
     try{ renderNotionCanvasDOM(); }finally{ _notionLoadingNote=false; }
   }else{
     const mm=$('#notionMinimap'); if(mm) mm.style.display='none';
+    if(typeof renderNoteAgentOverlays==='function') renderNoteAgentOverlays();
   }
   _mountedNoteScrollId=id;
   restoreMainScroll(id);
@@ -13717,14 +14622,20 @@ const isLightTheme=()=>{
 };
 const gcalInk=k=>(isLightTheme()?k.solid:k.color);
 
-// Haftalık Ders Programı (varsayılan boş; her kullanıcı kendi takvimini oluşturur)
-const EEM_WEEKLY_SCHEDULE=(function(){
+// Haftalık Ders Programı (varsayılan boş; her kullanıcı kendi takvimini oluşturur, yerel ui_state/localStorage'dan yüklenir)
+let EEM_WEEKLY_SCHEDULE=[];
+function loadWeeklySchedule(rawOverride){
   try{
-    const raw=localStorage.getItem('agydesk_weekly_schedule');
-    if(raw){ const arr=JSON.parse(raw); if(Array.isArray(arr)) return arr; }
+    const raw=typeof rawOverride==='string'?rawOverride:localStorage.getItem('agydesk_weekly_schedule');
+    if(raw){
+      const arr=JSON.parse(raw);
+      if(Array.isArray(arr)){ EEM_WEEKLY_SCHEDULE=arr; return EEM_WEEKLY_SCHEDULE; }
+    }
   }catch(e){}
-  return [];
-})();
+  EEM_WEEKLY_SCHEDULE=[];
+  return EEM_WEEKLY_SCHEDULE;
+}
+loadWeeklySchedule();
 
 const SEED_META_DEFAULTS={};
 
@@ -13876,6 +14787,7 @@ function parseCalEvent(raw){
     meet:meta.meet||'',
     repeat:meta.repeat||'Yinelenmez',
     notify:meta.notify||'Bir gün önce şu saatte: 5pm bildir',
+    desktopNotify:!!meta.desktopNotify,
     done:!!meta.done,
     recurring:false
   };
@@ -13894,6 +14806,7 @@ function packCalMeta(ev){
     meet:ev.meet||'',
     repeat:ev.repeat||'Yinelenmez',
     notify:ev.notify||'Bir gün önce şu saatte: 5pm bildir',
+    desktopNotify:!!ev.desktopNotify,
     done:!!ev.done,
     kind:ev.kind||'task'
   });
@@ -13923,6 +14836,30 @@ function getAllEventsForDate(isoDate){
       });
     });
   }
+  if(typeof GTASKS!=='undefined' && GTASKS.showOnCal && Array.isArray(GTASKS.tasks)){
+    GTASKS.tasks.filter(t=>t.status==='open' && t.due_date===isoDate).forEach(t=>{
+      const hasTime=!!(t.due_time && t.due_time.includes(':'));
+      const sMin=hasTime?gcalMin(t.due_time):9*60;
+      const prefix=t.condition_text&&t.condition_state==='pending'?'⚡ ':'○ ';
+      list.push({
+        id:`task_${t.id}`,
+        taskId:t.id,
+        isTask:true,
+        day:gcalFromISO(isoDate).getDate(),
+        date:isoDate,
+        title:prefix+t.title,
+        kind:'task',
+        kasa:(GTASKS.lists.find(l=>l.id===t.list_id)?.kasa)||'',
+        start:hasTime?t.due_time:'',
+        end:hasTime?gcalFmtMin(sMin+45):'',
+        allDay:!hasTime,
+        loc:t.condition_text?`Koşul: ${t.condition_text}`:'',
+        desc:t.notes||'',
+        done:false,
+        recurring:false
+      });
+    });
+  }
   return list.filter(e=>{
     if(GCAL.kasaFilter!=='all' && e.kasa!==GCAL.kasaFilter) return false;
     if(GCAL.search){
@@ -13948,6 +14885,7 @@ async function loadCalEvents(force=false){
 
 document.addEventListener('click',()=>{const d=document.getElementById('gcalViewDd');if(d)d.classList.remove('open')});
 function gcalSetView(v){
+  if(v!=='tasks') GCAL.lastCalView=v;
   GCAL.view=v;
   localStorage.setItem('agydesk_gcal_view',v);
   renderCal($('#main'),false);
@@ -14757,10 +15695,14 @@ async function renderCal(m,fetchApi=true,opts={}){
   if(!m) m=$('#main');
   gcalApplySavedWidths();
   if(fetchApi&&!calLoaded) await loadCalEvents(false);
+  if(typeof GTASKS!=='undefined' && !GTASKS.loaded) await loadTasksState(false);
   if(!GCAL.miniMonth) GCAL.miniMonth=gcalFromISO(GCAL.cursor);
   if(typeof renderTabs==='function') renderTabs();
 
-  const stageHtml=GCAL.view==='day'?renderDayStage()
+  const isTasksView=GCAL.view==='tasks';
+  const openTasksCnt=(typeof GTASKS!=='undefined'?GTASKS.tasks.filter(t=>t.status==='open').length:0);
+  const stageHtml=isTasksView?''
+    :GCAL.view==='day'?renderDayStage()
     :GCAL.view==='week'?renderWeekStage()
     :GCAL.view==='schedule'?renderScheduleStage()
     :GCAL.view==='agenda'?renderAgendaStage()
@@ -14791,12 +15733,17 @@ async function renderCal(m,fetchApi=true,opts={}){
         <span class="gcal-brand-txt"><b>Agy</b><span>Cal</span></span>
         <span class="gcal-brand-badge">PRO</span>
       </div>
-      <div class="gcal-nav">
+      <div class="gtask-mode" title="Takvim ve Görevler arasında geçiş yap">
+        <button class="${!isTasksView?'on':''}" onclick="gcalSetView(GCAL.lastCalView||'month')">▦ Takvim</button>
+        <button class="${isTasksView?'on':''}" onclick="gcalSetView('tasks')">✓ Görevler${openTasksCnt?`<span class="cnt">${openTasksCnt}</span>`:''}</button>
+      </div>
+
+      ${!isTasksView?`<div class="gcal-nav">
         <button class="gcal-btn" onclick="gcalGoToday()" title="Bugüne Git (Kısayol: T)">Bugün</button>
         <button class="gcal-icbtn" onclick="gcalStep(-1)" title="Önceki Dönem (Kısayol: ←)">◀</button>
         <button class="gcal-icbtn" onclick="gcalStep(1)" title="Sonraki Dönem (Kısayol: →)">▶</button>
       </div>
-      <div class="gcal-title">${gcalHeaderTitle()}</div>
+      <div class="gcal-title">${gcalHeaderTitle()}</div>`:`<div class="gcal-title">AgyTasks · Görevler</div>`}
 
       ${conflicts.length?`<span class="acal-tab-pill exam" style="padding:3px 8px;font-size:11px;cursor:pointer" onclick="gcalSelectDate('${conflicts[0].date}','day')" title="${conflicts.map(c=>c.label).join(' | ')}">⚠️ ${conflicts.length} Saat Çakışması</span>`:''}
 
@@ -14813,9 +15760,11 @@ async function renderCal(m,fetchApi=true,opts={}){
 
       <button class="gcal-btn" onclick="gcalExportICS()" title="AgyCal takvimini .ics olarak indir (Google/Apple/Telefon Takvimine aktar)">📲 .ics</button>
 
-      <div class="gcal-dd" id="gcalViewDd"><button class="gcal-btn" onclick="event.stopPropagation();const dd=document.getElementById('gcalViewDd');const host=dd.closest('.gcal');const r=dd.getBoundingClientRect();const hr=host?host.getBoundingClientRect():{left:0,right:innerWidth};dd.classList.toggle('align-right',(hr.right-r.left)<180&&(r.right-hr.left)>=180);dd.classList.toggle('open')" title="Görünüm Değiştir (D/W/M/P/A/Y)">${({day:'Gün',week:'Hafta',month:'Ay',schedule:'Program',agenda:'Planlama',semester:'Dönem'})[GCAL.view]||'Ay'} ▾</button><div class="gcal-dd-menu">${[['day','Gün','D'],['week','Hafta','W'],['month','Ay','M'],['schedule','Program','P'],['agenda','Planlama','A'],['semester','Dönem','Y']].map(v=>`<button class="${GCAL.view===v[0]?'on':''}" onclick="gcalSetView('${v[0]}')">${v[1]}<kbd>${v[2]}</kbd></button>`).join('')}</div></div>
+      <button class="gcal-btn ${!isTasksView&&typeof GTASKS!=='undefined'&&GTASKS.drawerOpen?'on':''}" onclick="gtaskToggleDrawer()" title="Sağ Görev Çekmecesini Aç/Kapat (Sürükleyip takvime bırak)">☑ Çekmece</button>
 
-      <button class="gcal-btn pri" onclick="openCalModal(null,GCAL.cursor)" title="Yeni Etkinlik / Sınav Oluştur (Kısayol: C)">＋ Oluştur</button>
+      ${!isTasksView?`<div class="gcal-dd" id="gcalViewDd"><button class="gcal-btn" onclick="event.stopPropagation();const dd=document.getElementById('gcalViewDd');const host=dd.closest('.gcal');const r=dd.getBoundingClientRect();const hr=host?host.getBoundingClientRect():{left:0,right:innerWidth};dd.classList.toggle('align-right',(hr.right-r.left)<180&&(r.right-hr.left)>=180);dd.classList.toggle('open')" title="Görünüm Değiştir (D/W/M/P/A/Y)">${({day:'Gün',week:'Hafta',month:'Ay',schedule:'Program',agenda:'Planlama',semester:'Dönem'})[GCAL.view]||'Ay'} ▾</button><div class="gcal-dd-menu">${[['day','Gün','D'],['week','Hafta','W'],['month','Ay','M'],['schedule','Program','P'],['agenda','Planlama','A'],['semester','Dönem','Y']].map(v=>`<button class="${GCAL.view===v[0]?'on':''}" onclick="gcalSetView('${v[0]}')">${v[1]}<kbd>${v[2]}</kbd></button>`).join('')}</div></div>`:''}
+
+      <button class="gcal-btn pri" onclick="${isTasksView?'openTaskModal(null)':'openCalModal(null,GCAL.cursor)'}" title="${isTasksView?'Yeni Görev Oluştur':'Yeni Etkinlik / Sınav Oluştur (Kısayol: C)'}">＋ ${isTasksView?'Yeni Görev':'Oluştur'}</button>
     </div>
 
     <!-- AgyCal Doğal Dil Sihirli Komut Çubuğu -->
@@ -14830,9 +15779,9 @@ async function renderCal(m,fetchApi=true,opts={}){
       </div>
     </div>
 
-    <!-- Gövde: Sol Mini Takvim + Ana Görünüm Sahnesi -->
+    <!-- Gövde: Tam Ekran Görevler Panosu VEYA Sol Mini Takvim + Takvim Sahnesi + Sağ Görev Çekmecesi -->
     <div class="gcal-body">
-      <aside class="gcal-side">
+      ${isTasksView?renderTasksBoard():`<aside class="gcal-side">
         <button class="gcal-create-big" onclick="openCalModal(null,GCAL.cursor)">
           <span style="font-size:18px;line-height:1">＋</span>
           <span>Yeni Sınav / Etkinlik</span>
@@ -14859,6 +15808,11 @@ async function renderCal(m,fetchApi=true,opts={}){
               <small style="font:10.5px var(--mono);color:var(--mut)">${cnt}</small>
             </div>`;
           }).join('')}
+          <div class="gcal-flt ${GTASKS.showOnCal?'':'off'}" onclick="gtaskToggleShowOnCal()" title="Tarih atanmış AgyTasks görevlerini takvimde göster/gizle">
+            <span class="chk" style="background:var(--cu)">✓</span>
+            <span style="flex:1">☑ Tarihli Görevler</span>
+            <small style="font:10.5px var(--mono);color:var(--mut)">${GTASKS.tasks.filter(t=>t.status==='open'&&t.due_date).length}</small>
+          </div>
         </div>
 
         <div class="gcal-sec">
@@ -14877,6 +15831,7 @@ async function renderCal(m,fetchApi=true,opts={}){
       <div class="gcal-stage" id="gcalStage">
         ${stageHtml}
       </div>
+      ${GTASKS.drawerOpen?renderTasksDrawer():''}`}
     </div>
 
     <!-- Etkinlik Oluşturma / Düzenleme / Detay Modalı -->
@@ -14917,6 +15872,7 @@ function gcalScrollToNow(){
 }
 
 function renderCalStageOnly(){
+  if(GCAL.view==='tasks'){ renderCal($('#main'),false); return; }
   const st=$('#gcalStage');
   if(!st) return;
   const scrollSel=['.gweek-scroll','.gday-cockpit','.gagenda','.gprog','.gsem'];
@@ -14957,6 +15913,11 @@ function gcalDragLeave(ev){
 async function gcalDropOnDay(ev,targetIso){
   ev.preventDefault();
   ev.currentTarget.classList.remove('drop-hot');
+  const taskId=Number(ev.dataTransfer.getData('text/agytask')||0);
+  if(taskId){
+    await gtaskScheduleOnCal(taskId,targetIso,'');
+    return;
+  }
   const id=Number(ev.dataTransfer.getData('text/gcal')||gcalDraggedId);
   const item=calEvents.find(x=>x.id===id);
   if(!item||item.date===targetIso) return;
@@ -14968,6 +15929,11 @@ async function gcalDropOnDay(ev,targetIso){
 async function gcalDropOnSlot(ev,targetIso,hour){
   ev.preventDefault();
   ev.currentTarget.classList.remove('drop-hot');
+  const taskId=Number(ev.dataTransfer.getData('text/agytask')||0);
+  if(taskId){
+    await gtaskScheduleOnCal(taskId,targetIso,gcalFmtMin(hour*60));
+    return;
+  }
   const id=Number(ev.dataTransfer.getData('text/gcal')||gcalDraggedId);
   const item=calEvents.find(x=>x.id===id);
   if(!item) return;
@@ -15000,6 +15966,10 @@ async function persistCalEventUpdate(item){
 
 /* --- Etkinlik Oluşturma / Düzenleme Modalı (Google Takvim Birebir UI) --- */
 function openCalModal(evId=null,defaultDate=null,defaultStart=null){
+  if(evId!==null && evId!==undefined && String(evId).startsWith('task_')){
+    openTaskModal(Number(String(evId).slice(5)));
+    return;
+  }
   const bg=$('#gcalModalBg'), box=$('#gcalModal');
   if(!bg||!box) return;
   box.style.transform='';
@@ -15201,6 +16171,10 @@ function openCalModal(evId=null,defaultDate=null,defaultStart=null){
               <option value="1 saat önce bildir" ${notifyVal.includes('1 saat')?'selected':''}>1 saat önce bildir</option>
               <option value="Sınav sabahı 08:00 bildir" ${notifyVal.includes('08:00')?'selected':''}>Sınav sabahı 08:00 bildir</option>
             </select>
+            <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--tx);cursor:pointer;margin-top:2px;width:100%">
+              <input type="checkbox" id="gmDesktopNotify" ${ev.desktopNotify?'checked':''}>
+              <span>PC'de de bildir (AgyDesk kapalıyken)</span>
+            </label>
           </div>
         </div>
       </div>
@@ -15331,15 +16305,16 @@ async function saveCalFromModal(){
   const meet=($('#gmMeet')?.value||'').trim();
   const repeat=$('#gmRepeat')?.value||'Yinelenmez';
   const notify=$('#gmNotify')?.value||'Bir gün önce şu saatte: 5pm bildir';
+  const desktopNotify=!!$('#gmDesktopNotify')?.checked;
   const day=gcalFromISO(date).getDate();
 
   let item=GCAL.editingId?calEvents.find(x=>x.id===GCAL.editingId):null;
   if(item){
-    Object.assign(item,{title,kind,date,day,start,end,allDay,kasa,loc,desc,guests,meet,repeat,notify});
+    Object.assign(item,{title,kind,date,day,start,end,allDay,kasa,loc,desc,guests,meet,repeat,notify,desktopNotify});
     await persistCalEventUpdate(item);
     toast(`✓ "${title}" güncellendi`);
   }else{
-    const newEv={id:Date.now(),day,date,title,kind,kasa,start,end,allDay,loc,desc,guests,meet,repeat,notify,done:false};
+    const newEv={id:Date.now(),day,date,title,kind,kasa,start,end,allDay,loc,desc,guests,meet,repeat,notify,desktopNotify,done:false};
     try{
       const saved=await api('/api/calendar',{day,title,kind,kasa:packCalMeta(newEv)});
       if(saved&&saved.id) newEv.id=saved.id;
@@ -15520,9 +16495,28 @@ function gcalParseNaturalLanguage(raw){
 function gcalSmartPreview(val){
   const box=$('#gcalSmartPrev');
   if(!box) return;
+  const tp=gtaskParseSmartInput(val);
+  if(tp){
+    if(tp.steps && tp.steps.length>1){
+      box.innerHTML=`
+        <span class="gcal-smart-chip" style="border-color:var(--cu);color:var(--cu)">⛓ ${tp.steps.length} Adımlı Zincir</span>
+        <span class="gcal-smart-chip">📋 ${escHtml(tp.listName)}</span>
+        ${tp.steps.map((st,i)=>`<span class="gcal-smart-chip">${i+1}. ${escHtml(st.title)}${st.cond?' ⚡':''}</span>`).join('')}
+      `;
+      return;
+    }
+    box.innerHTML=`
+      <span class="gcal-smart-chip" style="border-color:var(--cu);color:var(--cu)">✓ AgyTasks</span>
+      <span class="gcal-smart-chip">📋 ${escHtml(tp.listName)}</span>
+      ${tp.cond?`<span class="gcal-smart-chip" style="border-style:dashed;color:var(--cu)">⚡ EĞER: ${escHtml(tp.cond)}</span>`:''}
+      ${tp.fb?`<span class="gcal-smart-chip">↳ YOKSA: ${escHtml(tp.fb)}</span>`:''}
+      ${tp.starred?`<span class="gcal-smart-chip" style="color:#f5b742">★ Yıldızlı</span>`:''}
+    `;
+    return;
+  }
   const p=gcalParseNaturalLanguage(val);
   if(!p){
-    box.innerHTML=`<span style="color:var(--mut)">Örnek: <u style="cursor:pointer;color:var(--cu)" onclick="const el=$('#gcalSmartInput');el.value='Bugün sunumu bitir #görev';gcalSmartPreview(el.value);el.focus()">Bugün sunumu bitir #görev</u> · <u style="cursor:pointer;color:var(--cu)" onclick="const el=$('#gcalSmartInput');el.value='Cuma 14:00–16:00 Trafo Boşta Çalışma Deneyi #lab @D-102';gcalSmartPreview(el.value);el.focus()">Cuma 14:00 Trafo Deneyi #lab @D-102</u></span>`;
+    box.innerHTML=`<span style="color:var(--mut)">Örnek: <u style="cursor:pointer;color:var(--cu)" onclick="const el=$('#gcalSmartInput');el.value='Son model eğitimi ?[Colab A100 limiti varsa] yoksa[Es geç] @TermalHDR #görev';gcalSmartPreview(el.value);el.focus()">Son model eğitimi ?[Colab A100 limiti varsa] @TermalHDR #görev</u> · <u style="cursor:pointer;color:var(--cu)" onclick="const el=$('#gcalSmartInput');el.value='Cuma 14:00–16:00 Trafo Boşta Çalışma Deneyi #lab @D-102';gcalSmartPreview(el.value);el.focus()">Cuma 14:00 Trafo Deneyi #lab @D-102</u></span>`;
     return;
   }
   const kObj=GCAL_KINDS[p.kind]||GCAL_KINDS.task;
@@ -15539,6 +16533,13 @@ function gcalSmartPreview(val){
 async function gcalSmartSubmit(){
   const inp=$('#gcalSmartInput');
   if(!inp||!inp.value.trim()) return;
+  const tp=gtaskParseSmartInput(inp.value);
+  if(tp){
+    await gtaskCreateFromSmart(tp);
+    inp.value='';
+    gcalSmartPreview('');
+    return;
+  }
   const p=gcalParseNaturalLanguage(inp.value);
   if(!p) return;
   const day=gcalFromISO(p.date).getDate();
@@ -15580,6 +16581,809 @@ function gcalExportICS(){
   a.click();
   URL.revokeObjectURL(a.href);
   toast('📲 AgyCal .ics takvim dosyası indirildi (Google/Apple Takvim ile uyumlu)');
+}
+
+/* ==========================================================================
+   AgyTasks — Google Tasks Stüdyosu + Koşullu Görevler (IF/ELSE) + AI Köprüsü
+   ========================================================================== */
+const GTASKS={
+  lists:[],
+  tasks:[],
+  loaded:false,
+  filter:'all', // 'all' | 'starred' | 'conditional' | 'dated' | 'list:<id>'
+  drawerOpen:localStorage.getItem('agydesk_gtask_drawer')==='1',
+  drawerListId:Number(localStorage.getItem('agydesk_gtask_dlist')||0),
+  showOnCal:localStorage.getItem('agydesk_gtask_oncal')!=='0',
+  compOpen:{},
+  condOpen:{},
+  editingId:null
+};
+const gtEscAttr=s=>escHtml(s).replace(/"/g,'&quot;');
+
+async function loadTasksState(rerender=true){
+  try{
+    const st=await api('/api/tasks/state');
+    if(st && Array.isArray(st.lists)){
+      GTASKS.lists=st.lists;
+      GTASKS.tasks=Array.isArray(st.tasks)?st.tasks:[];
+      GTASKS.loaded=true;
+      if(rerender && active==='cal') renderCal($('#main'),false);
+    }
+  }catch(e){}
+}
+
+function gtaskToggleDrawer(){
+  if(GCAL.view==='tasks'){ gcalSetView(GCAL.lastCalView||'month'); GTASKS.drawerOpen=true; }
+  else GTASKS.drawerOpen=!GTASKS.drawerOpen;
+  localStorage.setItem('agydesk_gtask_drawer',GTASKS.drawerOpen?'1':'0');
+  renderCal($('#main'),false);
+}
+
+function gtaskToggleShowOnCal(){
+  GTASKS.showOnCal=!GTASKS.showOnCal;
+  localStorage.setItem('agydesk_gtask_oncal',GTASKS.showOnCal?'1':'0');
+  renderCal($('#main'),false);
+}
+
+function gtaskSetFilter(f){
+  GTASKS.filter=f;
+  renderCal($('#main'),false);
+}
+
+async function gtaskToggleListVis(id,vis){
+  const l=GTASKS.lists.find(x=>x.id===id);
+  if(l) l.visible=!!vis;
+  await api(`/api/task-lists/${id}`,{visible:!!vis},'PATCH').catch(()=>{});
+  renderCal($('#main'),false);
+}
+
+async function gtaskSetListSort(id,sortMode){
+  const l=GTASKS.lists.find(x=>x.id===id);
+  if(l) l.sort_mode=sortMode;
+  await api(`/api/task-lists/${id}`,{sort_mode:sortMode},'PATCH').catch(()=>{});
+  renderCal($('#main'),false);
+}
+
+async function gtaskNewList(){
+  const name=prompt('Yeni görev listesi adı (ör. TermalHDR, Üniversite):');
+  if(!name||!name.trim()) return;
+  const created=await api('/api/task-lists',{title:name.trim(),icon:'☐'});
+  if(created&&created.id){
+    GTASKS.lists.push(created);
+    renderCal($('#main'),false);
+    toast(`📋 "${created.title}" listesi oluşturuldu`);
+  }
+}
+
+async function gtaskRenameList(id){
+  const l=GTASKS.lists.find(x=>x.id===id);
+  if(!l) return;
+  const name=prompt('Liste adını düzenle:',l.title);
+  if(!name||!name.trim()||name.trim()===l.title) return;
+  const upd=await api(`/api/task-lists/${id}`,{title:name.trim()},'PATCH');
+  if(upd) Object.assign(l,upd);
+  renderCal($('#main'),false);
+}
+
+async function gtaskDeleteList(id){
+  const l=GTASKS.lists.find(x=>x.id===id);
+  if(!l) return;
+  if(!confirm(`"${l.title}" listesi ve içindeki tüm görevler silinsin mi?`)) return;
+  await api(`/api/task-lists/${id}`,null,'DELETE').catch(()=>{});
+  GTASKS.lists=GTASKS.lists.filter(x=>x.id!==id);
+  GTASKS.tasks=GTASKS.tasks.filter(x=>x.list_id!==id);
+  if(GTASKS.filter===`list:${id}`) GTASKS.filter='all';
+  renderCal($('#main'),false);
+  toast(`🗑 "${l.title}" silindi`);
+}
+
+async function gtaskClearCompleted(listId){
+  const res=await api('/api/tasks/clear-completed',{list_id:listId||null});
+  GTASKS.tasks=GTASKS.tasks.filter(t=>(listId&&t.list_id!==listId)||t.status==='open');
+  renderCal($('#main'),false);
+  toast(`🧹 ${(res&&res.removed)||0} tamamlanan/es geçilen görev temizlendi`);
+}
+
+function gtaskSortItems(arr,mode){
+  const copy=[...arr];
+  if(mode==='due'){
+    copy.sort((a,b)=>{
+      const ad=a.due_date||'9999-99-99', bd=b.due_date||'9999-99-99';
+      return ad.localeCompare(bd)||(a.position-b.position)||(a.id-b.id);
+    });
+  }else if(mode==='starred'){
+    copy.sort((a,b)=>(b.starred?1:0)-(a.starred?1:0)||(a.position-b.position)||(a.id-b.id));
+  }else{
+    copy.sort((a,b)=>(a.position-b.position)||(a.id-b.id));
+  }
+  return copy;
+}
+
+function gtaskSearchMatch(t){
+  if(!GCAL.search) return true;
+  const q=GCAL.search.toLowerCase();
+  const hay=`${t.title} ${t.notes||''} ${t.condition_text||''} ${t.fallback_text||''}`.toLowerCase();
+  return hay.includes(q);
+}
+
+function gtaskDuePill(t){
+  if(!t.due_date) return '';
+  const today=gcalTodayISO();
+  const diff=gcalDiffDays(t.due_date,today);
+  const d=gcalFromISO(t.due_date);
+  let label=`${d.getDate()} ${GCAL_MONTHS_SHORT[d.getMonth()]}`;
+  if(diff===0) label='Bugün';
+  else if(diff===1) label='Yarın';
+  else if(diff===-1) label='Dün';
+  if(t.due_time) label+=` · ${t.due_time}`;
+  const cls=diff<0?'due-over':diff===0?'due-today':'';
+  return `<span class="gtask-pill ${cls}">📅 ${label}</span>`;
+}
+
+function renderTaskRow(t,opts={}){
+  const isSub=!!opts.isSub;
+  const inChain=!!opts.inChain;
+  const isDone=t.status==='done';
+  const isSkip=t.status==='skipped';
+  const depTask=t.depends_on_id?GTASKS.tasks.find(x=>x.id===t.depends_on_id):null;
+  const depResolved=!depTask || depTask.status==='done' || depTask.status==='skipped';
+  const isLocked=!!(depTask && !depResolved && t.condition_state!=='met' && !isDone && !isSkip);
+  const hasCond=!!(t.condition_text || (depTask && !inChain));
+  const chkCls=isDone?'done':isSkip?'skipped':'';
+  const chkSym=isDone?'✓':isSkip?'⊘':'✓';
+  const listObj=opts.showList?GTASKS.lists.find(l=>l.id===t.list_id):null;
+
+  let condHtml='';
+  if(hasCond && !isDone){
+    const cState=t.condition_state||'pending';
+    const cCls=cState==='met'?'met':cState==='failed'?'failed':'';
+    const condLabel=t.condition_text
+      ? `<b>${cState==='met'?'✓ KOŞUL SAĞLANDI':cState==='failed'?'⊘ SAĞLANMADI':'⚡ EĞER'}:</b> ${escHtml(t.condition_text)}`
+      : `<b>🔒 ÖNKOŞUL:</b> "${escHtml(depTask.title)}" bitince`;
+    const btns=cState==='pending'
+      ? `<div class="gtask-cond-btns">
+          <button class="gtask-cbtn ok" onclick="event.stopPropagation();gtaskEvalCond(${t.id},'met')" title="Koşul sağlandı — görevi aktif et">✓ Var</button>
+          <button class="gtask-cbtn no" onclick="event.stopPropagation();gtaskEvalCond(${t.id},'failed')" title="${t.fallback_mode==='spawn_task'&&t.fallback_text?'Koşul yok — Es geç ve B Planını aç':'Koşul yok — Bu adımı es geç'}">⊘ Es geç</button>
+        </div>`
+      : `<div class="gtask-cond-btns">
+          <button class="gtask-cbtn" onclick="event.stopPropagation();gtaskEvalCond(${t.id},'reset')" title="Koşulu tekrar beklemeye al">↺ Sıfırla</button>
+        </div>`;
+    const elseLine=(t.fallback_text || t.fallback_mode==='skip')
+      ? `<div class="gtask-cond-else">↳ <span>YOKSA: ${t.fallback_text?escHtml(t.fallback_text):'Adımı es geç'}</span></div>`
+      : '';
+    condHtml=`<div class="gtask-cond ${cCls}" style="${inChain?'margin-left:0':''}">
+      <div class="gtask-cond-top"><span class="gtask-cond-lbl">${condLabel}</span>${btns}</div>
+      ${elseLine}
+    </div>`;
+  }
+
+  return `<div class="gtask-item ${isSub?'sub':''} ${isDone?'done':''} ${isSkip?'skipped':''} ${isLocked?'locked':''}" draggable="${!isDone&&!isSkip?'true':'false'}" ondragstart="gtaskDragStart(event,${t.id})">
+    <div class="gtask-row">
+      <button class="gtask-chk ${chkCls}" onclick="event.stopPropagation();gtaskToggleDone(${t.id})" title="${isDone?'Tekrar aç':isSkip?'Es geçileni geri aç':'Tamamlandı işaretle'}">${chkSym}</button>
+      <div class="gtask-main" onclick="openTaskModal(${t.id})">
+        <div class="gtask-t">${escHtml(t.title)}</div>
+        ${t.notes?`<div class="gtask-notes">${escHtml(t.notes)}</div>`:''}
+        <div class="gtask-meta">
+          ${opts.isActiveStep?`<span class="gtask-now-pill">▶ SIRADA</span>`:''}
+          ${gtaskDuePill(t)}
+          ${listObj?`<span class="gtask-pill">${escHtml(listObj.icon||'☐')} ${escHtml(listObj.title)}</span>`:''}
+          ${t.origin==='ai'?`<span class="gtask-pill ai" title="Yapay zeka tarafından eklendi">✦ AI</span>`:''}
+          ${t.origin==='fallback'?`<span class="gtask-pill fb" title="Koşul sağlanmadığı için otomatik açılan B Planı">↳ B Planı</span>`:''}
+          ${isSkip?`<span class="gtask-pill skip">⊘ Es Geçildi</span>`:''}
+        </div>
+      </div>
+      <div class="gtask-acts ${t.starred?'keep':''}">
+        ${!isDone&&!isSkip?`<button class="gtask-ic" onclick="event.stopPropagation();gtaskStartPomo(${t.id})" title="Bu görevle 25 dk Pomodoro başlat">⏱</button>`:''}
+        ${!isSub&&!inChain&&!isDone&&!isSkip?`<button class="gtask-ic" onclick="event.stopPropagation();gtaskAddSubtask(${t.id},${t.list_id})" title="Alt görev ekle">↳</button>`:''}
+        <button class="gtask-ic star ${t.starred?'on':''}" onclick="event.stopPropagation();gtaskToggleStar(${t.id})" title="Yıldızla">${t.starred?'★':'☆'}</button>
+        <button class="gtask-ic" onclick="event.stopPropagation();gtaskDelete(${t.id})" title="Sil">🗑</button>
+      </div>
+    </div>
+    ${condHtml}
+  </div>`;
+}
+
+function gtaskExtractChains(tasksInList){
+  const roots=tasksInList.filter(t=>!t.parent_id);
+  const byId=new Map(roots.map(t=>[t.id,t]));
+  const nextMap=new Map();
+  roots.forEach(t=>{
+    if(t.depends_on_id && byId.has(t.depends_on_id)){
+      if(!nextMap.has(t.depends_on_id)) nextMap.set(t.depends_on_id,[]);
+      nextMap.get(t.depends_on_id).push(t);
+    }
+  });
+  const used=new Set();
+  const chains=[];
+  // Start from chain heads (items that have dependents and no in-list predecessor)
+  roots.forEach(t=>{
+    const hasPred=t.depends_on_id && byId.has(t.depends_on_id);
+    if(!hasPred && nextMap.has(t.id)){
+      const seq=[];
+      const queue=[t];
+      while(queue.length){
+        const cur=queue.shift();
+        if(used.has(cur.id)) continue;
+        used.add(cur.id);
+        seq.push(cur);
+        (nextMap.get(cur.id)||[]).forEach(nx=>queue.push(nx));
+      }
+      if(seq.length>=2) chains.push(seq);
+    }
+  });
+  return {chains, chainedIds:used};
+}
+
+function renderTaskChain(seq,listId){
+  const doneCnt=seq.filter(t=>t.status==='done'||t.status==='skipped').length;
+  const pct=Math.round((doneCnt/seq.length)*100);
+  const allClosed=doneCnt===seq.length;
+  const activeIdx=seq.findIndex(t=>t.status==='open');
+  const lastId=seq[seq.length-1].id;
+
+  return `<div class="gtask-chain">
+    <div class="gtask-chain-hd">
+      <span>⛓ Zincir</span>
+      <span style="font:600 10.5px var(--mono);color:var(--mut)">${doneCnt}/${seq.length}</span>
+      <div class="gtask-chain-bar"><i style="width:${pct}%"></i></div>
+      ${allClosed?`<span style="color:#52b788;font-size:11px">✓ Bitti</span>`:''}
+    </div>
+    <div class="gtask-chain-steps">
+      ${seq.map((t,idx)=>{
+        const isDone=t.status==='done';
+        const isSkip=t.status==='skipped';
+        const isActive=idx===activeIdx;
+        const isLocked=!isDone&&!isSkip&&!isActive;
+        const stCls=isDone?'done':isSkip?'skipped':isActive?'active':'locked';
+        const dotSym=isDone?'✓':isSkip?'⊘':String(idx+1);
+        return `<div class="gtask-step ${stCls}">
+          <div class="gtask-step-rail">
+            <button class="gtask-step-dot" onclick="event.stopPropagation();gtaskToggleDone(${t.id})" title="${isDone?'Tekrar aç':isSkip?'Geri aç':'Adımı tamamla'}">${dotSym}</button>
+            <div class="gtask-step-line"></div>
+          </div>
+          <div class="gtask-step-body">
+            ${renderTaskRow(t,{inChain:true,isActiveStep:isActive})}
+          </div>
+        </div>`;
+      }).join('')}
+    </div>
+    <div class="gtask-chain-ft">
+      <button class="gtask-chain-add" onclick="gtaskAppendChainStep(${lastId},${listId})">＋ Zincire adım ekle</button>
+      <span style="font:10.5px var(--mono);color:var(--mut)">${pct}%</span>
+    </div>
+  </div>`;
+}
+
+function renderTaskListCard(listObj,tasksInList,opts={}){
+  const listId=listObj.id;
+  const {chains,chainedIds}=opts.isSmart?{chains:[],chainedIds:new Set()}:gtaskExtractChains(tasksInList);
+  const activeChains=chains.filter(seq=>seq.some(t=>t.status==='open'));
+  const doneChains=chains.filter(seq=>seq.every(t=>t.status!=='open'));
+  const openRoots=gtaskSortItems(tasksInList.filter(t=>t.status==='open'&&!t.parent_id&&!chainedIds.has(t.id)),listObj.sort_mode||'manual');
+  const closedItems=tasksInList.filter(t=>t.status!=='open'&&!t.parent_id&&!chainedIds.has(t.id));
+  const subsByParent={};
+  tasksInList.filter(t=>t.parent_id).forEach(s=>{
+    (subsByParent[s.parent_id]||(subsByParent[s.parent_id]=[])).push(s);
+  });
+  const compOpen=!!GTASKS.compOpen[listId];
+  const condOpen=!!GTASKS.condOpen[listId];
+  const closedTotal=closedItems.length+doneChains.reduce((a,c)=>a+c.length,0);
+
+  return `<div class="gtask-card">
+    <div class="gtask-card-hd">
+      <span style="font-size:15px">${escHtml(listObj.icon||'☐')}</span>
+      <div class="gtask-card-title" title="${gtEscAttr(listObj.title)}">${escHtml(listObj.title)}</div>
+      ${opts.isSmart?'':`<select onchange="gtaskSetListSort(${listId},this.value)" title="Sıralama">
+        <option value="manual" ${(listObj.sort_mode||'manual')==='manual'?'selected':''}>Sıram</option>
+        <option value="due" ${listObj.sort_mode==='due'?'selected':''}>Tarihe göre</option>
+        <option value="starred" ${listObj.sort_mode==='starred'?'selected':''}>Yıldızlılar</option>
+      </select>
+      <button class="gtask-ic" onclick="openChainModal(${listId})" title="Yeni Ardışık Görev Zinciri Oluştur (① → ② → ③)">⛓</button>
+      <button class="gtask-ic" onclick="gtaskRenameList(${listId})" title="Listeyi yeniden adlandır">✎</button>
+      ${closedTotal?`<button class="gtask-ic" onclick="gtaskClearCompleted(${listId})" title="Tamamlananları ve es geçilenleri temizle">🧹</button>`:''}`}
+    </div>
+    ${opts.noQuickAdd?'':`<div class="gtask-qadd">
+      <div class="gtask-qadd-row">
+        <span style="color:var(--cu);font-size:15px;line-height:1">＋</span>
+        <input id="gtQAdd_${listId}" placeholder="Görev ekle veya &quot;Adım 1 -> Adım 2&quot; zincir yaz…" onkeydown="if(event.key==='Enter'){event.preventDefault();gtaskQuickAdd(${listId});}">
+        <button class="gtask-ic" style="${condOpen?'color:var(--cu);background:var(--cu-d)':''}" onclick="GTASKS.condOpen[${listId}]=!GTASKS.condOpen[${listId}];renderCal($('#main'),false)" title="Koşullu görev (EĞER / YOKSA) ekle">⚡</button>
+      </div>
+      ${condOpen?`<div class="gtask-qadd-cond">
+        <span style="color:var(--cu);font-weight:700;font-size:11px">EĞER:</span>
+        <input id="gtQCond_${listId}" placeholder="Ör: Colab A100 limiti varsa" onkeydown="if(event.key==='Enter'){event.preventDefault();gtaskQuickAdd(${listId});}">
+      </div>
+      <div class="gtask-qadd-cond" style="border-style:dotted">
+        <span style="color:var(--mut);font-weight:600;font-size:11px">YOKSA:</span>
+        <input id="gtQElse_${listId}" placeholder="Boş = Es geç · veya B Planı görevi yaz" onkeydown="if(event.key==='Enter'){event.preventDefault();gtaskQuickAdd(${listId});}">
+      </div>`:''}
+    </div>`}
+    <div class="gtask-card-body">
+      ${activeChains.map(seq=>renderTaskChain(seq,listId)).join('')}
+      ${openRoots.length?openRoots.map(t=>{
+        const subs=(subsByParent[t.id]||[]);
+        return renderTaskRow(t,{showList:!!opts.isSmart})+subs.map(s=>renderTaskRow(s,{isSub:true,showList:!!opts.isSmart})).join('');
+      }).join(''):(activeChains.length?'':`<div style="padding:26px 12px;text-align:center;color:var(--mut);font-size:12.5px">Açık görev yok · Yukarıdan ekle veya &quot;A -> B -> C&quot; zincir yaz ✦</div>`)}
+      ${closedTotal?`<div class="gtask-comp-hd" onclick="GTASKS.compOpen[${listId}]=!GTASKS.compOpen[${listId}];renderCal($('#main'),false)">
+        <span>Tamamlananlar &amp; Es Geçilenler (${closedTotal})</span>
+        <span>${compOpen?'▴':'▾'}</span>
+      </div>
+      ${compOpen?doneChains.map(seq=>renderTaskChain(seq,listId)).join('')+closedItems.map(t=>renderTaskRow(t,{showList:!!opts.isSmart})).join(''):''}`:''}
+    </div>
+  </div>`;
+}
+
+function renderTasksBoard(){
+  const allTasks=GTASKS.tasks.filter(gtaskSearchMatch);
+  const openAll=allTasks.filter(t=>t.status==='open');
+  const starCnt=openAll.filter(t=>t.starred).length;
+  const condCnt=openAll.filter(t=>(t.condition_text||t.depends_on_id)&&t.condition_state==='pending').length;
+  const datedCnt=openAll.filter(t=>!!t.due_date).length;
+
+  let colsHtml='';
+  let single=false;
+  if(GTASKS.filter==='all'){
+    const visLists=GTASKS.lists.filter(l=>l.visible);
+    colsHtml=visLists.length
+      ? visLists.map(l=>renderTaskListCard(l,allTasks.filter(t=>t.list_id===l.id))).join('')
+      : `<div style="margin:auto;color:var(--mut);font-size:13px">Sol menüden en az bir liste seç.</div>`;
+  }else if(GTASKS.filter==='starred'){
+    single=true;
+    colsHtml=renderTaskListCard({id:'starred',title:'Yıldızlı Görevler',icon:'★'},allTasks.filter(t=>t.starred),{isSmart:true,noQuickAdd:true});
+  }else if(GTASKS.filter==='conditional'){
+    single=true;
+    colsHtml=renderTaskListCard({id:'cond',title:'Koşullu Görevler (IF / ELSE)',icon:'⚡'},allTasks.filter(t=>t.condition_text||t.depends_on_id),{isSmart:true,noQuickAdd:true});
+  }else if(GTASKS.filter==='dated'){
+    single=true;
+    colsHtml=renderTaskListCard({id:'dated',title:'Tarihli Görevler (Takvimde Görünür)',icon:'📅'},allTasks.filter(t=>!!t.due_date),{isSmart:true,noQuickAdd:true});
+  }else if(GTASKS.filter.startsWith('list:')){
+    single=true;
+    const lid=Number(GTASKS.filter.slice(5));
+    const l=GTASKS.lists.find(x=>x.id===lid);
+    if(l) colsHtml=renderTaskListCard(l,allTasks.filter(t=>t.list_id===lid));
+  }
+
+  return `<div class="gtask-board">
+    <aside class="gtask-side">
+      <div style="display:flex;gap:6px">
+        <button class="gcal-create-big" style="flex:1" onclick="openTaskModal(null)">
+          <span style="font-size:17px;line-height:1">＋</span>
+          <span>Görev</span>
+        </button>
+        <button class="gcal-btn" style="border-radius:14px;padding:8px 11px;font-weight:600" onclick="openChainModal()" title="Birbirini takip eden görev zinciri oluştur (① → ② → ③)">⛓ Zincir</button>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:2px">
+        <div class="gtask-nav-item ${GTASKS.filter==='all'?'on':''}" onclick="gtaskSetFilter('all')">
+          <span>📋</span><span>Tüm Listeler</span><span class="cnt">${openAll.length}</span>
+        </div>
+        <div class="gtask-nav-item ${GTASKS.filter==='starred'?'on':''}" onclick="gtaskSetFilter('starred')">
+          <span>★</span><span>Yıldızlılar</span><span class="cnt">${starCnt}</span>
+        </div>
+        <div class="gtask-nav-item ${GTASKS.filter==='conditional'?'on':''}" onclick="gtaskSetFilter('conditional')">
+          <span>⚡</span><span>Koşullular</span><span class="cnt">${condCnt}</span>
+        </div>
+        <div class="gtask-nav-item ${GTASKS.filter==='dated'?'on':''}" onclick="gtaskSetFilter('dated')">
+          <span>📅</span><span>Tarihliler</span><span class="cnt">${datedCnt}</span>
+        </div>
+      </div>
+
+      <div class="gcal-sec">
+        <div class="gcal-sec-hd">
+          <span>LİSTELERİM</span>
+          <button class="gtask-ic" style="width:20px;height:20px" onclick="gtaskNewList()" title="Yeni Liste Oluştur">＋</button>
+        </div>
+        ${GTASKS.lists.map(l=>{
+          const cnt=GTASKS.tasks.filter(t=>t.list_id===l.id&&t.status==='open').length;
+          return `<div class="gtask-list-row ${GTASKS.filter===`list:${l.id}`?'on':''}" onclick="gtaskSetFilter('list:${l.id}')">
+            <input type="checkbox" ${l.visible?'checked':''} onclick="event.stopPropagation();gtaskToggleListVis(${l.id},this.checked)" title="Panoda göster/gizle">
+            <span>${escHtml(l.icon||'☐')}</span>
+            <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(l.title)}</span>
+            <small style="font:10.5px var(--mono);color:var(--mut)">${cnt}</small>
+            ${GTASKS.lists.length>1?`<span class="gtl-act" onclick="event.stopPropagation();gtaskDeleteList(${l.id})" title="Listeyi sil">✕</span>`:''}
+          </div>`;
+        }).join('')}
+      </div>
+
+      <div style="margin-top:auto;padding:8px 10px;border-radius:10px;background:var(--bg2);border:1px solid var(--line);font:11px/1.45 var(--sans);color:var(--mut)">
+        <b style="color:var(--txt)">✦ AI Köprüsü Aktif</b><br>
+        Sohbette <i>"bunu TermalHDR görevlerime ekle"</i> dediğinde görev anında buraya düşer.
+      </div>
+    </aside>
+
+    <div class="gtask-cols ${single?'single':''}">
+      ${colsHtml}
+    </div>
+  </div>`;
+}
+
+function renderTasksDrawer(){
+  const selId=GTASKS.drawerListId||(GTASKS.lists[0]?.id||0);
+  const items=GTASKS.tasks.filter(t=>t.status==='open'&&!t.parent_id&&(selId===0||t.list_id===selId));
+  return `<aside class="gtask-drawer">
+    <div class="gtask-drawer-hd">
+      <select onchange="GTASKS.drawerListId=Number(this.value);localStorage.setItem('agydesk_gtask_dlist',this.value);renderCal($('#main'),false)">
+        <option value="0" ${selId===0?'selected':''}>📋 Tüm Açık Görevler</option>
+        ${GTASKS.lists.map(l=>`<option value="${l.id}" ${selId===l.id?'selected':''}>${escHtml(l.icon||'☐')} ${escHtml(l.title)}</option>`).join('')}
+      </select>
+      <button class="gtask-ic" onclick="gcalSetView('tasks')" title="Tam ekran AgyTasks panosunu aç">⤢</button>
+      <button class="gtask-ic" onclick="gtaskToggleDrawer()" title="Çekmeceyi kapat">✕</button>
+    </div>
+    <div class="gtask-qadd">
+      <div class="gtask-qadd-row">
+        <span style="color:var(--cu);font-size:15px">＋</span>
+        <input id="gtQAdd_drawer" placeholder="Hızlı görev ekle (Enter)…" onkeydown="if(event.key==='Enter'){event.preventDefault();gtaskQuickAdd(${selId||(GTASKS.lists[0]?.id||1)},'drawer');}">
+      </div>
+    </div>
+    <div class="gtask-drawer-body">
+      ${items.length?items.map(t=>renderTaskRow(t,{showList:selId===0})).join(''):`<div style="padding:20px;text-align:center;color:var(--mut);font-size:12px">Açık görev yok.</div>`}
+    </div>
+    <div class="gtask-drawer-tip">💡 Bir görevi sürükleyip takvim gününe/saatine bırakarak zaman bloklayabilirsin.</div>
+  </aside>`;
+}
+
+async function gtaskQuickAdd(listId,slotKey){
+  const key=slotKey||listId;
+  const inp=$(`#gtQAdd_${key}`);
+  if(!inp||!inp.value.trim()) return;
+  const rawTitle=inp.value.trim();
+  if(/\s*(?:->|→)\s*/.test(rawTitle)){
+    const parts=rawTitle.split(/\s*(?:->|→)\s*/).map(s=>s.trim()).filter(Boolean);
+    if(parts.length>=2){
+      await gtaskCreateChainSteps(listId,parts);
+      inp.value='';
+      return;
+    }
+  }
+  const title=rawTitle;
+  const condIn=$(`#gtQCond_${listId}`);
+  const elseIn=$(`#gtQElse_${listId}`);
+  const condText=condIn?condIn.value.trim():'';
+  const elseText=elseIn?elseIn.value.trim():'';
+  const payload={
+    list_id:listId,
+    title,
+    condition_text:condText,
+    condition_type:condText?'manual':'',
+    fallback_mode:elseText?'spawn_task':'skip',
+    fallback_text:elseText
+  };
+  const created=await api('/api/tasks',payload);
+  if(created&&created.id){
+    GTASKS.tasks.push(created);
+    inp.value='';
+    if(condIn) condIn.value='';
+    if(elseIn) elseIn.value='';
+    renderCal($('#main'),false);
+    toast(`✓ Görev eklendi: "${title}"`);
+  }
+}
+
+async function gtaskToggleDone(id){
+  const t=GTASKS.tasks.find(x=>x.id===id);
+  if(!t) return;
+  const nextStatus=t.status==='open'?'done':'open';
+  const upd=await api(`/api/tasks/${id}`,{status:nextStatus},'PATCH');
+  if(upd){
+    Object.assign(t,upd);
+    if(nextStatus==='done') await loadTasksState(false); // unlock dependent tasks
+  }
+  renderCal($('#main'),false);
+}
+
+async function gtaskEvalCond(id,result){
+  const res=await api(`/api/tasks/${id}/condition`,{result});
+  if(res && res.task){
+    const idx=GTASKS.tasks.findIndex(x=>x.id===id);
+    if(idx>=0) GTASKS.tasks[idx]=res.task;
+    if(res.spawned_task){
+      GTASKS.tasks.push(res.spawned_task);
+      toast(`⊘ Adım es geçildi → B Planı açıldı: "${res.spawned_task.title}"`);
+    }else if(result==='failed'){
+      toast(`⊘ Koşul sağlanmadı → "${res.task.title}" es geçildi`);
+    }else if(result==='met'){
+      toast(`✓ Koşul sağlandı → "${res.task.title}" aktif!`);
+    }
+    renderCal($('#main'),false);
+  }
+}
+
+async function gtaskToggleStar(id){
+  const t=GTASKS.tasks.find(x=>x.id===id);
+  if(!t) return;
+  const upd=await api(`/api/tasks/${id}`,{starred:!t.starred},'PATCH');
+  if(upd) Object.assign(t,upd);
+  renderCal($('#main'),false);
+}
+
+async function gtaskAddSubtask(parentId,listId){
+  const title=prompt('Alt görev başlığı:');
+  if(!title||!title.trim()) return;
+  const created=await api('/api/tasks',{list_id:listId,parent_id:parentId,title:title.trim()});
+  if(created&&created.id){
+    GTASKS.tasks.push(created);
+    renderCal($('#main'),false);
+  }
+}
+
+async function gtaskDelete(id){
+  await api(`/api/tasks/${id}`,null,'DELETE').catch(()=>{});
+  GTASKS.tasks=GTASKS.tasks.filter(x=>x.id!==id&&x.parent_id!==id);
+  renderCal($('#main'),false);
+}
+
+function gtaskStartPomo(id){
+  const t=GTASKS.tasks.find(x=>x.id===id);
+  if(!t) return;
+  GCAL.pomo.taskTitle=t.title;
+  GCAL.pomo.customTitle=true;
+  if(!GCAL.pomo.running && typeof gcalPomoToggle==='function') gcalPomoToggle();
+  toast(`⏱ Pomodoro başlatıldı: "${t.title}"`);
+  renderCal($('#main'),false);
+}
+
+function gtaskDragStart(ev,id){
+  ev.dataTransfer.setData('text/agytask',String(id));
+  ev.dataTransfer.effectAllowed='move';
+}
+
+async function gtaskScheduleOnCal(taskId,isoDate,hhmm){
+  const t=GTASKS.tasks.find(x=>x.id===taskId);
+  if(!t) return;
+  const upd=await api(`/api/tasks/${taskId}`,{due_date:isoDate,due_time:hhmm||''},'PATCH');
+  if(upd) Object.assign(t,upd);
+  renderCal($('#main'),false);
+  toast(`📅 "${t.title}" → ${isoDate}${hhmm?' '+hhmm:''} olarak takvime bloklandı`);
+}
+
+function openTaskModal(taskId=null,defaultListId=null){
+  const bg=$('#gcalModalBg'), box=$('#gcalModal');
+  if(!bg||!box) return;
+  const t=taskId?GTASKS.tasks.find(x=>x.id===taskId):null;
+  GTASKS.editingId=t?t.id:null;
+  const listId=t?t.list_id:(defaultListId||(GTASKS.filter.startsWith('list:')?Number(GTASKS.filter.slice(5)):(GTASKS.lists[0]?.id||1)));
+  const otherTasks=GTASKS.tasks.filter(x=>x.id!==(t?.id)&&!x.parent_id&&x.status==='open');
+
+  box.innerHTML=`
+    <div class="gm-hd">
+      <span style="font:700 13.5px var(--sans);color:var(--txt)">${t?'✎ Görevi Düzenle':'＋ Yeni Görev'}</span>
+      <button class="gtask-ic" onclick="closeCalModal()">✕</button>
+    </div>
+    <div style="padding:12px 20px;display:flex;flex-direction:column;gap:10px;max-height:72vh;overflow-y:auto">
+      <input id="gtmTitle" class="gmodal-in" style="font-size:15px;font-weight:600;padding:8px 11px" placeholder="Görev başlığı" value="${gtEscAttr(t?.title||'')}">
+      <textarea id="gtmNotes" class="gmodal-in" rows="2" placeholder="Detay / not (opsiyonel)">${escHtml(t?.notes||'')}</textarea>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <label style="font:11.5px var(--sans);color:var(--mut)">Liste
+          <select id="gtmList" class="gmodal-in" style="margin-top:3px">
+            ${GTASKS.lists.map(l=>`<option value="${l.id}" ${l.id===listId?'selected':''}>${escHtml(l.icon||'☐')} ${escHtml(l.title)}</option>`).join('')}
+          </select>
+        </label>
+        <label style="font:11.5px var(--sans);color:var(--mut)">Kaynak / Proje Notu
+          <input id="gtmSrc" class="gmodal-in" style="margin-top:3px" placeholder="ör. TermalHDR / dosya yolu" value="${gtEscAttr(t?.source_ref||'')}">
+        </label>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
+        <label style="font:11.5px var(--sans);color:var(--mut)">Tarih (Boş = Takvimsiz)
+          <input id="gtmDue" type="date" class="gmodal-in" style="margin-top:3px" value="${gtEscAttr(t?.due_date||'')}">
+        </label>
+        <label style="font:11.5px var(--sans);color:var(--mut)">Saat (Opsiyonel)
+          <input id="gtmTime" type="time" class="gmodal-in" style="margin-top:3px" value="${gtEscAttr(t?.due_time||'')}">
+        </label>
+        <label style="font:11.5px var(--sans);color:var(--mut)">Son Teslim (Deadline)
+          <input id="gtmDeadline" type="date" class="gmodal-in" style="margin-top:3px" value="${gtEscAttr(t?.deadline||'')}">
+        </label>
+      </div>
+
+      <div style="padding:10px 12px;border-radius:12px;border:1px dashed color-mix(in srgb,var(--cu) 55%,var(--line));background:color-mix(in srgb,var(--cu) 6%,var(--bg));display:flex;flex-direction:column;gap:8px">
+        <div style="font:700 12px var(--sans);color:var(--cu)">⚡ Koşullu Görev (IF / ELSE — Opsiyonel)</div>
+        <input id="gtmCond" class="gmodal-in" placeholder="EĞER koşulu: ör. Colab A100 limiti varsa" value="${gtEscAttr(t?.condition_text||'')}">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <label style="font:11px var(--sans);color:var(--mut)">Önkoşul Görev (Opsiyonel)
+            <select id="gtmDep" class="gmodal-in" style="margin-top:3px">
+              <option value="">— Yok —</option>
+              ${otherTasks.map(o=>`<option value="${o.id}" ${t?.depends_on_id===o.id?'selected':''}>${escHtml(o.title)}</option>`).join('')}
+            </select>
+          </label>
+          <label style="font:11px var(--sans);color:var(--mut)">Koşul Sağlanmazsa (YOKSA)
+            <select id="gtmFbMode" class="gmodal-in" style="margin-top:3px">
+              <option value="skip" ${(t?.fallback_mode||'skip')==='skip'?'selected':''}>⊘ Adımı es geç</option>
+              <option value="spawn_task" ${t?.fallback_mode==='spawn_task'?'selected':''}>↳ B Planı görevini otomatik aç</option>
+            </select>
+          </label>
+        </div>
+        <input id="gtmFbText" class="gmodal-in" placeholder="B Planı açıklaması veya otomatik açılacak görev başlığı" value="${gtEscAttr(t?.fallback_text||'')}">
+      </div>
+    </div>
+    <div class="gm-foot">
+      ${t?`<button class="gm-more-btn" style="color:#ff6b6b" onclick="gtaskDelete(${t.id});closeCalModal()">🗑 Sil</button>`:'<span></span>'}
+      <div style="display:flex;gap:8px">
+        <button class="gm-more-btn" onclick="closeCalModal()">İptal</button>
+        <button class="gm-save-btn" onclick="saveTaskModal()">Kaydet</button>
+      </div>
+    </div>`;
+  bg.classList.add('show');
+  setTimeout(()=>$('#gtmTitle')?.focus(),30);
+}
+
+async function saveTaskModal(){
+  const title=($('#gtmTitle')?.value||'').trim();
+  if(!title){ toast('Görev başlığı boş olamaz'); return; }
+  const condText=($('#gtmCond')?.value||'').trim();
+  const depVal=Number($('#gtmDep')?.value||0)||null;
+  const payload={
+    list_id:Number($('#gtmList')?.value||1),
+    title,
+    notes:$('#gtmNotes')?.value||'',
+    due_date:$('#gtmDue')?.value||'',
+    due_time:$('#gtmTime')?.value||'',
+    deadline:$('#gtmDeadline')?.value||'',
+    source_ref:$('#gtmSrc')?.value||'',
+    condition_text:condText,
+    condition_type:depVal?'after_task':(condText?'manual':''),
+    depends_on_id:depVal,
+    fallback_mode:$('#gtmFbMode')?.value||'skip',
+    fallback_text:($('#gtmFbText')?.value||'').trim()
+  };
+  if(GTASKS.editingId){
+    const upd=await api(`/api/tasks/${GTASKS.editingId}`,payload,'PATCH');
+    if(upd){
+      const idx=GTASKS.tasks.findIndex(x=>x.id===GTASKS.editingId);
+      if(idx>=0) GTASKS.tasks[idx]=upd;
+    }
+    toast(`✓ Görev güncellendi: "${title}"`);
+  }else{
+    const created=await api('/api/tasks',payload);
+    if(created&&created.id) GTASKS.tasks.push(created);
+    toast(`✓ Görev eklendi: "${title}"`);
+  }
+  closeCalModal();
+  renderCal($('#main'),false);
+}
+
+function gtaskParseStepToken(raw){
+  let txt=String(raw||'').trim();
+  let cond='', fb='';
+  const cm=txt.match(/\?\[([^\]]+)\]/);
+  if(cm){ cond=cm[1].trim(); txt=txt.replace(cm[0],''); }
+  const fm=txt.match(/yoksa\[([^\]]+)\]/i);
+  if(fm){ fb=fm[1].trim(); txt=txt.replace(fm[0],''); }
+  return {title:txt.replace(/\s+/g,' ').trim(),cond,fb};
+}
+
+async function gtaskCreateChainSteps(listId,rawSteps){
+  let prevId=null;
+  let count=0;
+  for(const raw of rawSteps){
+    const st=typeof raw==='string'?gtaskParseStepToken(raw):raw;
+    if(!st||!st.title) continue;
+    const fbIsSkip=!st.fb || /^(es\s*geç|atla|skip)$/i.test(st.fb);
+    const created=await api('/api/tasks',{
+      list_id:listId,
+      title:st.title,
+      depends_on_id:prevId,
+      condition_text:st.cond||'',
+      condition_type:st.cond?'manual':(prevId?'after_task':''),
+      fallback_mode:fbIsSkip?'skip':'spawn_task',
+      fallback_text:fbIsSkip?'':st.fb
+    });
+    if(created&&created.id){
+      GTASKS.tasks.push(created);
+      prevId=created.id;
+      count++;
+    }
+  }
+  if(count){
+    renderCal($('#main'),false);
+    toast(`⛓ ${count} adımlı görev zinciri oluşturuldu!`);
+  }
+}
+
+async function gtaskAppendChainStep(prevTaskId,listId){
+  const raw=prompt('Zincire eklenecek sonraki adım (isteğe bağlı ?[koşul] yazabilirsin):');
+  if(!raw||!raw.trim()) return;
+  const st=gtaskParseStepToken(raw);
+  if(!st.title) return;
+  const fbIsSkip=!st.fb || /^(es\s*geç|atla|skip)$/i.test(st.fb);
+  const created=await api('/api/tasks',{
+    list_id:listId,
+    title:st.title,
+    depends_on_id:prevTaskId,
+    condition_text:st.cond||'',
+    condition_type:st.cond?'manual':'after_task',
+    fallback_mode:fbIsSkip?'skip':'spawn_task',
+    fallback_text:fbIsSkip?'':st.fb
+  });
+  if(created&&created.id){
+    GTASKS.tasks.push(created);
+    renderCal($('#main'),false);
+    toast(`⛓ Zincire yeni adım eklendi: "${st.title}"`);
+  }
+}
+
+function openChainModal(defaultListId=null){
+  const bg=$('#gcalModalBg'), box=$('#gcalModal');
+  if(!bg||!box) return;
+  const listId=defaultListId||(GTASKS.filter.startsWith('list:')?Number(GTASKS.filter.slice(5)):(GTASKS.lists[0]?.id||1));
+  box.innerHTML=`
+    <div class="gm-hd">
+      <span style="font:700 13.5px var(--sans);color:var(--txt)">⛓ Yeni Görev Zinciri (① → ② → ③)</span>
+      <button class="gtask-ic" onclick="closeCalModal()">✕</button>
+    </div>
+    <div style="padding:12px 20px;display:flex;flex-direction:column;gap:10px">
+      <label style="font:11.5px var(--sans);color:var(--mut)">Liste
+        <select id="gtcList" class="gmodal-in" style="margin-top:3px">
+          ${GTASKS.lists.map(l=>`<option value="${l.id}" ${l.id===listId?'selected':''}>${escHtml(l.icon||'☐')} ${escHtml(l.title)}</option>`).join('')}
+        </select>
+      </label>
+      <label style="font:11.5px var(--sans);color:var(--mut)">Adımlar (Her satıra 1 adım · Koşul için <code>?[koşul]</code> ekleyebilirsin)
+        <textarea id="gtcSteps" class="gmodal-in" rows="5" style="margin-top:4px;font-family:var(--sans);line-height:1.5" placeholder="1. Checkpointleri kıyasla&#10;2. Son model eğitimini yap ?[Colab A100 limiti varsa]&#10;3. Final PSNR/SSIM tablosunu çıkar"></textarea>
+      </label>
+      <div style="font:11px var(--sans);color:var(--mut)">💡 Bir adım bitince (veya koşullu adım es geçilince) sonraki adım otomatik aktif olur.</div>
+    </div>
+    <div class="gm-foot">
+      <span></span>
+      <div style="display:flex;gap:8px">
+        <button class="gm-more-btn" onclick="closeCalModal()">İptal</button>
+        <button class="gm-save-btn" onclick="saveChainModal()">Zinciri Oluştur</button>
+      </div>
+    </div>`;
+  bg.classList.add('show');
+  setTimeout(()=>$('#gtcSteps')?.focus(),30);
+}
+
+async function saveChainModal(){
+  const listId=Number($('#gtcList')?.value||1);
+  const raw=($('#gtcSteps')?.value||'').split(/\r?\n/).map(s=>s.replace(/^\s*\d+[\.\)\-]\s*/,'').trim()).filter(Boolean);
+  if(raw.length<2){ toast('En az 2 adım yazmalısın'); return; }
+  closeCalModal();
+  await gtaskCreateChainSteps(listId,raw);
+}
+
+function gtaskParseSmartInput(raw){
+  if(!raw||!raw.trim()) return null;
+  const s=raw.trim();
+  const hasChain=/\s*(?:->|→)\s*/.test(s);
+  const hasCond=/\?\[[^\]]+\]/.test(s);
+  const hasTag=/#(görev|gorev|task)\b/i.test(s);
+  const hasExplicitDate=/\b(bugün|yarın|pazartesi|salı|çarşamba|perşembe|cuma|cumartesi|pazar|\d{1,2}\.\d{1,2}|\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2})\b/i.test(s);
+  if(!hasChain && !hasCond && !(hasTag && !hasExplicitDate)) return null;
+  let txt=s;
+  let listName='Görevlerim', starred=false;
+  const lm=txt.match(/@([\wÇĞİÖŞÜçğıöşü\-]+)/);
+  if(lm){ listName=lm[1].trim(); txt=txt.replace(lm[0],''); }
+  if(/\*|★/.test(txt)){ starred=true; txt=txt.replace(/\*|★/g,''); }
+  txt=txt.replace(/#(görev|gorev|task)\b/ig,'').trim();
+  if(hasChain){
+    const steps=txt.split(/\s*(?:->|→)\s*/).map(gtaskParseStepToken).filter(x=>x.title);
+    if(steps.length>=2) return {steps,listName,starred};
+  }
+  const single=gtaskParseStepToken(txt);
+  if(!single.title) return null;
+  return {title:single.title,cond:single.cond,fb:single.fb,listName,starred};
+}
+
+async function gtaskCreateFromSmart(tp){
+  let list=GTASKS.lists.find(l=>l.title.toLowerCase()===tp.listName.toLowerCase());
+  if(!list){
+    list=await api('/api/task-lists',{title:tp.listName,icon:'☐'});
+    if(list&&list.id) GTASKS.lists.push(list);
+  }
+  if(tp.steps && tp.steps.length>=2){
+    await gtaskCreateChainSteps(list?.id||1,tp.steps);
+    return;
+  }
+  const fbIsSkip=!tp.fb || /^(es\s*geç|atla|skip)$/i.test(tp.fb);
+  const created=await api('/api/tasks',{
+    list_id:list?.id||1,
+    title:tp.title,
+    starred:tp.starred,
+    condition_text:tp.cond,
+    condition_type:tp.cond?'manual':'',
+    fallback_mode:fbIsSkip?'skip':'spawn_task',
+    fallback_text:fbIsSkip?'':tp.fb
+  });
+  if(created&&created.id) GTASKS.tasks.push(created);
+  renderCal($('#main'),false);
+  toast(`✓ AgyTasks (${tp.listName}): "${tp.title}"`);
 }
 
 const GCAL_POMO_KEY='agydesk_pomo_state';
@@ -16267,8 +18071,10 @@ function getScopedStudioNotes(){
   const k=currentKasa||'all';
   return studioNotes.filter(n=>(n.kasa||'all')===k);
 }
-function studioAdd(title,md,html,kasaKey=currentKasa){
-  studioNotes.unshift({id:'sn'+Date.now(),kasa:(kasaKey||'all'),t:title,md:md||'',h:html||mdToHtml(md||''),ts:Date.now()});
+function studioAdd(title,md,html,kasaKey=currentKasa,meta=null){
+  const item={id:'sn'+Date.now(),kasa:(kasaKey||'all'),t:title,md:md||'',h:html||mdToHtml(md||''),ts:Date.now()};
+  if(meta&&typeof meta==='object') Object.assign(item,meta);
+  studioNotes.unshift(item);
   saveStudio(); renderStudio();
 }
 function studioSaveMsg(i){
@@ -16278,7 +18084,7 @@ function studioSaveMsg(i){
   studioAdd(txt.slice(0,48)||'Not',txt,d.innerHTML,currentKasa);
   toast('📌 Studio notlarına kaydedildi');
 }
-function studioDel(id){ studioNotes=studioNotes.filter(n=>n.id!==id); saveStudio(); renderStudio(); }
+function studioDel(id){ studioNotes=studioNotes.filter(n=>n.id!==id); saveStudio(); renderStudio(); if(typeof syncChatMsgPinSaveBtns==='function') syncChatMsgPinSaveBtns(); }
 function studioCopy(id){ const n=studioNotes.find(x=>x.id===id); if(n&&navigator.clipboard) navigator.clipboard.writeText(n.md||n.t); }
 function studioToggle(id){ studioOpenId=(studioOpenId===id)?null:id; renderStudio(); }
 function renderStudio(){
@@ -16319,9 +18125,11 @@ function aiSavedPurgeSession(sessId){
   }
   return removed;
 }
-function aiSavedAdd(title,md,html,sessId='',sessTitle=''){
+function aiSavedAdd(title,md,html,sessId='',sessTitle='',meta=null){
   const id='sv'+Date.now();
-  aiSavedNotes.unshift({id,t:title||'Kayıt',md:md||'',h:html||mdToHtml(md||''),sessId:sessId||'',sessTitle:sessTitle||'',ts:Date.now()});
+  const item={id,t:title||'Kayıt',md:md||'',h:html||mdToHtml(md||''),sessId:sessId||'',sessTitle:sessTitle||'',ts:Date.now()};
+  if(meta&&typeof meta==='object') Object.assign(item,meta);
+  aiSavedNotes.unshift(item);
   aiSavedOpenId=id;
   saveAiSaved(); renderAiSaved();
 }
@@ -16329,6 +18137,7 @@ function aiSavedDel(id){
   aiSavedNotes=aiSavedNotes.filter(n=>n.id!==id);
   if(aiSavedOpenId===id) aiSavedOpenId=null;
   saveAiSaved(); renderAiSaved();
+  if(typeof syncChatMsgPinSaveBtns==='function') syncChatMsgPinSaveBtns();
 }
 function aiSavedCopy(id){
   const n=aiSavedNotes.find(x=>x.id===id);
@@ -16631,6 +18440,34 @@ function togglePane(side){
     requestAnimationFrame(()=>{ const inp=$('#chatIn'); if(inp&&$('#rb-ai.on')) inp.focus({preventScroll:true}); });
   }
 }
+function toggleBothPanes(){
+  if(typeof lockResizeAnchor==='function') lockResizeAnchor();
+  if(app.classList.contains('zen')){
+    app.classList.remove('zen','pdf-zen');
+    const zb=$('#zenBtn'); if(zb) zb.classList.remove('on');
+  }
+  const anyOpen=!app.classList.contains('no-left')||!app.classList.contains('no-right');
+  const nextClosed=anyOpen;
+  if(nextClosed&&isRightViewerShown()) closeRightViewer();
+  app.classList.toggle('no-left',nextClosed);
+  app.classList.toggle('no-right',nextClosed);
+  if(curMode==='write'){ writeNoLeft=nextClosed; writeNoRight=nextClosed; }
+  if(curMode==='study'){ studyNoLeft=nextClosed; studyNoRight=nextClosed; }
+  if(curMode==='ai'){
+    cancelAiLeftPeek();
+    aiNoLeft=nextClosed;
+    aiNoRight=nextClosed;
+    try{ localStorage.setItem('agydesk_ai_no_left',aiNoLeft?'1':'0'); }catch(_){}
+  }
+  applyPaneWidths();
+  syncPaneBtns();
+  syncPdfFocusMode();
+  saveSessionTabs();
+  if(!nextClosed&&curMode==='ai'){
+    const onTab=$('.rt.on');
+    if(!onTab||onTab.style.display==='none'||$('#rb-ai.on')) rtab('saved');
+  }
+}
 function toggleAllTreeFolders(){
   const folders=[];
   const walk=arr=>arr.forEach(x=>{
@@ -16673,17 +18510,24 @@ function leftHeaderAct(){
 function selectRightTab(t,opts={}){
   if(!t||!t.dataset||!t.dataset.rt) return;
   $('#rtabsBar').style.display='';
+  const targetRt=t.dataset.rt;
+  if(targetRt==='viewer'&&viewerPrev){
+    showRightViewerPane();
+    if(!opts.silent) saveSessionTabs();
+    return;
+  }
   if(viewerPrev&&!opts.preserveViewer){
-    if(getPaneModeKey(curMode)===viewerPrev.mode){
-      if(isRightViewerShown()) viewerPrev.viewerPct=rightPct;
-      viewerPrev.parked=true;
-    }
+    if(isRightViewerShown()) setViewerRightPct(rightPct);
+    viewerPrev.parked=true;
+    syncPanePctsFromMode(curMode);
+    applyPaneWidths();
   }
   $$('.rt[data-rt]').forEach(x=>x.classList.toggle('on',x===t));
-  $$('.rbody').forEach(b=>b.classList.toggle('on',b.id==='rb-'+t.dataset.rt));
-  if(t.dataset.rt==='props') updateRightProps();
-  if(t.dataset.rt==='studio') runMermaid('#rb-studio .mermaid');
-  if(t.dataset.rt==='saved') renderAiSaved();
+  $$('.rbody').forEach(b=>b.classList.toggle('on',b.id==='rb-'+targetRt));
+  if(targetRt==='props') updateRightProps();
+  if(targetRt==='studio') runMermaid('#rb-studio .mermaid');
+  if(targetRt==='saved') renderAiSaved();
+  if(targetRt==='code'&&typeof renderCodeIdePane==='function') renderCodeIdePane();
   syncRightViewerControls();
   if(!opts.silent) saveSessionTabs();
 }
@@ -17164,6 +19008,9 @@ document.addEventListener('keydown',e=>{
   if((lk==='t'||e.code==='KeyT')&&e.shiftKey){e.preventDefault();reopenLastClosedTab();return;}
   if(!e.ctrlKey)return;
   if((e.key==='s'||e.key==='S')&&String(active).startsWith('note:')){e.preventDefault();flushNotionSave(active,true);return;}
+  if((e.key==='d'||e.key==='D'||e.code==='KeyD')&&!e.shiftKey){e.preventDefault();toggleBothPanes();return;}
+  if((e.key==='q'||e.key==='Q'||e.code==='KeyQ')&&!e.shiftKey){e.preventDefault();togglePane('left');return;}
+  if((e.key==='e'||e.key==='E'||e.code==='KeyE')&&!e.shiftKey){e.preventDefault();togglePane('right');return;}
   if(e.target.isContentEditable&&!notionState.locked&&e.target.closest&&e.target.closest('#mdView')){
     const lk=e.key.toLowerCase();
     if(lk==='b'&&!e.shiftKey){e.preventDefault();notionFormat('bold');return;}
@@ -18889,6 +20736,11 @@ function renderSettingsPop(){
     })():''}
     <div class="tpop-sec" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--line)">Medya (AgyPlay)</div>
     <div class="frow" style="margin-top:4px"><span>Medya yokken gizle</span><button type="button" class="fsw ${mediaHideIdle?'on':''}" onclick="toggleMediaHideIdle()" title="Aktif medya yokken sol raydaki AgyPlay düğmesini gizle"></button></div>
+    <div class="tpop-sec" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--line)">Bildirimler (AgyCal Overlay)</div>
+    <div class="bat-seg" style="margin-top:4px">
+      <button type="button" class="${(localStorage.getItem('agydesk_notify_pos')||'bottom-right')==='top-right'?'active':''}" onclick="localStorage.setItem('agydesk_notify_pos','top-right');fetch('/api/ui_state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agydesk_notify_pos:'top-right'})}).catch(()=>{});renderSettingsPop();toast('Bildirim konumu: Sağ Üst')">Sağ Üst</button>
+      <button type="button" class="${(localStorage.getItem('agydesk_notify_pos')||'bottom-right')!=='top-right'?'active':''}" onclick="localStorage.setItem('agydesk_notify_pos','bottom-right');fetch('/api/ui_state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agydesk_notify_pos:'bottom-right'})}).catch(()=>{});renderSettingsPop();toast('Bildirim konumu: Sağ Alt')">Sağ Alt</button>
+    </div>
     <div class="tpop-sec" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--line)">Masaüstü Yardımcısı (AgyPet)</div>
     <div class="frow" style="margin-top:4px"><span>AgyPet'i göster</span><button type="button" class="fsw ${petEnabled?'on':''}" id="spopPetSw" onclick="toggleAgyPet()" title="Masaüstü robotunu aç veya gizle"></button></div>
     <div class="frow" style="margin-top:4px"><span>Sesli konuşma</span><button type="button" class="fsw ${petSoundEnabled?'on':''}" onclick="togglePetSound()" title="Açılış ve repliklerde seçili karakter sesiyle konuş"></button></div>
@@ -20549,7 +22401,13 @@ async function hydrateUiState(){
     }
     petEnabled = srv.pet_enabled !== '0';
     if (typeof srv.pet_sound === 'boolean') petSoundEnabled = srv.pet_sound;
-    if (typeof srv.pet_volume === 'number' && Number.isFinite(srv.pet_volume)) petVolume = Math.max(0, Math.min(1, srv.pet_volume));
+    else if (srv.pet_sound === 'true' || srv.pet_sound === 'false') petSoundEnabled = srv.pet_sound === 'true';
+    if (typeof srv.pet_volume === 'number' && Number.isFinite(srv.pet_volume)) {
+      petVolume = Math.max(0, Math.min(1, srv.pet_volume));
+    } else if (typeof srv.pet_volume === 'string' && srv.pet_volume.trim() !== '') {
+      const pv = Number(srv.pet_volume);
+      if (Number.isFinite(pv)) petVolume = Math.max(0, Math.min(1, pv));
+    }
     if (typeof srv.pet_voice === 'string' && PET_VOICE_PRESETS.some(v => v.id === srv.pet_voice)) petVoice = srv.pet_voice;
     if (typeof srv.pet_quip_freq === 'string' && ['frequent', 'normal', 'off'].includes(srv.pet_quip_freq)) petQuipFreq = srv.pet_quip_freq;
     if (srv.pet_taste && typeof srv.pet_taste === 'object') {
@@ -20592,6 +22450,10 @@ async function hydrateUiState(){
         const saved=JSON.parse(srv.agydesk_rail);
         if(Array.isArray(saved)) applyRailOrder(saved);
       }catch(e){}
+    }
+    if(typeof srv.agydesk_weekly_schedule==='string'){
+      loadWeeklySchedule(srv.agydesk_weekly_schedule);
+      if(active==='cal'){ const m=$('#main'); if(m) renderCal(m,false); }
     }
     if(typeof srv[AI_META_KEY]==='string'){
       try{
@@ -20804,6 +22666,12 @@ function initNoteContextMenu(){
     if(imgEl&&imgEl.src){
       addSep();
       addItem({label:'🖼 Büyük Önizle',accent:true,fn:()=>openChatImageLightbox(imgEl)});
+      if(!window.__IS_MD_READER&&typeof openRightViewer==='function'&&!imgEl.closest('#rb-viewer')){
+        const imgSrc=imgEl.currentSrc||imgEl.src;
+        const imgTarget=imgEl.dataset.rel||imgEl.dataset.target||imgSrc;
+        const imgTitle=imgEl.dataset.name||imgEl.alt||(typeof chatImgBaseName==='function'?chatImgBaseName(imgTarget):'')||'Görsel';
+        addItem({label:'◫ Sağ Panele At',fn:()=>openRightViewer(imgTarget,imgTitle,{forceImage:true,imgSrc})});
+      }
       addItem({label:'↗ Yeni Pencerede Aç',fn:()=>window.open(imgEl.src,'_blank','noopener')});
       addItem({label:'🔗 Görsel Adresini Kopyala',fn:()=>{ copyTxt(imgEl.src); toast('✓ Görsel adresi kopyalandı'); }});
     }
@@ -22177,4 +24045,1694 @@ async function renderMemGraphTab(body){
     _memGraphRaf=requestAnimationFrame(tick);
   };
   _memGraphRaf=requestAnimationFrame(tick);
+}
+
+/* ---------- Sağ Panel Mini-IDE & Kod Çalıştırıcı ---------- */
+const _codeIde={
+  lang:'python',
+  code:'# Kodu buraya yaz veya AI kod bloğunda "▶ Çalıştır" / "◫ IDE" butonuna tıkla\nprint("Merhaba AgyDesk IDE!")\n',
+  running:false,
+  runId:'',
+  status:'idle',
+  statusText:'Hazır',
+  stdout:'',
+  stderr:'',
+  images:[],
+  files:[],
+  cwd:'',
+  htmlPreview:'',
+  termOpen:(()=>{ try{ return localStorage.getItem('agydesk_ide_term_open')!=='0'; }catch(_){ return true; } })(),
+  termPct:(()=>{ try{ const v=parseFloat(localStorage.getItem('agydesk_ide_term_pct')); return Number.isFinite(v)?Math.max(15,Math.min(82,v)):42; }catch(_){ return 42; } })(),
+  liveFollow:true,
+  liveFile:'',
+  liveSession:'',
+  userDirty:false,
+  shellMode:false,
+  shells:{
+    powershell:{cwd:'',log:[],hist:[],histIdx:-1,banner:'Windows PowerShell — AgyDesk Kabuğu\nKomut yazıp Enter\'a bas (cls temizler, ↑/↓ geçmiş).'},
+    cmd:{cwd:'',log:[],hist:[],histIdx:-1,banner:'Microsoft Windows [AgyDesk Komut İstemi]\nKomut yazıp Enter\'a bas (cls temizler, ↑/↓ geçmiş).'},
+    bash:{cwd:'',log:[],hist:[],histIdx:-1,banner:'GNU Bash — AgyDesk Kabuğu\nKomut yazıp Enter\'a bas (clear temizler, ↑/↓ geçmiş).'}
+  },
+  mounted:false
+};
+function isIdeShellLang(lang){ return lang==='powershell'||lang==='cmd'||lang==='bash'; }
+function formatShellPrompt(lang,cwd){
+  const raw=(cwd||getIdeActiveCwd()||'C:/Users/cavit').replace(/\//g,'\\');
+  if(lang==='powershell') return `PS ${raw}>`;
+  if(lang==='cmd') return `${raw}>`;
+  const unix=raw.replace(/\\/g,'/').replace(/^C:\/Users\/[^/]+/i,'~');
+  return `agydesk:${unix}$`;
+}
+function syncCodeIdeHighlight(){
+  const ta=$('#ideCode'), hi=$('#ideHi'), g=$('#ideGutter'), al=$('#ideActiveLine'), ft=$('#ideFoot');
+  if(!ta) return;
+  const val=ta.value||'';
+  if(hi){
+    const esc=val.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    hi.innerHTML=hlCode(esc,_codeIde.lang)+(val.endsWith('\n')?' ':'');
+    hi.scrollTop=ta.scrollTop;
+    hi.scrollLeft=ta.scrollLeft;
+  }
+  const lines=Math.max(1,(val.match(/\n/g)||[]).length+1);
+  if(g){
+    let out='';
+    for(let i=1;i<=lines;i++) out+=i+'\n';
+    g.textContent=out;
+    g.scrollTop=ta.scrollTop;
+  }
+  const pos=ta.selectionStart||0;
+  const before=val.slice(0,pos);
+  const ln=(before.match(/\n/g)||[]).length+1;
+  const col=pos-(before.lastIndexOf('\n')+1)+1;
+  if(al){
+    const lh=19.375;
+    al.style.top=(10+(ln-1)*lh-ta.scrollTop)+'px';
+  }
+  if(ft){
+    const langLabel=LANG_NAMES[_codeIde.lang]||_codeIde.lang.toUpperCase();
+    const fnBadge=_codeIde.liveFile?`<span style="color:var(--cu);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:45%" title="${escAttr(_codeIde.liveFile)}">📄 ${escHtml(_codeIde.liveFile.split('/').pop())}</span>`:'';
+    ft.innerHTML=`<span>Ln ${ln}, Col ${col}</span><span>${lines} satır</span>${fnBadge}<span style="margin-left:auto">${escHtml(langLabel)} · UTF-8</span>`;
+  }
+}
+function syncCodeIdeTermLayout(){
+  const root=$('#rb-code .code-ide');
+  const outWrap=$('#ideOutWrap');
+  const tBtn=$('#ideTermBtn');
+  const mBtn=$('#ideModeBtn');
+  const runBtn=$('#ideRunBtn');
+  const edWrap=$('#ideEditorWrap');
+  const shWrap=$('#ideShellWrap');
+  const res=$('#ideResizer');
+  const foot=$('#ideFoot');
+  const inShell=_codeIde.shellMode&&isIdeShellLang(_codeIde.lang);
+  if(root) root.classList.toggle('term-closed',!_codeIde.termOpen||inShell);
+  if(edWrap) edWrap.style.display=inShell?'none':'flex';
+  if(foot) foot.style.display=inShell?'none':'flex';
+  if(shWrap) shWrap.style.display=inShell?'flex':'none';
+  if(res) res.style.display=(inShell||!_codeIde.termOpen)?'none':'';
+  if(outWrap){
+    outWrap.style.display=(inShell||!_codeIde.termOpen)?'none':'flex';
+    outWrap.style.height=_codeIde.termPct+'%';
+  }
+  if(tBtn){
+    tBtn.style.display=inShell?'none':'';
+    tBtn.classList.toggle('on',_codeIde.termOpen);
+    tBtn.title=_codeIde.termOpen?'Terminali gizle':'Terminali aç';
+  }
+  if(runBtn){
+    runBtn.style.display=inShell?(_codeIde.running?'':'none'):'';
+  }
+  if(mBtn){
+    const canShell=isIdeShellLang(_codeIde.lang);
+    mBtn.style.display=canShell?'':'none';
+    mBtn.textContent=inShell?'✎ Betik Editörü':'>_ Kabuk';
+    mBtn.title=inShell?'Çok satırlı betik editörüne geç':'Etkileşimli kabuk (terminal) moduna geç';
+  }
+  if(inShell) renderCodeIdeShell();
+}
+function toggleCodeIdeShellMode(){
+  if(!isIdeShellLang(_codeIde.lang)) return;
+  _codeIde.shellMode=!_codeIde.shellMode;
+  syncCodeIdeTermLayout();
+  if(_codeIde.shellMode) setTimeout(()=>$('#ideShellIn')?.focus(),30);
+}
+function toggleCodeIdeTerm(forceOpen){
+  _codeIde.termOpen=(typeof forceOpen==='boolean')?forceOpen:!_codeIde.termOpen;
+  try{ localStorage.setItem('agydesk_ide_term_open',_codeIde.termOpen?'1':'0'); }catch(_){}
+  syncCodeIdeTermLayout();
+}
+function updateCodeIdeGutter(){ syncCodeIdeHighlight(); }
+function renderCodeIdeShell(){
+  const wrap=$('#ideShellWrap'), logEl=$('#ideShellLog'), histEl=$('#ideShellHist'), prEl=$('#ideShellPrompt'), inEl=$('#ideShellIn'), inRow=$('#ideShellInRow');
+  if(!wrap||!histEl) return;
+  const lang=_codeIde.lang;
+  const sh=_codeIde.shells[lang]||_codeIde.shells.powershell;
+  wrap.className='code-ide-shell '+(lang==='powershell'?'sh-ps':(lang==='cmd'?'sh-cmd':'sh-bash'));
+  let html=`<div class="code-ide-shell-banner">${escHtml(sh.banner)}</div>`;
+  for(const ent of sh.log){
+    html+=`<div class="code-ide-shell-entry"><div class="code-ide-shell-cmd"><span class="code-ide-shell-prompt">${escHtml(ent.prompt)}</span> ${escHtml(ent.cmd)}</div>`;
+    if(ent.out) html+=`<pre class="code-ide-shell-out">${escHtml(ent.out)}</pre>`;
+    if(ent.err) html+=`<pre class="code-ide-shell-err">${escHtml(ent.err)}</pre>`;
+    if(ent.pending) html+=`<div class="code-ide-shell-out" style="opacity:.6">⏳ çalışıyor… (durdurmak için ■ Durdur)</div>`;
+    html+=`</div>`;
+  }
+  histEl.innerHTML=html;
+  if(inRow) inRow.style.display=_codeIde.running?'none':'flex';
+  if(prEl) prEl.textContent=formatShellPrompt(lang,sh.cwd);
+  if(inEl){
+    inEl.disabled=_codeIde.running;
+    inEl.placeholder='';
+  }
+  if(logEl) logEl.scrollTop=logEl.scrollHeight;
+}
+async function submitCodeIdeShell(cmdRaw){
+  const cmd=String(cmdRaw||'').trim();
+  const lang=_codeIde.lang;
+  const sh=_codeIde.shells[lang];
+  if(!sh||!cmd) return;
+  if(/^(cls|clear)$/i.test(cmd)){
+    sh.log=[];
+    renderCodeIdeShell();
+    return;
+  }
+  if(!sh.hist.length||sh.hist[sh.hist.length-1]!==cmd) sh.hist.push(cmd);
+  if(sh.hist.length>80) sh.hist.shift();
+  sh.histIdx=sh.hist.length;
+  const prompt=formatShellPrompt(lang,sh.cwd);
+  if(/^(agy|claude|python|python3|node|powershell|pwsh|cmd|bash|vim|nano|htop|top)$/i.test(cmd)){
+    sh.log.push({
+      prompt,
+      cmd,
+      out:'',
+      err:`⚠ "${cmd}" etkileşimli (TTY/klavye bekleyen) bir programdır; bu kabuk tek-seferlik komut çıktısı çalıştırır.\nÖrnek: "${cmd} --help" veya "${cmd} --version" yazabilirsin (tam etkileşimli TUI için ConPTY gerekir).`,
+      pending:false
+    });
+    renderCodeIdeShell();
+    setTimeout(()=>$('#ideShellIn')?.focus(),20);
+    return;
+  }
+  const entry={prompt,cmd,out:'',err:'',pending:true};
+  sh.log.push(entry);
+  if(sh.log.length>100) sh.log.shift();
+  const runId='sh_'+Date.now()+'_'+Math.random().toString(36).slice(2,6);
+  _codeIde.running=true;
+  _codeIde.runId=runId;
+  syncCodeIdeTermLayout();
+  renderCodeIdeOutput();
+  renderCodeIdeShell();
+  let wrapped=cmd;
+  if(lang==='powershell'){
+    wrapped=`${cmd}\nWrite-Output ("__AGY_CWD__=" + (Get-Location).Path)`;
+  }else if(lang==='cmd'){
+    wrapped=`${cmd}\r\necho __AGY_CWD__=%CD%`;
+  }else{
+    wrapped=`${cmd}\nprintf '\\n__AGY_CWD__=%s\\n' "$(pwd)"`;
+  }
+  try{
+    const r=await api('/api/code/run',{
+      lang,
+      code:wrapped,
+      cwd:sh.cwd||getIdeActiveCwd()||undefined,
+      timeout_secs:60,
+      run_id:runId
+    });
+    if(_codeIde.runId!==runId) return;
+    _codeIde.running=false;
+    entry.pending=false;
+    let outTxt=String(r.stdout||'');
+    const m=outTxt.match(/(?:\r?\n)?__AGY_CWD__=([^\r\n]+)\s*$/);
+    if(m){
+      sh.cwd=m[1].trim();
+      outTxt=outTxt.slice(0,m.index).replace(/\r?\n$/,'');
+    }else if(!sh.cwd&&r.cwd){
+      sh.cwd=r.cwd;
+    }
+    entry.out=outTxt;
+    entry.err=String(r.stderr||'').trim();
+  }catch(e){
+    if(_codeIde.runId!==runId) return;
+    _codeIde.running=false;
+    entry.pending=false;
+    entry.err=String(e&&e.message?e.message:e);
+  }
+  syncCodeIdeTermLayout();
+  renderCodeIdeOutput();
+  renderCodeIdeShell();
+  setTimeout(()=>$('#ideShellIn')?.focus(),20);
+}
+function renderCodeIdeOutput(){
+  const stat=$('#ideStat'), out=$('#ideOut'), runBtn=$('#ideRunBtn'), cwdEl=$('#ideCwd');
+  if(runBtn){
+    runBtn.classList.toggle('stop',_codeIde.running);
+    runBtn.innerHTML=_codeIde.running?'■ Durdur':'▶ Çalıştır';
+    runBtn.title=_codeIde.running?'Çalışan işlemi durdur':'Kodu çalıştır (Ctrl+Enter)';
+  }
+  if(stat){
+    stat.className='code-ide-stat '+(_codeIde.status==='ok'?'ok':(_codeIde.status==='err'?'err':(_codeIde.status==='run'?'run':'')));
+    stat.textContent=(_codeIde.status==='run'?'⏳ ':(_codeIde.status==='ok'?'✓ ':(_codeIde.status==='err'?'✕ ':'● ')))+_codeIde.statusText;
+  }
+  if(cwdEl) cwdEl.textContent=_codeIde.cwd||'';
+  if(!out) return;
+  if(_codeIde.lang==='html'&&_codeIde.htmlPreview){
+    out.style.padding='6px';
+    out.innerHTML='';
+    const ifr=document.createElement('iframe');
+    ifr.className='code-ide-iframe';
+    ifr.setAttribute('sandbox','allow-scripts allow-modals');
+    ifr.srcdoc=_codeIde.htmlPreview;
+    out.appendChild(ifr);
+    return;
+  }
+  out.style.padding='10px 12px';
+  let html='';
+  if(_codeIde.stdout) html+=`<pre class="code-ide-pre">${escHtml(_codeIde.stdout)}</pre>`;
+  if(_codeIde.stderr) html+=`<pre class="code-ide-pre err">${escHtml(_codeIde.stderr)}</pre>`;
+  if(!_codeIde.stdout&&!_codeIde.stderr&&!_codeIde.images.length&&!_codeIde.files.length){
+    html=`<div style="color:var(--mut);font-family:var(--sans);font-size:12px">${_codeIde.running?'Çalıştırılıyor…':'Terminal çıktısı, grafikler ve üretilen dosyalar burada görünür. (Ctrl+Enter ile çalıştır)'}</div>`;
+  }
+  if(_codeIde.images.length){
+    html+=`<div class="code-ide-imgs">${_codeIde.images.map(p=>{
+      const u='/api/local_raw?path='+encodeURIComponent(p)+'&t='+Date.now();
+      const nm=p.split('/').pop()||'Grafik';
+      return `<img src="${escAttr(u)}" data-rel="${escAttr(p)}" data-name="${escAttr(nm)}" alt="${escAttr(nm)}" title="Tıkla: Büyük önizle · Sağ tık: Sağ panele at" onclick="openChatImageLightbox(this)">`;
+    }).join('')}</div>`;
+  }
+  if(_codeIde.files.length){
+    html+=`<div class="code-ide-files">${_codeIde.files.map(p=>{
+      const nm=p.split('/').pop()||'Dosya';
+      return `<button type="button" class="code-ide-file-chip" onclick="openRightViewer('${escAttr(p)}','${escAttr(nm)}')" title="Önizleme sekmesinde aç">📄 ${escHtml(nm)} · Önizle</button>`;
+    }).join('')}</div>`;
+  }
+  out.innerHTML=html;
+}
+function renderCodeIdePane(){
+  const host=$('#rb-code'); if(!host) return;
+  if(!_codeIde.mounted||!host.querySelector('.code-ide')){
+    host.innerHTML=`<div class="code-ide">
+      <div class="code-ide-head">
+        <select id="ideLang" class="code-ide-lang" title="Çalıştırma dili">
+          <option value="python">Python</option>
+          <option value="powershell">PowerShell</option>
+          <option value="cmd">CMD</option>
+          <option value="node">JavaScript (Node)</option>
+          <option value="html">HTML / SVG Önizle</option>
+          <option value="bash">Bash</option>
+        </select>
+        <button type="button" id="ideRunBtn" class="code-ide-run" onclick="toggleRunCodeIde()">▶ Çalıştır</button>
+        <button type="button" id="ideModeBtn" class="hb" style="display:none;padding:3px 7px;font-size:11px" onclick="toggleCodeIdeShellMode()">✎ Betik Editörü</button>
+        <span style="flex:1"></span>
+        <button type="button" id="ideFollowBtn" class="hb code-ide-tbtn on" onclick="toggleCodeIdeLiveFollow()" title="AI dosya yazarken ve komut çalıştırırken canlı takip et">● AI</button>
+        <button type="button" id="ideTermBtn" class="hb code-ide-tbtn" onclick="toggleCodeIdeTerm()" title="Terminali aç / gizle">&gt;_</button>
+        <button type="button" class="hb" style="padding:3px 7px;font-size:11px" onclick="copyCodeIde()" title="Kodu kopyala">⧉</button>
+        <button type="button" class="hb" style="padding:3px 7px;font-size:11px" onclick="clearCodeIdeOut()" title="Çıktıyı temizle">🧹</button>
+      </div>
+      <div id="ideEditorWrap" class="code-ide-editor-wrap">
+        <pre id="ideGutter" class="code-ide-gutter" aria-hidden="true">1</pre>
+        <div class="code-ide-stage">
+          <div id="ideActiveLine" class="code-ide-active-line"></div>
+          <pre id="ideHi" class="code-ide-hi" aria-hidden="true"></pre>
+          <textarea id="ideCode" class="code-ide-ta" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+        </div>
+      </div>
+      <div id="ideFoot" class="code-ide-foot"></div>
+      <div id="ideShellWrap" class="code-ide-shell sh-ps" style="display:none" onclick="if(!window.getSelection().toString())$('#ideShellIn')?.focus()">
+        <div id="ideShellLog" class="code-ide-shell-log">
+          <div id="ideShellHist"></div>
+          <div id="ideShellInRow" class="code-ide-shell-inrow">
+            <span id="ideShellPrompt" class="code-ide-shell-prompt">PS&gt;</span>
+            <input id="ideShellIn" class="code-ide-shell-in" type="text" spellcheck="false" autocomplete="off" autocapitalize="off">
+          </div>
+        </div>
+      </div>
+      <div id="ideResizer" class="code-ide-resizer" title="Sürükle: Terminal yüksekliğini ayarla · Çift tıkla: Sıfırla"></div>
+      <div id="ideOutWrap" class="code-ide-out-wrap">
+        <div class="code-ide-out-hd">
+          <span id="ideStat" class="code-ide-stat">● Hazır</span>
+          <span style="flex:1"></span>
+          <span id="ideCwd" class="mono" style="font-size:10px;opacity:.7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:48%"></span>
+          <button type="button" class="hb" style="padding:1px 6px;font-size:10.5px;border:0;background:transparent" onclick="toggleCodeIdeTerm(false)" title="Terminali gizle">✕</button>
+        </div>
+        <div id="ideOut" class="code-ide-out"></div>
+      </div>
+    </div>`;
+    const res=$('#ideResizer');
+    if(res){
+      res.onmousedown=ev=>{
+        if(ev.button!==0) return;
+        ev.preventDefault();
+        const root=$('#rb-code .code-ide');
+        if(!root) return;
+        res.classList.add('dragging');
+        const rect=root.getBoundingClientRect();
+        const headH=root.querySelector('.code-ide-head')?.offsetHeight||36;
+        const avail=Math.max(160,rect.height-headH);
+        const onMove=e=>{
+          const fromBottom=rect.bottom-e.clientY;
+          const pct=Math.max(15,Math.min(82,(fromBottom/avail)*100));
+          _codeIde.termPct=Math.round(pct*10)/10;
+          syncCodeIdeTermLayout();
+        };
+        const onUp=()=>{
+          res.classList.remove('dragging');
+          window.removeEventListener('mousemove',onMove);
+          window.removeEventListener('mouseup',onUp);
+          try{ localStorage.setItem('agydesk_ide_term_pct',String(_codeIde.termPct)); }catch(_){}
+        };
+        window.addEventListener('mousemove',onMove);
+        window.addEventListener('mouseup',onUp);
+      };
+      res.ondblclick=()=>{
+        _codeIde.termPct=42;
+        try{ localStorage.setItem('agydesk_ide_term_pct','42'); }catch(_){}
+        syncCodeIdeTermLayout();
+      };
+    }
+    const sel=$('#ideLang'), ta=$('#ideCode'), shIn=$('#ideShellIn');
+    if(sel){
+      sel.value=_codeIde.lang;
+      sel.onchange=()=>{
+        _codeIde.lang=sel.value;
+        _codeIde.shellMode=isIdeShellLang(_codeIde.lang);
+        syncCodeIdeHighlight();
+        syncCodeIdeTermLayout();
+        if(_codeIde.shellMode) setTimeout(()=>$('#ideShellIn')?.focus(),30);
+      };
+    }
+    if(shIn){
+      shIn.onkeydown=e=>{
+        const sh=_codeIde.shells[_codeIde.lang];
+        if(e.key==='Enter'){
+          e.preventDefault();
+          const v=shIn.value;
+          shIn.value='';
+          submitCodeIdeShell(v);
+        }else if(e.key==='ArrowUp'&&sh&&sh.hist.length){
+          e.preventDefault();
+          sh.histIdx=Math.max(0,(sh.histIdx<0?sh.hist.length:sh.histIdx)-1);
+          shIn.value=sh.hist[sh.histIdx]||'';
+        }else if(e.key==='ArrowDown'&&sh&&sh.hist.length){
+          e.preventDefault();
+          sh.histIdx=Math.min(sh.hist.length,sh.histIdx+1);
+          shIn.value=sh.hist[sh.histIdx]||'';
+        }
+      };
+    }
+    if(ta){
+      ta.value=_codeIde.code;
+      ta.oninput=()=>{ _codeIde.code=ta.value; _codeIde.userDirty=true; syncCodeIdeHighlight(); };
+      ta.onscroll=()=>{ syncCodeIdeHighlight(); };
+      ta.onclick=()=>{ syncCodeIdeHighlight(); };
+      ta.onkeyup=()=>{ syncCodeIdeHighlight(); };
+      ta.onkeydown=e=>{
+        if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){ e.preventDefault(); toggleRunCodeIde(); return; }
+        if(e.key==='Tab'){
+          e.preventDefault();
+          const st=ta.selectionStart, en=ta.selectionEnd;
+          ta.value=ta.value.slice(0,st)+'  '+ta.value.slice(en);
+          ta.selectionStart=ta.selectionEnd=st+2;
+          _codeIde.code=ta.value; syncCodeIdeHighlight();
+        }else if(e.key==='Enter'){
+          const st=ta.selectionStart, en=ta.selectionEnd;
+          const lineStart=ta.value.lastIndexOf('\n',st-1)+1;
+          const curLine=ta.value.slice(lineStart,st);
+          const indent=(curLine.match(/^[ \t]*/)||[''])[0];
+          const extra=/[:{]\s*$/.test(curLine)?'  ':'';
+          if(indent||extra){
+            e.preventDefault();
+            const ins='\n'+indent+extra;
+            ta.value=ta.value.slice(0,st)+ins+ta.value.slice(en);
+            ta.selectionStart=ta.selectionEnd=st+ins.length;
+            _codeIde.code=ta.value; syncCodeIdeHighlight();
+          }
+        }
+      };
+    }
+    _codeIde.mounted=true;
+  }else{
+    const sel=$('#ideLang'), ta=$('#ideCode');
+    if(sel) sel.value=_codeIde.lang;
+    if(ta&&ta.value!==_codeIde.code) ta.value=_codeIde.code;
+  }
+  syncCodeIdeHighlight();
+  syncCodeIdeTermLayout();
+  renderCodeIdeOutput();
+  if(_codeIde.liveFollow&&!_codeIde.userDirty&&!_codeIde.running&&typeof active==='string'&&ai[active]&&Array.isArray(ai[active]._stepLog)&&ai[active]._stepLog.length){
+    const log=ai[active]._stepLog;
+    for(let i=log.length-1;i>=0;i--){
+      const fp=extractLiveCodePathFromStep(log[i].raw);
+      if(fp&&fp!==_codeIde.liveFile){ loadLiveFileIntoIde(fp,active); break; }
+    }
+  }
+}
+function copyCodeIde(){
+  const ta=$('#ideCode');
+  const txt=ta?ta.value:_codeIde.code;
+  copyTxt(txt||'');
+  toast('⧉ Kod kopyalandı');
+}
+function clearCodeIdeOut(){
+  if(_codeIde.shellMode&&isIdeShellLang(_codeIde.lang)){
+    const sh=_codeIde.shells[_codeIde.lang];
+    if(sh) sh.log=[];
+    renderCodeIdeShell();
+    return;
+  }
+  _codeIde.stdout=''; _codeIde.stderr=''; _codeIde.images=[]; _codeIde.files=[]; _codeIde.htmlPreview='';
+  if(!_codeIde.running){ _codeIde.status='idle'; _codeIde.statusText='Hazır'; }
+  renderCodeIdeOutput();
+}
+function getIdeActiveCwd(){
+  try{
+    if(typeof active==='string'&&isAI(active)&&ai[active]&&ai[active].cwd) return ai[active].cwd;
+  }catch(_){}
+  return '';
+}
+function openCodeInIde(code,lang='python',autoRun=false,title=''){
+  stopLiveCodePoll();
+  _codeIde.liveReqSeq=(_codeIde.liveReqSeq||0)+1;
+  _codeIde.lang=normalizeIdeLang(lang);
+  _codeIde.code=String(code||'');
+  _codeIde.liveFile=title||'';
+  _codeIde.userDirty=false;
+  _codeIde.htmlPreview='';
+  const singleLine=!_codeIde.code.trim().includes('\n');
+  _codeIde.shellMode=Boolean(autoRun&&isIdeShellLang(_codeIde.lang)&&singleLine);
+  rtab('code');
+  renderCodeIdePane();
+  if(autoRun){
+    if(_codeIde.shellMode) submitCodeIdeShell(_codeIde.code.trim());
+    else runCodeIde();
+  }
+}
+function runBlockInIde(btn,autoRun=true){
+  const box=btn&&btn.closest?btn.closest('.cbox'):null;
+  if(!box) return;
+  const codeEl=box.querySelector('pre code')||box.querySelector('pre');
+  const code=codeEl?(codeEl.innerText||codeEl.textContent||''):'';
+  const lang=box.dataset.lang||'python';
+  const title=box.dataset.title||'';
+  openCodeInIde(code,lang,autoRun,title);
+}
+async function stopCodeIde(){
+  if(!_codeIde.running||!_codeIde.runId) return;
+  try{ await api('/api/code/stop',{run_id:_codeIde.runId}); }catch(_){}
+  _codeIde.running=false;
+  _codeIde.status='err';
+  _codeIde.statusText='Durduruldu';
+  const sh=_codeIde.shells[_codeIde.lang];
+  if(sh&&sh.log.length){
+    const last=sh.log[sh.log.length-1];
+    if(last&&last.pending){ last.pending=false; last.err=(last.err?last.err+'\n':'')+'^C Durduruldu.'; }
+  }
+  syncCodeIdeTermLayout();
+  renderCodeIdeOutput();
+  if(_codeIde.shellMode&&isIdeShellLang(_codeIde.lang)){
+    renderCodeIdeShell();
+    setTimeout(()=>$('#ideShellIn')?.focus(),20);
+  }
+}
+function toggleRunCodeIde(){
+  if(_codeIde.running) stopCodeIde();
+  else runCodeIde();
+}
+async function runCodeIde(){
+  const ta=$('#ideCode'), sel=$('#ideLang');
+  if(ta) _codeIde.code=ta.value;
+  if(sel) _codeIde.lang=sel.value;
+  if(!_codeIde.termOpen) toggleCodeIdeTerm(true);
+  if(_codeIde.lang==='html'){
+    _codeIde.htmlPreview=_codeIde.code;
+    _codeIde.stdout=''; _codeIde.stderr=''; _codeIde.images=[]; _codeIde.files=[];
+    _codeIde.status='ok'; _codeIde.statusText='Canlı HTML/SVG Önizleme';
+    renderCodeIdeOutput();
+    return;
+  }
+  const runId='cr_'+Date.now()+'_'+Math.random().toString(36).slice(2,7);
+  _codeIde.running=true;
+  _codeIde.runId=runId;
+  _codeIde.status='run';
+  _codeIde.statusText='Çalışıyor…';
+  _codeIde.stdout=''; _codeIde.stderr=''; _codeIde.images=[]; _codeIde.files=[]; _codeIde.htmlPreview='';
+  renderCodeIdeOutput();
+  try{
+    const r=await api('/api/code/run',{
+      lang:_codeIde.lang,
+      code:_codeIde.code,
+      cwd:getIdeActiveCwd()||undefined,
+      timeout_secs:60,
+      run_id:runId
+    });
+    if(_codeIde.runId!==runId) return;
+    _codeIde.running=false;
+    _codeIde.stdout=r.stdout||'';
+    _codeIde.stderr=r.stderr||'';
+    _codeIde.images=Array.isArray(r.images)?r.images:[];
+    _codeIde.files=Array.isArray(r.files)?r.files:[];
+    _codeIde.cwd=r.cwd||'';
+    const ms=typeof r.duration_ms==='number'?`${r.duration_ms} ms`:'';
+    if(r.timed_out){
+      _codeIde.status='err'; _codeIde.statusText=`Zaman aşımı (${ms})`;
+    }else if(r.exit_code===0){
+      _codeIde.status='ok'; _codeIde.statusText=`Çıkış: 0 · ${ms}`;
+    }else{
+      _codeIde.status='err'; _codeIde.statusText=`Çıkış: ${r.exit_code} · ${ms}`;
+    }
+    renderCodeIdeOutput();
+  }catch(e){
+    if(_codeIde.runId!==runId) return;
+    _codeIde.running=false;
+    _codeIde.status='err';
+    _codeIde.statusText='Hata';
+    _codeIde.stderr=String(e&&e.message?e.message:e);
+    renderCodeIdeOutput();
+  }
+}
+
+function toggleCodeIdeLiveFollow(){
+  _codeIde.liveFollow=!_codeIde.liveFollow;
+  if(_codeIde.liveFollow) _codeIde.userDirty=false;
+  const b=$('#ideFollowBtn');
+  if(b){
+    b.classList.toggle('on',_codeIde.liveFollow);
+    b.textContent=_codeIde.liveFollow?'● AI':'○ AI';
+  }
+  toast(_codeIde.liveFollow?'● AI canlı kod takibi açık':'○ AI canlı kod takibi kapatıldı');
+}
+function isInternalSystemPath(p){
+  const s=String(p||'').replace(/^file:\/\/\/?/i,'').replace(/\\/g,'/').toLowerCase().trim();
+  if(!s) return true;
+  if(/(?:^|\/)(?:\.gemini|\.claude|\.codex|\.agydesk|\.system_generated|\.git|node_modules|__pycache__|appdata\/(?:local\/temp|roaming)|windows\/temp|target\/(?:debug|release))(?:\/|$)/.test(s)) return true;
+  if(/(?:^|\/)(?:transcript(?:_full)?\.jsonl|system_generated)/.test(s)) return true;
+  return false;
+}
+function isReadOnlyToolStep(raw){
+  const s=String(raw||'').trim();
+  const low=s.toLowerCase();
+  if(/(?:write_file|edit_file|replace_file|multi_replace|create_file|update_file|append_file|write_to_file|patch_file|out-file|set-content|add-content|writealltext|writealllines|tee-object|python-docx|\bdocument\(\)|\.save\s*\(|open\([^)]*['"][wa]|>\s*["']?[^\s"'<>]+\.(?:txt|md|html?|docx|pptx|xlsx))/i.test(low)) return false;
+  if(/^(?:(?:🔧|🛠|🛠️|📖|🔍|🔎|📂)\s*)?(?:read_file|view_file|read\b|file\s+\/?[a-z]:|file\s+\.|find_by_name|grep_search|list_dir|get-content|select-string|get-childitem|test-path|cat\b|head\b|tail\b|ls\b|dir\b|rg\b|grep\b)/iu.test(s)) return true;
+  return false;
+}
+function isWriteOrRunCodeStep(raw){
+  const s=String(raw||'').trim();
+  if(!s||isReadOnlyToolStep(s)) return false;
+  const low=s.toLowerCase();
+  if(/^(?:✏️|✏|📝)/u.test(s)) return true;
+  if(/(?:write_file|edit_file|replace_file|multi_replace|create_file|update_file|write_to_file|patch_file)/i.test(low)) return true;
+  if(/\b(?:write|edit|create|update|save|overwrite)\b/i.test(low)) return true;
+  if(/(?:yazıl|düzenlen|oluştur|güncellen|kaydedil)/i.test(low)) return true;
+  return false;
+}
+function isWriteOrCreateDocStep(raw){
+  const s=String(raw||'').trim();
+  if(!s||isReadOnlyToolStep(s)) return false;
+  const low=s.toLowerCase();
+  if(/^(?:✏️|✏|📝)/u.test(s)) return true;
+  if(/(?:write_file|edit_file|replace_file|multi_replace|create_file|update_file|append_file|write_to_file|save_file|patch_file)/i.test(low)) return true;
+  if(/\b(?:write|edit|create|update|save|append|generate|build|render|export|overwrite)\b/i.test(low)) return true;
+  if(/(?:yazıl|düzenlen|oluştur|güncellen|kaydedil|ekleniyor|hazırlanıyor)/i.test(low)) return true;
+  if(/(?:python-docx|pandoc|soffice|libreoffice|out-file|set-content|add-content|writealltext|>\s*["']?[^\s"'<>]+\.(?:docx|pptx|xlsx|md|txt|html?)|\b(?:python|py|node)\b[^;\n]*(?:\.(?:docx|pptx|xlsx)\b|docx|word|rapor|belge))/i.test(low)) return true;
+  return false;
+}
+const IDE_CODE_EXT_RE=/\.(py|js|mjs|ts|tsx|jsx|rs|ps1|sh|bash|bat|cmd|html|htm|svg|css|json|c|cpp|h|hpp|sql|yaml|yml|toml)$/i;
+function extractLiveCodePathFromStep(raw){
+  if(!raw) return '';
+  const s=String(raw);
+  // 1) Mutlak Windows yolu (opsiyonel basinda /C:/ veya file:///)
+  const absRe=/(?:file:\/\/\/|\/)?([A-Za-z]:[\\/][^"'`\r\n<>|*?\])]+?\.(?:py|js|mjs|ts|tsx|jsx|rs|ps1|sh|bash|bat|cmd|html|htm|svg|css|json|c|cpp|h|hpp|sql|yaml|yml|toml))(?=$|[\s"'`),;:\]])/gi;
+  for(const m of s.matchAll(absRe)){
+    const cand=m[1].replace(/\\/g,'/').trim();
+    if(!isInternalSystemPath(cand)) return cand;
+  }
+  // 2) cd "C:\...\dir" ... python foo.py gibi komutlardan birlestir
+  const cdM=s.match(/cd\s+["']([^"']+)["']/i);
+  const pyM=s.match(/\b([A-Za-z0-9_.\-\\/]+\.(?:py|js|ts|tsx|jsx|ps1|sh|bat|html|rs|c|cpp|sql))\b/i);
+  if(cdM&&pyM&&!/^[A-Za-z]:/.test(pyM[1])){
+    const cand=(cdM[1].replace(/\\/g,'/').replace(/\/+$/,'')+'/'+pyM[1].replace(/\\/g,'/').replace(/^\/+/,'')).trim();
+    if(!isInternalSystemPath(cand)) return cand;
+  }
+  // 3) Kasa/goreli dosya yolu (sadece Write/Edit/Create)
+  const relM=s.match(/\b(?:Write|Edit|Create)\s+([^\s"'`\r\n]+\.(?:py|js|mjs|ts|tsx|jsx|rs|ps1|sh|bat|html|css|json|c|cpp|h|hpp|sql))/i);
+  if(relM){
+    let p=relM[1].replace(/\\/g,'/').replace(/^\/+/,'');
+    if(/^Desktop\//i.test(p)) p='C:/Users/cavit/'+p;
+    if(!isInternalSystemPath(p)) return p;
+  }
+  return '';
+}
+function extractPanelCodeFromReply(reply){
+  if(!reply||typeof reply!=='string') return null;
+  const re=/```(?:([a-zA-Z0-9_+-]*)(?:[ \t]+|:))?panel(?=[ \t\r\n])(?:[ \t]+([^\r\n`]+))?[ \t]*\r?\n([\s\S]*?)```/gi;
+  let m, best=null;
+  while((m=re.exec(reply))!==null){
+    const rawLang=(m[1]||'').trim().toLowerCase();
+    const title=(m[2]||'').trim().replace(/^["']|["']$/g,'');
+    const body=(m[3]||'').replace(/\s+$/,'');
+    if(!body) continue;
+    best={lang:rawLang||'python',code:body,title};
+  }
+  return best;
+}
+function ensureCodeIdeOpenForLive(){
+  if(typeof _liveOffice==='object'&&_liveOffice.timer) return false;
+  const codeTabOn=Boolean($('#rb-code')&&$('#rb-code').classList.contains('on')&&!app.classList.contains('no-right'));
+  if(!codeTabOn&&typeof rtab==='function'){
+    rtab('code',{silent:true});
+  }
+  if(typeof renderCodeIdePane==='function') renderCodeIdePane();
+  return true;
+}
+function stopLiveCodePoll(){
+  if(_codeIde.liveTimer){ clearInterval(_codeIde.liveTimer); _codeIde.liveTimer=null; }
+  _codeIde.livePollFile='';
+  _codeIde.livePollCount=0;
+}
+function startLiveCodePoll(filePath,session){
+  if(!filePath||!IDE_CODE_EXT_RE.test(filePath)) return;
+  if(_codeIde.liveTimer&&_codeIde.livePollFile===filePath&&_codeIde.liveSession===session) return;
+  stopLiveCodePoll();
+  _codeIde.livePollFile=filePath;
+  _codeIde.livePollCount=0;
+  _codeIde.liveTimer=setInterval(()=>{
+    _codeIde.livePollCount=(_codeIde.livePollCount||0)+1;
+    if(_codeIde.livePollCount>40||_codeIde.userDirty||!_codeIde.liveFollow||_codeIde.livePollFile!==filePath){
+      stopLiveCodePoll();
+      return;
+    }
+    loadLiveFileIntoIde(filePath,session);
+  },900);
+}
+async function loadLiveFileIntoIde(filePath,session,openTab=false){
+  if(!filePath||!IDE_CODE_EXT_RE.test(filePath)) return false;
+  const seq=(_codeIde.liveReqSeq=(_codeIde.liveReqSeq||0)+1);
+  try{
+    const d=await api('/api/local_text?path='+encodeURIComponent(filePath));
+    if(seq!==_codeIde.liveReqSeq) return false;
+    if(!d||typeof d.content!=='string') return false;
+    const ext=(filePath.split('.').pop()||'py').toLowerCase();
+    const changed=(_codeIde.code!==d.content||_codeIde.liveFile!==filePath);
+    _codeIde.liveFile=filePath;
+    _codeIde.liveSession=session||'';
+    _codeIde.lang=normalizeIdeLang(ext);
+    _codeIde.shellMode=false;
+    _codeIde.code=d.content;
+    _codeIde.userDirty=false;
+    const dir=filePath.includes('/')?filePath.slice(0,filePath.lastIndexOf('/')):'';
+    if(dir) _codeIde.cwd=dir;
+    if(openTab) ensureCodeIdeOpenForLive();
+    else if(changed&&$('#rb-code')&&$('#rb-code').classList.contains('on')){
+      renderCodeIdePane();
+    }
+    return true;
+  }catch(_){
+    return false;
+  }
+}
+function handleLiveCodeStep(session,step,eventWinId=''){
+  if(!_codeIde.liveFollow||_codeIde.running||_codeIde.userDirty) return;
+  const isRunningHere=Boolean(session&&ai[session]&&ai[session].running);
+  if(session&&typeof isChatOpenInThisWindow==='function'&&!isChatOpenInThisWindow(session,isRunningHere,eventWinId)) return;
+  const raw=typeof step==='string'?step:JSON.stringify(step);
+  if(isReadOnlyToolStep(raw)) return;
+  const parsed=typeof parseLiveStep==='function'?parseLiveStep(raw):null;
+  const filePath=extractLiveCodePathFromStep(raw);
+  if(filePath&&!isInternalSystemPath(filePath)&&isWriteOrRunCodeStep(raw)){
+    _codeIde.liveFile=filePath;
+    _codeIde.liveSession=session||'';
+    loadLiveFileIntoIde(filePath,session,false);
+    startLiveCodePoll(filePath,session);
+  }
+  if(parsed&&parsed.kind==='cmd'){
+    const cmdLine=parsed.detail||parsed.title||raw;
+    if(isInternalSystemPath(cmdLine)||/\.gemini|\.system_generated|transcript/i.test(cmdLine)) return;
+    const ts=new Date().toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+    const line=`[${ts}] $ ${cmdLine}\n`;
+    if(!_codeIde.stdout.endsWith(line)){
+      _codeIde.stdout=(_codeIde.stdout?_codeIde.stdout:'')+line;
+      if(_codeIde.stdout.length>16000) _codeIde.stdout=_codeIde.stdout.slice(-16000);
+    }
+    _codeIde.status='run';
+    _codeIde.statusText='AI çalıştırıyor: '+(parsed.title||'Terminal');
+    if($('#rb-code')&&$('#rb-code').classList.contains('on')){
+      if(!_codeIde.termOpen) toggleCodeIdeTerm(true);
+      renderCodeIdeOutput();
+      const outEl=$('#ideOut');
+      if(outEl) outEl.scrollTop=outEl.scrollHeight;
+    }
+  }
+}
+function finishLiveCodePreview(session,touchedFiles,reply,chatOpenHere){
+  stopLiveCodePoll();
+  if(!_codeIde.liveFollow||_codeIde.running) return;
+  const openHere=(typeof chatOpenHere==='boolean')?chatOpenHere:(session?isChatOpenInThisWindow(session,true):true);
+  const hasOfficeDoc=Array.isArray(touchedFiles)&&touchedFiles.some(f=>{
+    const p=typeof f==='string'?f:(f&&(f.path||f.rel)||'');
+    return /\.(docx|pptx|xlsx|pdf)$/i.test(String(p));
+  });
+  let codePath='';
+  if(Array.isArray(touchedFiles)){
+    for(let i=touchedFiles.length-1;i>=0;i--){
+      const f=touchedFiles[i];
+      const p=typeof f==='string'?f:(f&&(f.path||f.rel)||'');
+      if(p&&IDE_CODE_EXT_RE.test(String(p))&&!isInternalSystemPath(p)){
+        codePath=String(p).replace(/\\/g,'/');
+        break;
+      }
+    }
+  }
+  if(!codePath&&_codeIde.liveFile&&_codeIde.liveSession===session&&!isInternalSystemPath(_codeIde.liveFile)){
+    codePath=_codeIde.liveFile;
+  }
+  if(!codePath&&session&&ai[session]&&Array.isArray(ai[session]._stepLog)){
+    const log=ai[session]._stepLog;
+    for(let i=log.length-1;i>=0;i--){
+      const rawEntry=log[i]&&log[i].raw;
+      if(!isWriteOrRunCodeStep(rawEntry)) continue;
+      const fp=extractLiveCodePathFromStep(rawEntry);
+      if(fp&&!isInternalSystemPath(fp)){ codePath=fp; break; }
+    }
+  }
+  const canAutoOpen=Boolean(openHere&&!hasOfficeDoc&&!(typeof _liveOffice==='object'&&_liveOffice.timer));
+  const panelCode=typeof reply==='string'?extractPanelCodeFromReply(reply):null;
+  if(panelCode&&canAutoOpen){
+    _codeIde.liveReqSeq=(_codeIde.liveReqSeq||0)+1;
+    _codeIde.liveFile=panelCode.title||'';
+    _codeIde.liveSession=session||'';
+    _codeIde.lang=normalizeIdeLang(panelCode.lang);
+    _codeIde.shellMode=false;
+    _codeIde.code=panelCode.code;
+    _codeIde.userDirty=false;
+    ensureCodeIdeOpenForLive();
+  }else if(codePath&&!_codeIde.userDirty){
+    loadLiveFileIntoIde(codePath,session,false);
+  }
+  if(_codeIde.status==='run'){
+    _codeIde.status='ok';
+    _codeIde.statusText='AI tamamladı';
+    if($('#rb-code')&&$('#rb-code').classList.contains('on')) renderCodeIdeOutput();
+  }
+}
+
+/* ---------- Canlı Belge Yazım Önizleyici (DOCX / MD / PPTX / XLSX / TXT / HTML) ---------- */
+const LIVE_DOC_EXT_RE=/\.(docx|pptx|md|txt|html?|xlsx)$/i;
+const _liveOffice={
+  timer:null,
+  polling:false,
+  revealTimer:null,
+  doneHideTimer:null,
+  session:'',
+  target:'',
+  kind:'',
+  lastSig:'',
+  lastHtml:'',
+  lastText:'',
+  steps:[],
+  timeline:[],
+  currentStep:'',
+  addedCounts:{blocks:0,tables:0,slides:0,lines:0,words:0},
+  streamMode:true,
+  revealing:false,
+  finishAfterReveal:false,
+  pendingHtml:null,
+  pendingText:null,
+  userScrolledUp:false,
+  docxPdfMode:false
+};
+function liveDocKind(path){
+  const low=String(path||'').split('#')[0].split('?')[0].toLowerCase();
+  if(low.endsWith('.docx')) return 'docx';
+  if(low.endsWith('.pptx')) return 'pptx';
+  if(low.endsWith('.md')) return 'md';
+  if(low.endsWith('.xlsx')) return 'xlsx';
+  if(low.endsWith('.html')||low.endsWith('.htm')) return 'html';
+  if(low.endsWith('.txt')) return 'txt';
+  return '';
+}
+function extractOfficePathFromText(txt){
+  if(!txt) return '';
+  const s=String(txt);
+  const found=[];
+  const pushCand=raw=>{
+    if(!raw) return;
+    const c=String(raw).replace(/^file:\/\/\/?/i,'').replace(/^\/+(?=[A-Za-z]:[\\/])/,'').replace(/\\/g,'/').trim();
+    if(!c||!liveDocKind(c)||isInternalSystemPath(c)) return;
+    if(!found.includes(c)) found.push(c);
+  };
+  // 1) Tırnak içinde boşluklu/Türkçe karakterli tam veya göreli yollar
+  for(const m of s.matchAll(/["'`]((?:file:\/\/\/|\/)?(?:[A-Za-z]:[\\/])?[^"'`\r\n<>|*?]+\.(?:docx|pptx|md|xlsx|html?|txt))["'`]/gi)){
+    pushCand(m[1]);
+  }
+  // 2) Tırnaksız mutlak Windows yolları (iki yolu birbirine karıştırmadan)
+  for(const m of s.matchAll(/(?:file:\/\/\/|\/)?([A-Za-z]:[\\/][^"'`\r\n<>|*?\])]+?\.(?:docx|pptx|md|xlsx|html?|txt))(?=$|[\s"'`),;:\]])/gi)){
+    pushCand(m[1]);
+  }
+  // 3) Tırnaksız göreli kasa/dosya yolları
+  for(const m of s.matchAll(/(?:^|[\s(=])([^\s"'`\r\n<>|*?=()]+\.(?:docx|pptx|md|xlsx|html?|txt))(?=$|[\s"'`),;:\]])/gi)){
+    pushCand(m[1]);
+  }
+  if(!found.length) return '';
+  // Aynı adımda hem .md kaynak hem .docx/.pptx/.xlsx çıktı varsa Office çıktısını önceliklendir
+  const officeFirst=found.find(p=>/\.(?:docx|pptx|xlsx)$/i.test(p));
+  return officeFirst||found[0];
+}
+function normalizeLiveTargetKey(p){
+  return String(p||'').replace(/^file:\/\/\/?/i,'').replace(/\\/g,'/').replace(/^\/+/,'').toLowerCase().trim();
+}
+function sameLiveTarget(a,b){
+  const ka=normalizeLiveTargetKey(a), kb=normalizeLiveTargetKey(b);
+  if(!ka||!kb) return false;
+  if(ka===kb) return true;
+  return ka.endsWith('/'+kb)||kb.endsWith('/'+ka);
+}
+function toggleLiveDocStreamMode(){
+  _liveOffice.streamMode=!_liveOffice.streamMode;
+  updateLiveDocRibbon();
+  if(!_liveOffice.streamMode&&_liveOffice.revealing){
+    flushLiveDocRevealInstant();
+  }
+}
+function pushLiveOfficeTimeline(stepTxt){
+  const clean=formatLiveStepBrief(stepTxt);
+  if(!clean) return;
+  const last=_liveOffice.timeline[_liveOffice.timeline.length-1];
+  if(last&&last.text===clean) return;
+  const ts=new Date().toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  _liveOffice.timeline.push({ts,text:clean});
+  if(_liveOffice.timeline.length>24) _liveOffice.timeline=_liveOffice.timeline.slice(-24);
+  if(!_liveOffice.steps.includes(clean)) _liveOffice.steps.push(clean);
+  _liveOffice.currentStep=clean;
+}
+function renderLivePrepStage(stage,target,kind){
+  if(!stage) return;
+  const nm=target.split('/').pop()||target;
+  const kindLabel=kind==='pptx'?'Sunum':(kind==='docx'?'Word Belgesi':(kind==='xlsx'?'Excel Tablosu':(kind==='md'?'Markdown Notu':(kind==='txt'?'Metin Dosyası':'Belge'))));
+  const items=_liveOffice.timeline.slice(-7);
+  const logHtml=items.length
+    ?items.map((it,idx)=>`<div class="rv-prep-item ${idx===items.length-1?'active':''}"><span class="rv-prep-ts">${escHtml(it.ts)}</span><span class="rv-prep-dot"></span><span class="rv-prep-txt">${escHtml(it.text)}</span></div>`).join('')
+    :`<div class="rv-prep-item active"><span class="rv-prep-dot"></span><span class="rv-prep-txt">Ajan içeriği hazırlıyor…</span></div>`;
+  stage.innerHTML=`<div class="rv-prep-stage"><div class="rv-prep-head"><span class="spin"></span><div><div class="rv-prep-title">${kindLabel} hazırlanıyor: <span>${escHtml(nm)}</span></div><div class="rv-prep-sub">Ajan dosyayı diske yazdıkça içerik ve değişiklikler burada canlı akacak…</div></div></div><div class="rv-prep-timeline">${logHtml}</div></div>`;
+}
+function ensureLiveDocRibbon(on,state='live'){
+  const rb=$('#rb-viewer');
+  const body=$('#rvBody');
+  if(!rb||!body) return;
+  let rib=$('#rvLiveRibbon');
+  if(!on){
+    if(rib) rib.remove();
+    return;
+  }
+  if(!rib){
+    rib=document.createElement('div');
+    rib.id='rvLiveRibbon';
+    rib.className='rv-live-ribbon';
+    rb.insertBefore(rib,body);
+  }
+  rib.classList.toggle('done',state==='done');
+  updateLiveDocRibbon(state);
+}
+function updateLiveDocRibbon(state='live'){
+  const rib=$('#rvLiveRibbon');
+  if(!rib) return;
+  const isDone=state==='done'||rib.classList.contains('done');
+  const stepTxt=_liveOffice.currentStep||(_liveOffice.steps.length?_liveOffice.steps[_liveOffice.steps.length-1]:'Belge güncelleniyor…');
+  const parts=[];
+  if(_liveOffice.kind==='txt'){
+    if(_liveOffice.addedCounts.lines>0) parts.push(`+${_liveOffice.addedCounts.lines} satır`);
+    if(_liveOffice.addedCounts.words>0) parts.push(`${_liveOffice.addedCounts.words} kelime`);
+  }else{
+    if(_liveOffice.addedCounts.blocks>0) parts.push(`+${_liveOffice.addedCounts.blocks} blok`);
+    if(_liveOffice.addedCounts.tables>0) parts.push(`+${_liveOffice.addedCounts.tables} tablo`);
+    if(_liveOffice.addedCounts.slides>0) parts.push(`+${_liveOffice.addedCounts.slides} slayt`);
+    if(_liveOffice.addedCounts.words>0) parts.push(`${_liveOffice.addedCounts.words} kelime`);
+  }
+  const statHtml=parts.length?`<span class="rv-live-stat">${escHtml(parts.join(' · '))}</span>`:'';
+  const openNoteId=_liveOffice.kind==='md'?resolveAnyNoteId(_liveOffice.target):null;
+  const tabJumpHtml=(openNoteId&&openTabs.includes(openNoteId)&&active!==openNoteId)
+    ?`<button type="button" class="rv-live-toggle rv-live-jump" onclick="openPage('${escAttr(openNoteId)}')" title="Bu notun açık sekmesine geç">Sekmeye Git ↗</button>`
+    :'';
+  const modeLabel=_liveOffice.streamMode?'✍️ Canlı Akış':'⚡ Anlık';
+  const modeTitle=_liveOffice.streamMode?'Adım adım canlı yazım açık (Anlık moda geçmek için tıkla)':'Anlık görünüm açık (Canlı yazım akışı için tıkla)';
+  const statusLabel=isDone?'Güncellendi':(_liveOffice.lastSig?'Canlı Yazılıyor':'Hazırlanıyor');
+  rib.innerHTML=`<span class="rv-live-dot"></span><span class="rv-live-status">${statusLabel}</span><span class="rv-live-step" title="${escAttr(stepTxt)}">${escHtml(stepTxt)}</span>${statHtml}${tabJumpHtml}<button type="button" class="rv-live-toggle" onclick="toggleLiveDocStreamMode()" title="${escAttr(modeTitle)}">${modeLabel}</button>`;
+}
+function clearLivePrepSpinner(statusTitle,statusSub){
+  const prep=$('#rvBody .rv-prep-stage');
+  if(!prep) return;
+  const sp=prep.querySelector('.spin');
+  if(sp){
+    const ic=document.createElement('span');
+    ic.style.cssText='color:var(--ok);font:700 15px/1 var(--sans);flex-shrink:0';
+    ic.textContent='✓';
+    sp.replaceWith(ic);
+  }
+  const t=prep.querySelector('.rv-prep-title');
+  if(t&&statusTitle) t.textContent=statusTitle;
+  const s=prep.querySelector('.rv-prep-sub');
+  if(s&&statusSub) s.textContent=statusSub;
+  const dot=prep.querySelector('.rv-prep-dot');
+  if(dot) dot.classList.remove('rv-prep-dot');
+}
+function stopLiveOfficePreview(keepDoneBriefly=false){
+  if(_liveOffice.timer){ clearInterval(_liveOffice.timer); _liveOffice.timer=null; }
+  if(_liveOffice.doneHideTimer){ clearTimeout(_liveOffice.doneHideTimer); _liveOffice.doneHideTimer=null; }
+  const nm=(_liveOffice.target||'').split('/').pop()||'Belge';
+  clearLivePrepSpinner(
+    keepDoneBriefly?`Tamamlandı: ${nm}`:`Önizleme sonlandırıldı: ${nm}`,
+    keepDoneBriefly?'Ajan işlemi tamamladı.':'İşlem durduruldu.'
+  );
+  if(keepDoneBriefly){
+    const b=$('#rvLiveBadge');
+    if(b){ b.textContent='✓ Güncellendi'; b.classList.add('done'); }
+    ensureLiveDocRibbon(true,'done');
+    _liveOffice.doneHideTimer=setTimeout(()=>{
+      const b2=$('#rvLiveBadge'); if(b2) b2.remove();
+      ensureLiveDocRibbon(false);
+    },3200);
+  }else{
+    const b=$('#rvLiveBadge'); if(b) b.remove();
+    ensureLiveDocRibbon(false);
+  }
+}
+function ensureLiveOfficeBadge(on){
+  const hd=$('#rvHead'); if(!hd) return;
+  let b=$('#rvLiveBadge');
+  if(!on){ if(b) b.remove(); return; }
+  if(!b){
+    b=document.createElement('span');
+    b.id='rvLiveBadge';
+    b.className='live-doc-badge';
+    const titleEl=$('#rvTitle');
+    if(titleEl&&titleEl.nextSibling) hd.insertBefore(b,titleEl.nextSibling);
+    else hd.appendChild(b);
+  }
+  b.classList.remove('done');
+  b.textContent='● Canlı Yazılıyor';
+}
+function getLiveScrollBox(){
+  if(_liveOffice.kind==='docx') return $('#rvDocxStage')||$('#rvBody');
+  return $('#rvBody');
+}
+function smartScrollLiveBox(targetEl){
+  const sc=getLiveScrollBox();
+  if(!sc||_liveOffice.userScrolledUp) return;
+  if(targetEl&&targetEl.getBoundingClientRect){
+    const sr=sc.getBoundingClientRect();
+    const er=targetEl.getBoundingClientRect();
+    if(er.bottom>sr.bottom-24){
+      sc.scrollTop+=er.bottom-(sr.bottom-24);
+    }
+    return;
+  }
+  sc.scrollTop=sc.scrollHeight;
+}
+function attachLiveScrollGuard(sc){
+  if(!sc||sc.dataset.liveScrollBound) return;
+  sc.dataset.liveScrollBound='1';
+  sc.addEventListener('scroll',()=>{
+    const dist=sc.scrollHeight-sc.scrollTop-sc.clientHeight;
+    _liveOffice.userScrolledUp=dist>140;
+  },{passive:true});
+}
+function ensureLiveDocShell(target,kind){
+  const b=$('#rvBody'); if(!b) return null;
+  const nm=target.split('/').pop()||target;
+  if(kind==='docx'){
+    let stage=b.querySelector('#rvDocxStage');
+    let docBox=stage&&stage.querySelector('.rview-docx');
+    if(!stage||!docBox){
+      _liveOffice.docxPdfMode=false;
+      b.innerHTML=`<div class="pptx-rv-bar"><span class="mono" style="color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(nm)}</span><button class="hb" id="rvDocxPdfBtn">📄 Tam Görünüm (RAM PDF)</button></div><div id="rvDocxStage" style="flex:1;overflow:auto;display:flex;flex-direction:column"><div class="rview-docx"></div></div>`;
+      stage=b.querySelector('#rvDocxStage');
+      docBox=stage.querySelector('.rview-docx');
+      const rvBtn=b.querySelector('#rvDocxPdfBtn');
+      if(rvBtn){
+        rvBtn.onclick=async ()=>{
+          if(_liveOffice.docxPdfMode){
+            _liveOffice.docxPdfMode=false;
+            stage.style.padding='';
+            stage.innerHTML=`<div class="rview-docx">${_liveOffice.lastHtml||''}</div>`;
+            rvBtn.textContent='📄 Tam Görünüm (RAM PDF)';
+          }else{
+            _liveOffice.docxPdfMode=true;
+            await openDocxAsRamPdf(target,stage,rvBtn,rvNight);
+          }
+        };
+      }
+    }
+    attachLiveScrollGuard(stage);
+    return _liveOffice.docxPdfMode?null:docBox;
+  }
+  if(kind==='html'){
+    let ifr=b.querySelector(':scope > iframe.rview-live-iframe');
+    if(!ifr){
+      b.innerHTML=`<iframe class="rview-live-iframe" sandbox="allow-same-origin" style="width:100%;height:100%;flex:1;border:0;background:#fff"></iframe>`;
+      ifr=b.querySelector(':scope > iframe.rview-live-iframe');
+    }
+    return ifr;
+  }
+  if(kind==='md'){
+    let docBox=b.querySelector(':scope > .rview-docx');
+    if(!docBox){
+      b.innerHTML=`<div class="rview-docx"></div>`;
+      docBox=b.querySelector(':scope > .rview-docx');
+    }
+    attachLiveScrollGuard(b);
+    return docBox;
+  }
+  if(kind==='txt'){
+    let pre=b.querySelector(':scope > .rview-live-txt');
+    if(!pre){
+      b.innerHTML=`<div class="rview-live-txt"></div>`;
+      pre=b.querySelector(':scope > .rview-live-txt');
+    }
+    attachLiveScrollGuard(b);
+    return pre;
+  }
+  return b;
+}
+function removeLiveCarets(root){
+  if(!root) return;
+  root.querySelectorAll('.live-doc-caret').forEach(el=>el.remove());
+}
+function flushLiveDocRevealInstant(){
+  if(_liveOffice.revealTimer){ clearTimeout(_liveOffice.revealTimer); _liveOffice.revealTimer=null; }
+  _liveOffice.revealing=false;
+  if(_liveOffice.kind==='txt'){
+    const txt=_liveOffice.pendingText||_liveOffice.lastText;
+    _liveOffice.pendingText=null;
+    if(typeof txt!=='string') return;
+    const box=ensureLiveDocShell(_liveOffice.target,'txt');
+    if(!box) return;
+    box.innerHTML=txt.split(/\r?\n/).map((ln,i)=>`<div class="live-txt-line" data-ln="${i+1}"><span class="live-txt-ln">${i+1}</span><span class="live-txt-body">${escHtml(ln)||' '}</span></div>`).join('');
+    smartScrollLiveBox();
+    return;
+  }
+  const html=_liveOffice.pendingHtml||_liveOffice.lastHtml;
+  _liveOffice.pendingHtml=null;
+  if(!html) return;
+  const box=ensureLiveDocShell(_liveOffice.target,_liveOffice.kind);
+  if(!box) return;
+  if(_liveOffice.kind==='html'){
+    applyLiveIframeHtml(box,html,false);
+    return;
+  }
+  box.innerHTML=html;
+  smartScrollLiveBox();
+}
+function applyLiveIframeHtml(ifr,rawHtml,isFinalFlush=false){
+  if(!ifr||typeof rawHtml!=='string') return;
+  _liveOffice.lastHtml=rawHtml;
+  const plain=rawHtml.replace(/<style[\s\S]*?<\/style>/gi,' ').replace(/<script[\s\S]*?<\/script>/gi,' ').replace(/<[^>]+>/g,' ');
+  _liveOffice.addedCounts.words=(plain.trim().match(/\S+/g)||[]).length;
+  updateLiveDocRibbon();
+  const prevTop=(()=>{ try{ return ifr.contentWindow?ifr.contentWindow.scrollY:0; }catch(_){ return 0; } })();
+  ifr.onload=()=>{
+    try{
+      const win=ifr.contentWindow, doc=ifr.contentDocument;
+      if(!win||!doc) return;
+      if(!_liveOffice.userScrolledUp){
+        win.scrollTo(0,doc.documentElement.scrollHeight||doc.body.scrollHeight||0);
+      }else if(prevTop>0){
+        win.scrollTo(0,prevTop);
+      }
+      win.addEventListener('scroll',()=>{
+        const sh=doc.documentElement.scrollHeight||doc.body.scrollHeight||0;
+        const dist=sh-win.scrollY-win.innerHeight;
+        _liveOffice.userScrolledUp=dist>140;
+      },{passive:true});
+    }catch(_){}
+  };
+  ifr.srcdoc=rawHtml;
+  if(isFinalFlush&&_liveOffice.finishAfterReveal){
+    _liveOffice.finishAfterReveal=false;
+    stopLiveOfficePreview(true);
+    _liveOffice.session=''; _liveOffice.steps=[];
+  }
+}
+function applyLiveTextWithDiff(box,newText,isFinalFlush=false){
+  if(!box||typeof newText!=='string') return;
+  if(_liveOffice.revealing){
+    if(newText!==_liveOffice.lastText) _liveOffice.pendingText=newText;
+    return;
+  }
+  _liveOffice.lastText=newText;
+  const lines=newText.split(/\r?\n/);
+  const wordCount=(newText.trim().match(/\S+/g)||[]).length;
+  _liveOffice.addedCounts.words=wordCount;
+  if(!_liveOffice.streamMode){
+    if(_liveOffice.revealTimer){ clearTimeout(_liveOffice.revealTimer); _liveOffice.revealTimer=null; }
+    _liveOffice.revealing=false;
+    box.innerHTML=lines.map((ln,i)=>`<div class="live-txt-line" data-ln="${i+1}"><span class="live-txt-ln">${i+1}</span><span class="live-txt-body">${escHtml(ln)||' '}</span></div>`).join('');
+    updateLiveDocRibbon();
+    smartScrollLiveBox();
+    return;
+  }
+  removeLiveCarets(box);
+  const existing=Array.from(box.children);
+  let prefix=0;
+  while(prefix<existing.length&&prefix<lines.length){
+    const bodyEl=existing[prefix].querySelector('.live-txt-body');
+    const cur=bodyEl?(bodyEl.dataset.raw??bodyEl.textContent):'';
+    if(cur!==lines[prefix]) break;
+    prefix++;
+  }
+  while(box.children.length>prefix) box.lastElementChild.remove();
+  const toReveal=lines.slice(prefix);
+  if(!toReveal.length){
+    updateLiveDocRibbon();
+    if(_liveOffice.finishAfterReveal){
+      _liveOffice.finishAfterReveal=false;
+      stopLiveOfficePreview(true);
+      _liveOffice.session=''; _liveOffice.steps=[]; _liveOffice.timeline=[];
+    }
+    return;
+  }
+  _liveOffice.addedCounts.lines+=toReveal.length;
+  updateLiveDocRibbon();
+  const fastMode=toReveal.length>24;
+  _liveOffice.revealing=true;
+  let idx=0;
+  const finishReveal=()=>{
+    _liveOffice.revealing=false;
+    _liveOffice.revealTimer=null;
+    removeLiveCarets(box);
+    if(_liveOffice.pendingText!==null&&_liveOffice.pendingText!==_liveOffice.lastText){
+      const nxt=_liveOffice.pendingText;
+      _liveOffice.pendingText=null;
+      applyLiveTextWithDiff(box,nxt,isFinalFlush);
+    }else{
+      _liveOffice.pendingText=null;
+      if(_liveOffice.finishAfterReveal){
+        _liveOffice.finishAfterReveal=false;
+        stopLiveOfficePreview(true);
+        _liveOffice.session=''; _liveOffice.steps=[]; _liveOffice.timeline=[];
+      }
+    }
+  };
+  const revealNext=()=>{
+    if(!_liveOffice.streamMode){ flushLiveDocRevealInstant(); return; }
+    if(idx>=toReveal.length){ finishReveal(); return; }
+    const lineNo=prefix+idx+1;
+    const rawLine=toReveal[idx++];
+    const row=document.createElement('div');
+    row.className='live-txt-line live-txt-in';
+    row.dataset.ln=String(lineNo);
+    const numEl=document.createElement('span');
+    numEl.className='live-txt-ln';
+    numEl.textContent=String(lineNo);
+    const bodyEl=document.createElement('span');
+    bodyEl.className='live-txt-body';
+    bodyEl.dataset.raw=rawLine;
+    row.appendChild(numEl);
+    row.appendChild(bodyEl);
+    box.appendChild(row);
+    if(!rawLine){
+      bodyEl.textContent=' ';
+      _liveOffice.revealTimer=setTimeout(revealNext,fastMode?8:18);
+      return;
+    }
+    if(fastMode||rawLine.length>260){
+      bodyEl.textContent=rawLine;
+      smartScrollLiveBox(row);
+      setTimeout(()=>row.classList.remove('live-txt-in'),1100);
+      _liveOffice.revealTimer=setTimeout(revealNext,fastMode?14:30);
+      return;
+    }
+    const caret=document.createElement('span');
+    caret.className='live-doc-caret';
+    caret.textContent='▍';
+    let pos=0;
+    const chunk=Math.max(10,Math.ceil(rawLine.length/7));
+    const tick=()=>{
+      if(!_liveOffice.streamMode){ flushLiveDocRevealInstant(); return; }
+      pos=Math.min(rawLine.length,pos+chunk);
+      bodyEl.textContent=rawLine.slice(0,pos);
+      bodyEl.appendChild(caret);
+      smartScrollLiveBox(row);
+      if(pos<rawLine.length){
+        _liveOffice.revealTimer=setTimeout(tick,16);
+      }else{
+        caret.remove();
+        setTimeout(()=>row.classList.remove('live-txt-in'),1100);
+        _liveOffice.revealTimer=setTimeout(revealNext,22);
+      }
+    };
+    tick();
+  };
+  revealNext();
+}
+function normBlockKey(el){
+  if(!el) return '';
+  return (el.tagName||'')+'|'+(el.textContent||'').replace(/\s+/g,' ').trim().slice(0,220)+'|'+el.childElementCount;
+}
+function applyLiveHtmlWithDiff(docBox,newHtml,isFinalFlush=false){
+  if(!docBox||typeof newHtml!=='string') return;
+  if(_liveOffice.revealing){
+    if(newHtml!==_liveOffice.lastHtml) _liveOffice.pendingHtml=newHtml;
+    return;
+  }
+  _liveOffice.lastHtml=newHtml;
+  if(!_liveOffice.streamMode){
+    if(_liveOffice.revealTimer){ clearTimeout(_liveOffice.revealTimer); _liveOffice.revealTimer=null; }
+    _liveOffice.revealing=false;
+    docBox.innerHTML=newHtml;
+    smartScrollLiveBox();
+    return;
+  }
+  const tmp=document.createElement('div');
+  tmp.innerHTML=newHtml;
+  tmp.querySelectorAll('style,script,link[rel="stylesheet"],meta').forEach(n=>n.remove());
+  const incoming=Array.from(tmp.children);
+  if(!incoming.length){
+    docBox.innerHTML=newHtml;
+    return;
+  }
+  removeLiveCarets(docBox);
+  const existing=Array.from(docBox.children);
+  let prefix=0;
+  while(prefix<existing.length&&prefix<incoming.length&&normBlockKey(existing[prefix])===normBlockKey(incoming[prefix])){
+    prefix++;
+  }
+  // Remove stale tail
+  while(docBox.children.length>prefix){
+    docBox.lastElementChild.remove();
+  }
+  const toReveal=incoming.slice(prefix);
+  if(!toReveal.length){
+    if(_liveOffice.finishAfterReveal){
+      _liveOffice.finishAfterReveal=false;
+      stopLiveOfficePreview(true);
+      _liveOffice.session=''; _liveOffice.steps=[];
+    }
+    return;
+  }
+
+  // Count stats
+  let addedTables=0, nonEmptyBlocks=0;
+  for(const el of toReveal){
+    if(el.tagName==='TABLE') addedTables++;
+    if((el.textContent||'').trim()||el.querySelector('img,table,svg,hr')) nonEmptyBlocks++;
+  }
+  _liveOffice.addedCounts.blocks+=nonEmptyBlocks;
+  _liveOffice.addedCounts.tables+=addedTables;
+  const totalWords=(String(tmp.textContent||'').trim().match(/\S+/g)||[]).length;
+  _liveOffice.addedCounts.words=totalWords;
+  updateLiveDocRibbon();
+
+  const fastMode=toReveal.length>20;
+  _liveOffice.revealing=true;
+  let idx=0;
+
+  const finishReveal=()=>{
+    _liveOffice.revealing=false;
+    _liveOffice.revealTimer=null;
+    removeLiveCarets(docBox);
+    if(_liveOffice.pendingHtml&&_liveOffice.pendingHtml!==_liveOffice.lastHtml){
+      const next=_liveOffice.pendingHtml;
+      _liveOffice.pendingHtml=null;
+      applyLiveHtmlWithDiff(docBox,next,isFinalFlush);
+    }else{
+      _liveOffice.pendingHtml=null;
+      if(_liveOffice.finishAfterReveal){
+        _liveOffice.finishAfterReveal=false;
+        stopLiveOfficePreview(true);
+        _liveOffice.session=''; _liveOffice.steps=[];
+      }
+    }
+  };
+
+  const revealNext=()=>{
+    if(!_liveOffice.streamMode){ flushLiveDocRevealInstant(); return; }
+    if(idx>=toReveal.length){ finishReveal(); return; }
+    const src=toReveal[idx++];
+    const tag=src.tagName;
+    const plainText=(src.textContent||'').trim();
+
+    // Empty spacer paragraph: append immediately without highlight or delay
+    if(!plainText&&!src.querySelector('img,table,svg,iframe,hr')){
+      docBox.appendChild(src.cloneNode(true));
+      revealNext();
+      return;
+    }
+
+    // Table: reveal header + cascade rows one by one
+    if(tag==='TABLE'){
+      const tbl=src.cloneNode(false);
+      tbl.classList.add('live-doc-block-in');
+      const allRows=Array.from(src.querySelectorAll('tr'));
+      const thead=src.querySelector('thead');
+      const tbody=document.createElement('tbody');
+      if(thead) tbl.appendChild(thead.cloneNode(true));
+      tbl.appendChild(tbody);
+      docBox.appendChild(tbl);
+      const bodyRows=thead?allRows.filter(r=>!thead.contains(r)):allRows;
+      let rIdx=0;
+      const rowDelay=fastMode?22:Math.max(28,Math.min(75,Math.floor(850/Math.max(1,bodyRows.length))));
+      const nextRow=()=>{
+        if(!_liveOffice.streamMode){ flushLiveDocRevealInstant(); return; }
+        if(rIdx>=bodyRows.length){
+          _liveOffice.revealTimer=setTimeout(revealNext,fastMode?28:55);
+          return;
+        }
+        const tr=bodyRows[rIdx++].cloneNode(true);
+        tr.classList.add('live-doc-row-in');
+        tbody.appendChild(tr);
+        setTimeout(()=>tr.classList.remove('live-doc-row-in'),900);
+        smartScrollLiveBox(tr);
+        _liveOffice.revealTimer=setTimeout(nextRow,rowDelay);
+      };
+      nextRow();
+      return;
+    }
+
+    // Paragraph / heading / blockquote: smooth typing stream
+    const rawText=src.textContent||'';
+    const isSimpleText=/^(P|H1|H2|H3|H4|H5|H6|BLOCKQUOTE)$/.test(tag)&&src.querySelectorAll('img,table,svg,iframe,pre').length===0&&rawText.length>0&&rawText.length<=800;
+    if(isSimpleText){
+      const el=src.cloneNode(false);
+      el.classList.add('live-doc-block-in','live-doc-typing');
+      const caret=document.createElement('span');
+      caret.className='live-doc-caret';
+      caret.textContent='▍';
+      docBox.appendChild(el);
+      let pos=0;
+      const steps=fastMode?5:12;
+      const chunk=Math.max(fastMode?28:14,Math.ceil(rawText.length/steps));
+      const tickMs=fastMode?16:20;
+      const tickType=()=>{
+        if(!_liveOffice.streamMode){ flushLiveDocRevealInstant(); return; }
+        pos=Math.min(rawText.length,pos+chunk);
+        el.textContent=rawText.slice(0,pos);
+        el.appendChild(caret);
+        smartScrollLiveBox(el);
+        if(pos<rawText.length){
+          _liveOffice.revealTimer=setTimeout(tickType,tickMs);
+        }else{
+          el.innerHTML=src.innerHTML;
+          el.classList.remove('live-doc-typing');
+          _liveOffice.revealTimer=setTimeout(revealNext,fastMode?20:38);
+        }
+      };
+      tickType();
+      return;
+    }
+
+    // Complex block (ul/ol/pre/div/img): clean fade-in without boxes
+    const clone=src.cloneNode(true);
+    clone.classList.add('live-doc-block-in');
+    docBox.appendChild(clone);
+    smartScrollLiveBox(clone);
+    _liveOffice.revealTimer=setTimeout(revealNext,fastMode?28:65);
+  };
+  revealNext();
+}
+async function pollLiveOfficePreview(isFinalFlush=false){
+  if(!_liveOffice.target) return;
+  if(_liveOffice.polling&&!isFinalFlush) return;
+  const stage=$('#rvBody'); if(!stage) return;
+  const target=_liveOffice.target;
+  const kind=_liveOffice.kind;
+  _liveOffice.polling=true;
+  try{
+    if(kind==='docx'){
+      const d=await api('/api/docx?rel='+encodeURIComponent(target));
+      if(d&&d.html){
+        const sig='docx:'+d.html.length+':'+d.html.slice(-120);
+        if(sig!==_liveOffice.lastSig){
+          _liveOffice.lastSig=sig;
+          const docBox=ensureLiveDocShell(target,'docx');
+          if(docBox) applyLiveHtmlWithDiff(docBox,d.html,isFinalFlush);
+        }
+      }
+    }else if(kind==='md'||kind==='html'){
+      const d=await api('/api/local_text?path='+encodeURIComponent(target));
+      if(d&&typeof d.content==='string'){
+        const sig=kind+':'+d.content.length+':'+d.content.slice(-120);
+        if(sig!==_liveOffice.lastSig){
+          _liveOffice.lastSig=sig;
+          const docBox=ensureLiveDocShell(target,kind);
+          if(docBox){
+            if(kind==='html') applyLiveIframeHtml(docBox,d.content,isFinalFlush);
+            else applyLiveHtmlWithDiff(docBox,mdToHtml(d.content),isFinalFlush);
+          }
+        }
+      }
+    }else if(kind==='txt'){
+      const d=await api('/api/local_text?path='+encodeURIComponent(target));
+      if(d&&typeof d.content==='string'){
+        const sig='txt:'+d.content.length+':'+d.content.slice(-120);
+        if(sig!==_liveOffice.lastSig){
+          _liveOffice.lastSig=sig;
+          const pre=ensureLiveDocShell(target,'txt');
+          if(pre) applyLiveTextWithDiff(pre,d.content,isFinalFlush);
+        }
+      }
+    }else if(kind==='pptx'){
+      const d=await api('/api/pptx?rel='+encodeURIComponent(target));
+      const slides=d&&Array.isArray(d.slides)?d.slides:[];
+      if(slides.length){
+        const sig='pptx:'+slides.length+':'+JSON.stringify(slides[slides.length-1]).length;
+        if(sig!==_liveOffice.lastSig){
+          const prevCount=_liveOffice.addedCounts.slides||0;
+          _liveOffice.lastSig=sig;
+          _liveOffice.addedCounts.slides=slides.length;
+          updateLiveDocRibbon();
+          stage.innerHTML=`<div class="rview-pptx" style="flex:1;overflow:auto">${renderPptxSlidesHtml(d)}</div>`;
+          const cards=stage.querySelectorAll('.pptx-slide');
+          cards.forEach((c,i)=>{ if(i>=prevCount) c.classList.add('live-doc-block-in'); });
+          const sc=stage.querySelector('.rview-pptx')||stage;
+          sc.scrollTop=sc.scrollHeight;
+        }
+      }
+    }else if(kind==='xlsx'){
+      const d=await api('/api/xlsx?rel='+encodeURIComponent(target));
+      if(d&&!d.is_legacy_xls){
+        const sig='xlsx:'+JSON.stringify(d.sheets||[]).length;
+        if(sig!==_liveOffice.lastSig){
+          _liveOffice.lastSig=sig;
+          stage.innerHTML=`<div id="rvXlsxStage" class="xlsx-stage" style="flex:1;min-height:0"></div>`;
+          const xStage=stage.querySelector('#rvXlsxStage');
+          if(xStage) mountXlsxViewer(xStage,d);
+        }
+      }
+    }
+  }catch(_){
+    // Dosya henüz diske yazılmadıysa hazırlanış adımlarını canlı zaman çizelgesiyle göster
+    if(!_liveOffice.lastSig){
+      renderLivePrepStage(stage,target,kind);
+    }
+  }finally{
+    _liveOffice.polling=false;
+  }
+}
+function startLiveOfficePreview(session,target,stepLabel='',directContent=null){
+  if(!target||isInternalSystemPath(target)) return;
+  const kind=liveDocKind(target);
+  if(!kind) return;
+  const same=(sameLiveTarget(_liveOffice.target,target)&&Boolean(_liveOffice.timer));
+  _liveOffice.session=session||_liveOffice.session;
+  if(!same||target.length>_liveOffice.target.length) _liveOffice.target=target;
+  _liveOffice.kind=kind;
+  _liveOffice.finishAfterReveal=false;
+  if(stepLabel) pushLiveOfficeTimeline(stepLabel);
+  if(same){
+    updateLiveDocRibbon();
+    if(!_liveOffice.lastSig){
+      const stage=$('#rvBody');
+      if(stage&&stage.querySelector('.rv-prep-stage')) renderLivePrepStage(stage,_liveOffice.target,kind);
+    }
+    if(typeof directContent==='string'&&(kind==='md'||kind==='html'||kind==='txt')){
+      const sig=kind+':'+directContent.length+':'+directContent.slice(-120);
+      if(sig!==_liveOffice.lastSig){
+        _liveOffice.lastSig=sig;
+        const docBox=ensureLiveDocShell(_liveOffice.target,kind);
+        if(docBox){
+          if(kind==='txt') applyLiveTextWithDiff(docBox,directContent,false);
+          else if(kind==='html') applyLiveIframeHtml(docBox,directContent,false);
+          else applyLiveHtmlWithDiff(docBox,mdToHtml(directContent),false);
+        }
+      }
+    }else{
+      pollLiveOfficePreview();
+    }
+    return;
+  }
+  stopLiveOfficePreview(false);
+  if(_liveOffice.revealTimer){ clearTimeout(_liveOffice.revealTimer); _liveOffice.revealTimer=null; }
+  _liveOffice.revealing=false;
+  _liveOffice.finishAfterReveal=false;
+  _liveOffice.pendingHtml=null;
+  _liveOffice.pendingText=null;
+  _liveOffice.lastText='';
+  _liveOffice.steps=[];
+  _liveOffice.timeline=[];
+  if(stepLabel) pushLiveOfficeTimeline(stepLabel);
+  _liveOffice.userScrolledUp=false;
+  _liveOffice.addedCounts={blocks:0,tables:0,slides:0,lines:0,words:0};
+  const alreadyOpenSame=sameLiveTarget(rvCurrentRawTarget,target)&&isRightViewerShown();
+  if(!alreadyOpenSame){
+    _liveOffice.lastSig='';
+    _liveOffice.lastHtml='';
+  }
+  const nm=target.split('/').pop()||target;
+  const mk=getPaneModeKey(curMode);
+  const nextViewerPct=getViewerRightPct();
+  if(!viewerPrev){
+    const curRt=$('.rt.on');
+    const prevRt=(curRt&&curRt.dataset.rt&&curRt.dataset.rt!=='viewer')?curRt.dataset.rt:(curMode==='study'?'studio':(curMode==='ai'?'saved':'ai'));
+    viewerPrev={mode:mk,wasClosed:app.classList.contains('no-right'),rt:prevRt,pct:paneSizesByMode[mk].rightPct,w:rightW,viewerPct:nextViewerPct,parked:false};
+  }else{
+    viewerPrev.mode=mk; viewerPrev.parked=false; viewerPrev.viewerPct=nextViewerPct;
+  }
+  const vaultNoteId=findVaultNoteIdForTarget(target,normalizeVaultAssetRel(target,''));
+  rvCurrentRel=vaultNoteId?vaultNoteId.slice(5):'';
+  rvCurrentTitle=nm; rvCurrentRawTarget=target;
+  $('#rvTitle').textContent=nm;
+  const extBtn=$('#rvExtOpen');
+  if(extBtn){ extBtn.style.display=''; extBtn.onclick=e=>{ e.preventDefault(); openExternalTarget(null,rvCurrentRawTarget||target); }; }
+  const op=$('#rvOpen');
+  if(op){ op.style.display=''; op.onclick=e=>{ e.preventDefault(); openDocInTab(rvCurrentRel||target,nm); }; }
+  ensureLiveOfficeBadge(true);
+  ensureLiveDocRibbon(true,'live');
+  rightPct=nextViewerPct; applyPaneWidths();
+  $('#rtabsBar').style.display='';
+  $$('.rt[data-rt]').forEach(el=>el.classList.toggle('on',el.dataset.rt==='viewer'));
+  $$('.rbody').forEach(el=>el.classList.toggle('on',el.id==='rb-viewer'));
+  app.classList.remove('no-right');
+  syncRightViewerControls(); syncPaneBtns();
+  if(typeof directContent==='string'&&(kind==='md'||kind==='html'||kind==='txt')){
+    const docBox=ensureLiveDocShell(target,kind);
+    if(docBox){
+      _liveOffice.lastSig=kind+':'+directContent.length+':'+directContent.slice(-120);
+      if(kind==='txt') applyLiveTextWithDiff(docBox,directContent,false);
+      else if(kind==='html') applyLiveIframeHtml(docBox,directContent,false);
+      else applyLiveHtmlWithDiff(docBox,mdToHtml(directContent),false);
+    }
+  }else{
+    pollLiveOfficePreview();
+  }
+  _liveOffice.timer=setInterval(pollLiveOfficePreview,650);
+}
+function handleDocLiveUpdate(d){
+  if(!d) return;
+  const target=d.rel||d.path||'';
+  if(!target||isInternalSystemPath(target)||!liveDocKind(target)) return;
+  const kind=liveDocKind(target);
+  const nm=d.name||target.split(/[\\/]/).pop()||target;
+  // .md dosyası bir notla eşleşiyorsa açık sekmeyi + ajan göstergelerini canlı güncelle
+  if(kind==='md'){
+    const noteId=resolveAnyNoteId(d.rel||d.path);
+    if(noteId){
+      syncLiveNoteFromDisk(d.session||'',noteId,d.path||d.rel,`Güncelleniyor: ${nm}`);
+      // Kullanıcı zaten tam o notun sekmesindeyse sağ paneli çift açma
+      if(active===noteId) return;
+    }
+  }
+  const isRunningHere=Boolean(d.session&&ai[d.session]&&ai[d.session].running);
+  if(d.session&&!isChatOpenInThisWindow(d.session,isRunningHere,d.win_id||'')) return;
+  startLiveOfficePreview(d.session||'',target,`Güncelleniyor: ${nm}`);
+}
+function handleLiveNoteInRightViewer(d){
+  if(!d||!d.rel||d.phase==='idle') return;
+  if(isInternalSystemPath(d.rel)||!liveDocKind(d.rel)) return;
+  const noteId=resolveAnyNoteId(d.rel)||('note:'+d.rel);
+  // Kullanıcı zaten bu notun sekmesindeyse sağ paneli çift açma (notun üst çubuğu + blokları canlı güncellenir)
+  if(active===noteId) return;
+  const srcWin=d.source_win_id||d.win_id||'';
+  if(srcWin&&srcWin!==WIN_ID) return;
+  const isRunningHere=Boolean(d.session&&ai[d.session]&&ai[d.session].running);
+  if(d.session&&!isChatOpenInThisWindow(d.session,isRunningHere,srcWin)) return;
+  const nm=d.rel.split('/').pop()||d.rel;
+  const verb=d.op==='append'?'Bölüm ekleniyor':(d.op==='write'?'Yazılıyor':'Düzenleniyor');
+  const lbl=`${verb}: ${nm}`+(d.line?` (satır ${d.line})`:'');
+  if(d.phase==='done'&&typeof d.content==='string'){
+    startLiveOfficePreview(d.session||'',d.rel,lbl,d.content);
+  }else{
+    startLiveOfficePreview(d.session||'',d.rel,lbl);
+  }
+}
+function handleLiveOfficeStep(session,step,eventWinId=''){
+  if(!step) return;
+  const raw=typeof step==='string'?step:JSON.stringify(step);
+  const lbl=formatLiveStepBrief(raw);
+  // Bu oturumda aktif bir not üzerinde çalışan ajan varsa onun adım etiketini canlı güncelle
+  if(session){
+    let touchedNote=false;
+    for(const st of noteAgentState.values()){
+      if(st.session===session&&st.phase!=='done'){
+        st.stepText=lbl;
+        st.updatedAt=Date.now();
+        touchedNote=true;
+      }
+    }
+    if(touchedNote&&active&&String(active).startsWith('note:')) renderNoteAgentOverlays();
+  }
+  // Yalnızca gerçek yazma/oluşturma/düzenleme adımlarında belge takibi başlat (salt okuma / sistem dosyalarında asla açma!)
+  const target=isWriteOrCreateDocStep(raw)?extractOfficePathFromText(raw):'';
+  if(target&&!isInternalSystemPath(target)&&liveDocKind(target)){
+    const kind=liveDocKind(target);
+    if(kind==='md'){
+      const noteId=resolveAnyNoteId(target);
+      if(noteId){
+        upsertNoteAgentEntry(session||'',noteId,{phase:'working',stepText:lbl});
+        if(active===noteId){
+          syncLiveNoteFromDisk(session||'',noteId,target,lbl);
+          return;
+        }
+      }
+    }
+    const isRunningHere=Boolean(session&&ai[session]&&ai[session].running);
+    if(session&&!isChatOpenInThisWindow(session,isRunningHere,eventWinId)) return;
+    startLiveOfficePreview(session,target,lbl);
+    return;
+  }
+  // Bu oturum için canlı belge önizlemesi zaten açıksa adım şeridini & hazırlık zaman çizelgesini canlı güncelle
+  if(_liveOffice.timer&&_liveOffice.session===session){
+    pushLiveOfficeTimeline(lbl);
+    updateLiveDocRibbon();
+    if(!_liveOffice.lastSig){
+      const stage=$('#rvBody');
+      if(stage&&stage.querySelector('.rv-prep-stage')) renderLivePrepStage(stage,_liveOffice.target,_liveOffice.kind);
+    }
+    return;
+  }
+}
+function finishLiveOfficePreview(session,touchedFiles,reply,chatOpenHere){
+  let finalTarget='';
+  if(Array.isArray(touchedFiles)){
+    const hit=touchedFiles.find(f=>{
+      const p=typeof f==='string'?f:(f&&(f.rel||f.path)||'');
+      return Boolean(p&&!isInternalSystemPath(p)&&liveDocKind(p));
+    });
+    if(hit){
+      finalTarget=String(typeof hit==='string'?hit:(hit.rel||hit.path)).replace(/\\/g,'/');
+    }
+  }
+  if(!finalTarget&&_liveOffice.session===session&&_liveOffice.target&&!isInternalSystemPath(_liveOffice.target)){
+    finalTarget=_liveOffice.target;
+  }
+  if(!finalTarget&&reply&&/\.(docx|pptx)\b/i.test(reply)){
+    finalTarget=extractOfficePathFromText(reply);
+  }
+  // Dokunulan .md dosyaları açıksa son içeriği sekmeye yansıt
+  if(Array.isArray(touchedFiles)){
+    for(const f of touchedFiles){
+      const p=typeof f==='string'?f:(f&&(f.path||f.rel)||'');
+      if(!p||isInternalSystemPath(p)||liveDocKind(p)!=='md') continue;
+      const nid=resolveAnyNoteId(p);
+      if(nid&&openTabs.includes(nid)) syncLiveNoteFromDisk(session||'',nid,p,'Tamamlandı');
+    }
+  }
+  const wasLive=(_liveOffice.session===session&&Boolean(_liveOffice.timer));
+  const sameTarget=wasLive&&finalTarget&&sameLiveTarget(_liveOffice.target,finalTarget);
+  if(sameTarget){
+    if(_liveOffice.timer){ clearInterval(_liveOffice.timer); _liveOffice.timer=null; }
+    _liveOffice.finishAfterReveal=true;
+    pollLiveOfficePreview(true).finally(()=>{
+      if(!_liveOffice.revealing){
+        _liveOffice.finishAfterReveal=false;
+        const stillPrep=Boolean($('#rvBody .rv-prep-stage'));
+        const tPath=_liveOffice.target||finalTarget;
+        stopLiveOfficePreview(true);
+        _liveOffice.session=''; _liveOffice.steps=[]; _liveOffice.timeline=[];
+        if(stillPrep&&tPath&&!isInternalSystemPath(tPath)){
+          const nm=tPath.split('/').pop()||tPath;
+          openRightViewer(tPath,nm);
+        }
+      }
+    });
+    return;
+  }
+  if(_liveOffice.session===session){
+    stopLiveOfficePreview(wasLive);
+    _liveOffice.session=''; _liveOffice.target=''; _liveOffice.steps=[]; _liveOffice.timeline=[];
+  }
+  if(finalTarget&&!isInternalSystemPath(finalTarget)&&(wasLive||(chatOpenHere&&Array.isArray(touchedFiles)&&touchedFiles.some(f=>{
+    const p=typeof f==='string'?f:(f&&(f.rel||f.path)||'');
+    return /\.(docx|pptx|txt|md)$/i.test(String(p))&&!isInternalSystemPath(p);
+  })))){
+    const nid=liveDocKind(finalTarget)==='md'?resolveAnyNoteId(finalTarget):null;
+    if(nid&&active===nid) return;
+    const nm=finalTarget.split('/').pop()||finalTarget;
+    openRightViewer(finalTarget,nm);
+  }
 }

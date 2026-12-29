@@ -133,7 +133,7 @@
       <button type="button" class="notion-float-lock" id="notionFloatLock" style="display:none" onclick="if(notionState.noteId)toggleNotionLock(notionState.noteId)" aria-label="Düzenleme kilidi"></button>
       <div class="notion-minimap" id="notionMinimap" style="display:none"></div>
     </div>
-    <div class="status"><span id="bgStat"><i class="dot"></i>Yönlendirici hazır</span><span id="stKasa">Kasa: Tüm Kasalar</span><span id="stHealth">Sağlayıcı kontrol ediliyor…</span><span style="margin-left:auto">Ctrl+B sol · Ctrl+J sağ</span></div>
+    <div class="status"><span id="bgStat"><i class="dot"></i>Yönlendirici hazır</span><span id="stKasa">Kasa: Tüm Kasalar</span><span id="stHealth">Sağlayıcı kontrol ediliyor…</span><span style="margin-left:auto">Ctrl+Q sol · Ctrl+E sağ · Ctrl+D ikisi</span></div>
   </section>
 
   <!-- SAĞ -->
@@ -141,10 +141,11 @@
     <div class="resizer resizer-r" id="resRight" title="Sürükle: Sağ paneli boyutlandır · Çift tıkla: Sıfırla"></div>
     <div class="pane-in">
     <div class="rtabs" id="rtabsBar">
-      <div class="rt" id="rtViewerReturn" style="display:none;color:var(--cu);font-weight:600;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" onclick="showRightViewerPane()" title="Sağ paneldeki açık belgeye dön">📄 Belge</div>
       <div class="rt" data-rt="studio" style="display:none">Studio</div>
       <div class="rt" data-rt="saved" style="display:none">Kayıtlar</div>
       <div class="rt on" data-rt="ai">AI</div>
+      <div class="rt" data-rt="viewer" id="rtViewerTab" style="display:none;color:var(--cu);font-weight:600;max-width:150px;overflow:hidden;text-overflow:ellipsis">👁 Önizleme</div>
+      <div class="rt" data-rt="code" id="rtCodeTab" title="Kod IDE & Çalıştırıcı">⌨ Kod</div>
       <div class="rt" data-rt="skills">Skill'ler</div>
       <div class="rt" data-rt="props">Özellikler</div>
       <div class="rt" data-rt="router">Yönlendirici</div>
@@ -165,6 +166,8 @@
       </div>
     </div>
 
+    <div class="rbody" id="rb-code" style="padding:0"></div>
+
     <div class="rbody" id="rb-studio" style="padding:0"></div>
 
     <div class="rbody" id="rb-saved" style="padding:0"></div>
@@ -181,6 +184,7 @@
         <div class="msg-row a"><div class="msg">Merhaba! Açık olan notun ve sol panelde işaretli <b>Kasa kaynaklarının</b> gerçek içeriğine bağlıyım. Soru sorabilir, özet/sınav föyü isteyebilir veya sağdan bir <b>Skill</b> çalıştırabilirsin.</div></div>
       </div>
       <div class="gem-side-foot" id="sideGemFoot">
+        <div class="chat-queue" data-queue-for="side_ai"></div>
         <div class="gem-box exp gem-compact" data-gem-sess="side_ai">
           <div class="chat-att-bar gem-att-bar" id="sideAttach"></div>
           <textarea id="chatIn" rows="1" placeholder="AgyDesk'e sorun…"></textarea>
@@ -189,7 +193,7 @@
             <button type="button" class="gem-eff-pill gem-unified-pill" data-msess="side_ai" data-showmode="0" onclick="toggleGemModelMenu(this,'side_ai',false)" title="Model &amp; Düşünme Derinliği (Effort)"><span class="gem-u-eff">Oto · Low</span><svg class="gem-chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
             <button class="gem-ic mem-toggle on" type="button" title="Hafıza Grafı (açık/kapalı)" onclick="toggleMemoryEnabled(event)">🧠</button>
             <button class="gem-ic gem-mic" type="button" title="Sesle yaz (Türkçe dikte)" onclick="toggleGemMic(this,'chatIn')"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v4M8 21h8"/></svg></button>
-            <button class="gem-send" id="send" type="button" title="Gönder (Enter)"><svg class="ic-up" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg><svg class="ic-stop" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" style="display:none"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg></button>
+            <button class="gem-send" id="send" type="button" title="Gönder (Enter) · Sağ tık: Zamanlı gönder" oncontextmenu="openGemSchedContextMenu(event,this,'side_ai','chatIn')"><svg class="ic-up" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg><svg class="ic-stop" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" style="display:none"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg></button>
           </div>
         </div>
       </div>

@@ -30,9 +30,16 @@ def _is_restricted_session(session: str) -> bool:
     return session == "side_ai" or session == "src_ai" or session.startswith("src_ai__")
 
 
+_CODE_PANEL_RULE = (
+    "Kod çıktısı kuralı: Kendi arka plan işlemlerin için çalıştırdığın komut/kodları ekrana basma. "
+    "Kullanıcıya kod yazarken veya düzeltirken kısa kod parçalarını/değişikliklerini sohbette normal ```dil bloğuyla ver; "
+    "uzun veya doğrudan çalıştırılabilir kodları ise sağ Kod panelinde açılması için ```dil panel (isteğe bağlı dosya adı: ```python panel app.py) şeklinde ver."
+)
+
+
 def _ws_hint_for(session: str) -> str:
     if not _is_restricted_session(session):
-        return f"[AgyAI CLI: tam erişim aktif. Kasa: {VAULT_DIR}. Not açmak için [[Dosya_Adi]] yaz.]\n\n"
+        return f"[AgyAI CLI: tam erişim aktif. Kasa: {VAULT_DIR}. Not açmak için [[Dosya_Adi]] yaz. {_CODE_PANEL_RULE}]\n\n"
     drive_rule = ""
     for cand in (r"G:\Drive'ım", r"G:\My Drive"):
         if Path(cand).exists():
@@ -45,7 +52,7 @@ def _ws_hint_for(session: str) -> str:
     return (
         f"[AgyDesk Kısıtlı Çalışma Modu (yalnızca Kasa/Drive/Görsel/Web arama/PDF üretimi/Dosya kopyalama-taşıma-senkron; proje/genel shell kapalı). Kasa: {VAULT_DIR}. {_WRITE_RULE}{drive_rule} "
         f'İkili dosya (PDF, görsel, PPTX vb.) veya klasör kopyalamak/taşımak/yedeklemek için run_command ile: {guard_exe} --copy "<kaynak>" "<hedef>" (veya --move, --sync) çalıştır. '
-        "Not açmak için [[Dosya_Adi]] yaz. Matematik: $...$/$$...$$. ASCII çizme; devre için ```sema trafo-esdeger|trafo-bosta|trafo-kisadevre|trafo-baglanti|dc-sont```, akış için ```mermaid``` (alt çizgisiz etiket) kullan.]\n\n"
+        f"Not açmak için [[Dosya_Adi]] yaz. {_CODE_PANEL_RULE} Matematik: $...$/$$...$$. ASCII çizme; devre için ```sema trafo-esdeger|trafo-bosta|trafo-kisadevre|trafo-baglanti|dc-sont```, akış için ```mermaid``` (alt çizgisiz etiket) kullan.]\n\n"
     )
 
 _ALLOWED_ORIGINS = (

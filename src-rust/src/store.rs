@@ -482,8 +482,62 @@ pub fn init() {
         CREATE TABLE IF NOT EXISTS agy_usage_cache(
           id INTEGER PRIMARY KEY CHECK(id=1), raw TEXT, ts REAL);
         CREATE TABLE IF NOT EXISTS trusted_html(
-          path TEXT PRIMARY KEY, granted_ts REAL);",
+          path TEXT PRIMARY KEY, granted_ts REAL);
+        CREATE TABLE IF NOT EXISTS task_lists(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          title TEXT NOT NULL,
+          color TEXT DEFAULT '',
+          icon TEXT DEFAULT '☐',
+          kasa TEXT DEFAULT '',
+          sort_mode TEXT DEFAULT 'manual',
+          position INTEGER DEFAULT 0,
+          visible INTEGER DEFAULT 1,
+          created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS tasks(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          list_id INTEGER NOT NULL REFERENCES task_lists(id) ON DELETE CASCADE,
+          parent_id INTEGER DEFAULT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+          title TEXT NOT NULL,
+          notes TEXT DEFAULT '',
+          due_date TEXT DEFAULT '',
+          due_time TEXT DEFAULT '',
+          deadline TEXT DEFAULT '',
+          starred INTEGER DEFAULT 0,
+          status TEXT DEFAULT 'open',
+          condition_type TEXT DEFAULT '',
+          condition_text TEXT DEFAULT '',
+          condition_state TEXT DEFAULT '',
+          depends_on_id INTEGER DEFAULT NULL REFERENCES tasks(id) ON DELETE SET NULL,
+          fallback_mode TEXT DEFAULT 'skip',
+          fallback_text TEXT DEFAULT '',
+          position INTEGER DEFAULT 0,
+          origin TEXT DEFAULT 'user',
+          source_ref TEXT DEFAULT '',
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          completed_at INTEGER DEFAULT NULL
+        );
+        CREATE TABLE IF NOT EXISTS gtasks_sync_map(
+          entity_type TEXT NOT NULL,
+          local_id INTEGER NOT NULL,
+          google_id TEXT NOT NULL,
+          google_list TEXT DEFAULT '',
+          last_hash TEXT NOT NULL,
+          PRIMARY KEY (entity_type, local_id)
+        );",
     );
+
+    let n_tlists: i64 = c
+        .query_row("SELECT COUNT(*) FROM task_lists", [], |r| r.get(0))
+        .unwrap_or(0);
+    if n_tlists == 0 {
+        let now_i = now_ts() as i64;
+        let _ = c.execute(
+            "INSERT INTO task_lists(title,color,icon,kasa,sort_mode,position,visible,created_at) VALUES(?1,'','☐','','manual',0,1,?2)",
+            params!["Görevlerim", now_i],
+        );
+    }
 
     if let Ok(raw) = c.query_row("SELECT raw FROM agy_usage_cache WHERE id=1", [], |r| {
         r.get::<_, String>(0)
@@ -997,6 +1051,421 @@ pub fn add_cal_event(day: i64, title: &str, kind: &str, kasa: &str) -> Value {
 pub fn del_cal_event(ev_id: i64) {
     if let Ok(c) = open_conn() {
         let _ = c.execute("DELETE FROM cal_events WHERE id=?1", params![ev_id]);
+    }
+}
+
+pub fn get_cal_version_sig() -> (i64, i64, i64) {
+    let Ok(c) = open_conn() else { return (0, 0, 0) };
+    c.query_row(
+        "SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(SUM(LENGTH(title) * 31 + LENGTH(kasa) * 17 + day * 7 + id), 0) FROM cal_events",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .unwrap_or((0, 0, 0))
+}
+
+fn task_row_to_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
+    Ok(json!({
+        "id": r.get::<_, i64>(0)?,
+        "list_id": r.get::<_, i64>(1)?,
+        "parent_id": r.get::<_, Option<i64>>(2)?,
+        "title": r.get::<_, String>(3)?,
+        "notes": r.get::<_, String>(4)?,
+        "due_date": r.get::<_, String>(5)?,
+        "due_time": r.get::<_, String>(6)?,
+        "deadline": r.get::<_, String>(7)?,
+        "starred": r.get::<_, i64>(8)? != 0,
+        "status": r.get::<_, String>(9)?,
+        "condition_type": r.get::<_, String>(10)?,
+        "condition_text": r.get::<_, String>(11)?,
+        "condition_state": r.get::<_, String>(12)?,
+        "depends_on_id": r.get::<_, Option<i64>>(13)?,
+        "fallback_mode": r.get::<_, String>(14)?,
+        "fallback_text": r.get::<_, String>(15)?,
+        "position": r.get::<_, i64>(16)?,
+        "origin": r.get::<_, String>(17)?,
+        "source_ref": r.get::<_, String>(18)?,
+        "created_at": r.get::<_, i64>(19)?,
+        "updated_at": r.get::<_, i64>(20)?,
+        "completed_at": r.get::<_, Option<i64>>(21)?,
+    }))
+}
+
+const TASK_SELECT_COLS: &str = "id, list_id, parent_id, title, notes, due_date, due_time, deadline, starred, status, condition_type, condition_text, condition_state, depends_on_id, fallback_mode, fallback_text, position, origin, source_ref, created_at, updated_at, completed_at";
+
+pub fn get_tasks_version_sig() -> (i64, i64, i64) {
+    let Ok(c) = open_conn() else { return (0, 0, 0) };
+    let (tc, tu): (i64, i64) = c
+        .query_row(
+            "SELECT COUNT(*), COALESCE(MAX(updated_at), 0) FROM tasks",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap_or((0, 0));
+    let lc: i64 = c
+        .query_row("SELECT COUNT(*) FROM task_lists", [], |r| r.get(0))
+        .unwrap_or(0);
+    (tc, tu, lc)
+}
+
+pub fn get_tasks_state() -> Value {
+    let mut lists = Vec::new();
+    let mut tasks = Vec::new();
+    let Ok(c) = open_conn() else {
+        return json!({ "lists": lists, "tasks": tasks });
+    };
+    if let Ok(mut st) = c.prepare(
+        "SELECT id, title, color, icon, kasa, sort_mode, position, visible, created_at
+         FROM task_lists ORDER BY position ASC, id ASC",
+    ) {
+        if let Ok(rows) = st.query_map([], |r| {
+            Ok(json!({
+                "id": r.get::<_, i64>(0)?,
+                "title": r.get::<_, String>(1)?,
+                "color": r.get::<_, String>(2)?,
+                "icon": r.get::<_, String>(3)?,
+                "kasa": r.get::<_, String>(4)?,
+                "sort_mode": r.get::<_, String>(5)?,
+                "position": r.get::<_, i64>(6)?,
+                "visible": r.get::<_, i64>(7)? != 0,
+                "created_at": r.get::<_, i64>(8)?,
+            }))
+        }) {
+            for r in rows.flatten() {
+                lists.push(r);
+            }
+        }
+    }
+    let q = format!(
+        "SELECT {} FROM tasks ORDER BY position ASC, id ASC",
+        TASK_SELECT_COLS
+    );
+    if let Ok(mut st) = c.prepare(&q) {
+        if let Ok(rows) = st.query_map([], task_row_to_json) {
+            for r in rows.flatten() {
+                tasks.push(r);
+            }
+        }
+    }
+    json!({ "lists": lists, "tasks": tasks })
+}
+
+pub fn add_task_list(title: &str, color: &str, icon: &str, kasa: &str) -> Value {
+    let clean = title.trim();
+    let ic = if icon.trim().is_empty() { "☐" } else { icon.trim() };
+    let now_i = now_ts() as i64;
+    if let Ok(c) = open_conn() {
+        let next_pos: i64 = c
+            .query_row("SELECT COALESCE(MAX(position), -1) + 1 FROM task_lists", [], |r| r.get(0))
+            .unwrap_or(0);
+        let _ = c.execute(
+            "INSERT INTO task_lists(title, color, icon, kasa, sort_mode, position, visible, created_at)
+             VALUES(?1, ?2, ?3, ?4, 'manual', ?5, 1, ?6)",
+            params![clean, color.trim(), ic, kasa.trim(), next_pos, now_i],
+        );
+        let id = c.last_insert_rowid();
+        return json!({
+            "id": id,
+            "title": clean,
+            "color": color.trim(),
+            "icon": ic,
+            "kasa": kasa.trim(),
+            "sort_mode": "manual",
+            "position": next_pos,
+            "visible": true,
+            "created_at": now_i,
+        });
+    }
+    json!({ "id": 0, "title": clean })
+}
+
+pub fn update_task_list(id: i64, patch: &Value) -> Option<Value> {
+    let c = open_conn().ok()?;
+    if let Some(v) = patch.get("title").and_then(|x| x.as_str()) {
+        let t = v.trim();
+        if !t.is_empty() {
+            let _ = c.execute("UPDATE task_lists SET title=?1 WHERE id=?2", params![t, id]);
+        }
+    }
+    if let Some(v) = patch.get("color").and_then(|x| x.as_str()) {
+        let _ = c.execute("UPDATE task_lists SET color=?1 WHERE id=?2", params![v.trim(), id]);
+    }
+    if let Some(v) = patch.get("icon").and_then(|x| x.as_str()) {
+        let _ = c.execute("UPDATE task_lists SET icon=?1 WHERE id=?2", params![v.trim(), id]);
+    }
+    if let Some(v) = patch.get("kasa").and_then(|x| x.as_str()) {
+        let _ = c.execute("UPDATE task_lists SET kasa=?1 WHERE id=?2", params![v.trim(), id]);
+    }
+    if let Some(v) = patch.get("sort_mode").and_then(|x| x.as_str()) {
+        let _ = c.execute("UPDATE task_lists SET sort_mode=?1 WHERE id=?2", params![v.trim(), id]);
+    }
+    if let Some(v) = patch.get("visible").and_then(|x| x.as_bool()) {
+        let _ = c.execute("UPDATE task_lists SET visible=?1 WHERE id=?2", params![if v { 1 } else { 0 }, id]);
+    }
+    if let Some(v) = patch.get("position").and_then(|x| x.as_i64()) {
+        let _ = c.execute("UPDATE task_lists SET position=?1 WHERE id=?2", params![v, id]);
+    }
+    c.query_row(
+        "SELECT id, title, color, icon, kasa, sort_mode, position, visible, created_at FROM task_lists WHERE id=?1",
+        params![id],
+        |r| {
+            Ok(json!({
+                "id": r.get::<_, i64>(0)?,
+                "title": r.get::<_, String>(1)?,
+                "color": r.get::<_, String>(2)?,
+                "icon": r.get::<_, String>(3)?,
+                "kasa": r.get::<_, String>(4)?,
+                "sort_mode": r.get::<_, String>(5)?,
+                "position": r.get::<_, i64>(6)?,
+                "visible": r.get::<_, i64>(7)? != 0,
+                "created_at": r.get::<_, i64>(8)?,
+            }))
+        },
+    )
+    .ok()
+}
+
+pub fn del_task_list(id: i64) {
+    if let Ok(c) = open_conn() {
+        let _ = c.execute("DELETE FROM tasks WHERE list_id=?1", params![id]);
+        let _ = c.execute("DELETE FROM task_lists WHERE id=?1", params![id]);
+    }
+}
+
+pub fn add_task(req: &Value) -> Value {
+    let now_i = now_ts() as i64;
+    let Ok(c) = open_conn() else { return json!({}) };
+    let mut list_id = req.get("list_id").and_then(|x| x.as_i64()).unwrap_or(0);
+    if list_id <= 0 {
+        list_id = c
+            .query_row("SELECT id FROM task_lists ORDER BY position ASC, id ASC LIMIT 1", [], |r| r.get(0))
+            .unwrap_or(1);
+    }
+    let mut parent_id = req.get("parent_id").and_then(|x| x.as_i64());
+    // Enforce max 1 level of subtasks (Google Tasks API v1 parity)
+    if let Some(pid) = parent_id {
+        let grandparent: Option<i64> = c
+            .query_row("SELECT parent_id FROM tasks WHERE id=?1", params![pid], |r| r.get(0))
+            .ok()
+            .flatten();
+        if let Some(gp) = grandparent {
+            parent_id = Some(gp);
+        }
+    }
+    let title = req.get("title").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    let notes = req.get("notes").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let due_date = req.get("due_date").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    let due_time = req.get("due_time").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    let deadline = req.get("deadline").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    let starred = if req.get("starred").and_then(|x| x.as_bool()).unwrap_or(false) { 1 } else { 0 };
+    let depends_on_id = req.get("depends_on_id").and_then(|x| x.as_i64());
+    let cond_text = req.get("condition_text").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    let mut cond_type = req.get("condition_type").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    if cond_type.is_empty() {
+        if depends_on_id.is_some() {
+            cond_type = "after_task".to_string();
+        } else if !cond_text.is_empty() {
+            cond_type = "manual".to_string();
+        }
+    }
+    let mut cond_state = req.get("condition_state").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    if cond_state.is_empty() && !cond_type.is_empty() {
+        cond_state = "pending".to_string();
+    }
+    let fallback_mode = req.get("fallback_mode").and_then(|x| x.as_str()).unwrap_or("skip").trim().to_string();
+    let fallback_text = req.get("fallback_text").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    let origin = req.get("origin").and_then(|x| x.as_str()).unwrap_or("user").trim().to_string();
+    let source_ref = req.get("source_ref").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+
+    let next_pos: i64 = c
+        .query_row(
+            "SELECT COALESCE(MAX(position), -1) + 1 FROM tasks WHERE list_id=?1",
+            params![list_id],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+
+    let _ = c.execute(
+        "INSERT INTO tasks(
+            list_id, parent_id, title, notes, due_date, due_time, deadline,
+            starred, status, condition_type, condition_text, condition_state,
+            depends_on_id, fallback_mode, fallback_text, position, origin,
+            source_ref, created_at, updated_at, completed_at
+         ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'open',?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?18,NULL)",
+        params![
+            list_id, parent_id, title, notes, due_date, due_time, deadline,
+            starred, cond_type, cond_text, cond_state, depends_on_id,
+            fallback_mode, fallback_text, next_pos, origin, source_ref, now_i
+        ],
+    );
+    let id = c.last_insert_rowid();
+    let q = format!("SELECT {} FROM tasks WHERE id=?1", TASK_SELECT_COLS);
+    c.query_row(&q, params![id], task_row_to_json)
+        .unwrap_or_else(|_| json!({ "id": id, "title": title }))
+}
+
+pub fn update_task(id: i64, patch: &Value) -> Option<Value> {
+    let c = open_conn().ok()?;
+    let now_i = now_ts() as i64;
+    if let Some(v) = patch.get("list_id").and_then(|x| x.as_i64()) {
+        let _ = c.execute("UPDATE tasks SET list_id=?1 WHERE id=?2", params![v, id]);
+    }
+    if let Some(v) = patch.get("parent_id") {
+        let pid = v.as_i64();
+        let _ = c.execute("UPDATE tasks SET parent_id=?1 WHERE id=?2", params![pid, id]);
+    }
+    if let Some(v) = patch.get("title").and_then(|x| x.as_str()) {
+        let t = v.trim();
+        if !t.is_empty() {
+            let _ = c.execute("UPDATE tasks SET title=?1 WHERE id=?2", params![t, id]);
+        }
+    }
+    if let Some(v) = patch.get("notes").and_then(|x| x.as_str()) {
+        let _ = c.execute("UPDATE tasks SET notes=?1 WHERE id=?2", params![v, id]);
+    }
+    if let Some(v) = patch.get("due_date").and_then(|x| x.as_str()) {
+        let _ = c.execute("UPDATE tasks SET due_date=?1 WHERE id=?2", params![v.trim(), id]);
+    }
+    if let Some(v) = patch.get("due_time").and_then(|x| x.as_str()) {
+        let _ = c.execute("UPDATE tasks SET due_time=?1 WHERE id=?2", params![v.trim(), id]);
+    }
+    if let Some(v) = patch.get("deadline").and_then(|x| x.as_str()) {
+        let _ = c.execute("UPDATE tasks SET deadline=?1 WHERE id=?2", params![v.trim(), id]);
+    }
+    if let Some(v) = patch.get("starred").and_then(|x| x.as_bool()) {
+        let _ = c.execute("UPDATE tasks SET starred=?1 WHERE id=?2", params![if v { 1 } else { 0 }, id]);
+    }
+    if let Some(v) = patch.get("condition_type").and_then(|x| x.as_str()) {
+        let _ = c.execute("UPDATE tasks SET condition_type=?1 WHERE id=?2", params![v.trim(), id]);
+    }
+    if let Some(v) = patch.get("condition_text").and_then(|x| x.as_str()) {
+        let ct = v.trim();
+        let _ = c.execute("UPDATE tasks SET condition_text=?1 WHERE id=?2", params![ct, id]);
+        if ct.is_empty() && patch.get("condition_type").is_none() {
+            let _ = c.execute("UPDATE tasks SET condition_type='', condition_state='' WHERE id=?1 AND depends_on_id IS NULL", params![id]);
+        } else if !ct.is_empty() {
+            let _ = c.execute("UPDATE tasks SET condition_type=CASE WHEN condition_type='' THEN 'manual' ELSE condition_type END, condition_state=CASE WHEN condition_state='' THEN 'pending' ELSE condition_state END WHERE id=?1", params![id]);
+        }
+    }
+    if let Some(v) = patch.get("condition_state").and_then(|x| x.as_str()) {
+        let _ = c.execute("UPDATE tasks SET condition_state=?1 WHERE id=?2", params![v.trim(), id]);
+    }
+    if let Some(v) = patch.get("depends_on_id") {
+        let dep = v.as_i64();
+        let _ = c.execute("UPDATE tasks SET depends_on_id=?1 WHERE id=?2", params![dep, id]);
+    }
+    if let Some(v) = patch.get("fallback_mode").and_then(|x| x.as_str()) {
+        let _ = c.execute("UPDATE tasks SET fallback_mode=?1 WHERE id=?2", params![v.trim(), id]);
+    }
+    if let Some(v) = patch.get("fallback_text").and_then(|x| x.as_str()) {
+        let _ = c.execute("UPDATE tasks SET fallback_text=?1 WHERE id=?2", params![v.trim(), id]);
+    }
+    if let Some(v) = patch.get("source_ref").and_then(|x| x.as_str()) {
+        let _ = c.execute("UPDATE tasks SET source_ref=?1 WHERE id=?2", params![v.trim(), id]);
+    }
+    if let Some(v) = patch.get("position").and_then(|x| x.as_i64()) {
+        let _ = c.execute("UPDATE tasks SET position=?1 WHERE id=?2", params![v, id]);
+    }
+    if let Some(v) = patch.get("status").and_then(|x| x.as_str()) {
+        let st = match v.trim() {
+            "done" | "completed" => "done",
+            "skipped" => "skipped",
+            _ => "open",
+        };
+        let comp: Option<i64> = if st == "open" { None } else { Some(now_i) };
+        let _ = c.execute(
+            "UPDATE tasks SET status=?1, completed_at=?2 WHERE id=?3",
+            params![st, comp, id],
+        );
+        // Unlock tasks that depend on this task when marked done
+        if st == "done" {
+            let _ = c.execute(
+                "UPDATE tasks SET condition_state='met', updated_at=?1
+                 WHERE depends_on_id=?2 AND condition_state='pending'",
+                params![now_i, id],
+            );
+        }
+    }
+    let _ = c.execute("UPDATE tasks SET updated_at=?1 WHERE id=?2", params![now_i, id]);
+    let q = format!("SELECT {} FROM tasks WHERE id=?1", TASK_SELECT_COLS);
+    c.query_row(&q, params![id], task_row_to_json).ok()
+}
+
+pub fn eval_task_condition(id: i64, result: &str) -> Option<Value> {
+    let c = open_conn().ok()?;
+    let now_i = now_ts() as i64;
+    let q = format!("SELECT {} FROM tasks WHERE id=?1", TASK_SELECT_COLS);
+    let cur = c.query_row(&q, params![id], task_row_to_json).ok()?;
+    let mut spawned: Option<Value> = None;
+
+    match result.trim() {
+        "met" => {
+            let _ = c.execute(
+                "UPDATE tasks SET condition_state='met', status='open', completed_at=NULL, updated_at=?1 WHERE id=?2",
+                params![now_i, id],
+            );
+        }
+        "failed" | "skip" => {
+            let _ = c.execute(
+                "UPDATE tasks SET condition_state='failed', status='skipped', completed_at=?1, updated_at=?1 WHERE id=?2",
+                params![now_i, id],
+            );
+            let fb_mode = cur.get("fallback_mode").and_then(|x| x.as_str()).unwrap_or("skip");
+            let fb_text = cur.get("fallback_text").and_then(|x| x.as_str()).unwrap_or("").trim();
+            if fb_mode == "spawn_task" && !fb_text.is_empty() {
+                let list_id = cur.get("list_id").and_then(|x| x.as_i64()).unwrap_or(1);
+                let orig_title = cur.get("title").and_then(|x| x.as_str()).unwrap_or("");
+                let note = format!("B Planı (Es geçilen görev: {})", orig_title);
+                let new_task = add_task(&json!({
+                    "list_id": list_id,
+                    "title": fb_text,
+                    "notes": note,
+                    "origin": "fallback",
+                    "source_ref": format!("fallback:{}", id),
+                }));
+                spawned = Some(new_task);
+            }
+        }
+        _ => {
+            let _ = c.execute(
+                "UPDATE tasks SET condition_state='pending', status='open', completed_at=NULL, updated_at=?1 WHERE id=?2",
+                params![now_i, id],
+            );
+        }
+    }
+    let updated = c.query_row(&q, params![id], task_row_to_json).ok()?;
+    Some(json!({ "task": updated, "spawned_task": spawned }))
+}
+
+pub fn del_task(id: i64) {
+    if let Ok(c) = open_conn() {
+        let _ = c.execute("DELETE FROM tasks WHERE parent_id=?1", params![id]);
+        let _ = c.execute("DELETE FROM tasks WHERE id=?1", params![id]);
+    }
+}
+
+pub fn reorder_tasks(items: &[(i64, i64, i64)]) {
+    let Ok(c) = open_conn() else { return };
+    let now_i = now_ts() as i64;
+    for (tid, list_id, pos) in items {
+        let _ = c.execute(
+            "UPDATE tasks SET list_id=?1, position=?2, updated_at=?3 WHERE id=?4",
+            params![list_id, pos, now_i, tid],
+        );
+    }
+}
+
+pub fn clear_completed_tasks(list_id: Option<i64>) -> i64 {
+    let Ok(c) = open_conn() else { return 0 };
+    if let Some(lid) = list_id {
+        c.execute(
+            "DELETE FROM tasks WHERE list_id=?1 AND status IN ('done','skipped')",
+            params![lid],
+        )
+        .unwrap_or(0) as i64
+    } else {
+        c.execute("DELETE FROM tasks WHERE status IN ('done','skipped')", [])
+            .unwrap_or(0) as i64
     }
 }
 

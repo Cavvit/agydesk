@@ -20,7 +20,7 @@ use axum::{
         sse::{Event, KeepAlive, Sse},
         IntoResponse, Response,
     },
-    routing::{delete, get, post},
+    routing::{delete, get, patch, post},
     Json, Router,
 };
 use config::{provider_spec, ROOT, VAULT_DIR, WORKSPACE};
@@ -60,7 +60,7 @@ fn app_user_model_id_for_mode(is_reader: bool) -> &'static str {
 }
 
 #[cfg(target_os = "windows")]
-fn init_windows_process_lifecycle(is_reader: bool) {
+fn init_windows_process_lifecycle(is_reader: bool, use_job_object: bool) {
     #[link(name = "shell32")]
     extern "system" {
         fn SetCurrentProcessExplicitAppUserModelID(app_id: *const u16) -> i32;
@@ -116,28 +116,35 @@ fn init_windows_process_lifecycle(is_reader: bool) {
         .collect();
     unsafe {
         let _ = SetCurrentProcessExplicitAppUserModelID(app_id.as_ptr());
-        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-        if job != 0 {
-            let mut info: JobObjectExtendedLimitInformation = std::mem::zeroed();
-            info.basic_limit_information.limit_flags =
-                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
-            let ok = SetInformationJobObject(
-                job,
-                JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
-                &info as *const _ as *const std::ffi::c_void,
-                std::mem::size_of::<JobObjectExtendedLimitInformation>() as u32,
-            );
-            if ok != 0 && AssignProcessToJobObject(job, GetCurrentProcess()) != 0 {
-                PROCESS_JOB_HANDLE.store(job, Ordering::Relaxed);
-            } else {
-                CloseHandle(job);
+        // Never attach GUI WebView2 host processes to JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE:
+        // all AgyDesk windows share %LOCALAPPDATA%\AgyDesk\webview2_data, so WebView2 spawns
+        // a single shared msedgewebview2.exe browser/GPU tree under the first window. Killing
+        // that job when the first window closes terminates the shared WebView2 runtime and
+        // turns every other open AgyDesk window black.
+        if use_job_object {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job != 0 {
+                let mut info: JobObjectExtendedLimitInformation = std::mem::zeroed();
+                info.basic_limit_information.limit_flags =
+                    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+                let ok = SetInformationJobObject(
+                    job,
+                    JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+                    &info as *const _ as *const std::ffi::c_void,
+                    std::mem::size_of::<JobObjectExtendedLimitInformation>() as u32,
+                );
+                if ok != 0 && AssignProcessToJobObject(job, GetCurrentProcess()) != 0 {
+                    PROCESS_JOB_HANDLE.store(job, Ordering::Relaxed);
+                } else {
+                    CloseHandle(job);
+                }
             }
         }
     }
 }
 
 #[cfg(not(target_os = "windows"))]
-fn init_windows_process_lifecycle(_is_reader: bool) {}
+fn init_windows_process_lifecycle(_is_reader: bool, _use_job_object: bool) {}
 
 fn is_main_agydesk_window_title(title: &str) -> bool {
     let t = title.trim();
@@ -580,14 +587,24 @@ fn hydrate_pet_state(ps: &mut PetState) {
     if ps.pet_sound.is_none() {
         ps.pet_sound = Some(
             ui.get("pet_sound")
-                .and_then(|v| v.as_bool())
+                .and_then(|v| {
+                    v.as_bool().or_else(|| match v.as_str().map(|s| s.trim()) {
+                        Some("true") | Some("1") => Some(true),
+                        Some("false") | Some("0") => Some(false),
+                        _ => None,
+                    })
+                })
                 .unwrap_or(true),
         );
     }
     if ps.pet_volume.is_none() {
         ps.pet_volume = Some(
             ui.get("pet_volume")
-                .and_then(|v| v.as_f64())
+                .and_then(|v| {
+                    v.as_f64()
+                        .or_else(|| v.as_str().and_then(|s| s.trim().parse::<f64>().ok()))
+                })
+                .filter(|x| x.is_finite())
                 .map(|x| (x as f32).clamp(0.0, 1.0))
                 .unwrap_or(1.0),
         );
@@ -632,9 +649,11 @@ struct AppState {
     tx: broadcast::Sender<Value>,
     tasks: Arc<Mutex<HashMap<String, JoinHandle<()>>>>,
     steps: Arc<Mutex<HashMap<String, String>>>,
+    session_wins: Arc<Mutex<HashMap<String, String>>>,
     src_hashes: Arc<Mutex<HashMap<String, u64>>>,
     mem_hashes: Arc<Mutex<HashMap<String, u64>>>,
     session_tokens: Arc<Mutex<HashMap<String, (String, i64)>>>,
+    last_provider: Arc<Mutex<HashMap<String, String>>>,
     auth_needed: Arc<AtomicBool>,
     auth_running: Arc<AtomicBool>,
     guard_pending: Arc<Mutex<HashMap<String, (String, oneshot::Sender<bool>)>>>,
@@ -693,6 +712,36 @@ impl AppState {
         }
     }
 
+    fn get_last_provider(&self, sess: &str) -> Option<String> {
+        self.last_provider
+            .lock()
+            .ok()
+            .and_then(|m| m.get(sess).cloned())
+    }
+
+    fn set_last_provider(&self, sess: &str, prov: &str) {
+        if let Ok(mut m) = self.last_provider.lock() {
+            m.insert(sess.to_string(), prov.to_string());
+        }
+    }
+
+    fn set_session_win(&self, sess: &str, win_id: Option<&str>) {
+        if let Ok(mut m) = self.session_wins.lock() {
+            if let Some(w) = win_id.map(str::trim).filter(|s| !s.is_empty()) {
+                m.insert(sess.to_string(), w.to_string());
+            } else {
+                m.remove(sess);
+            }
+        }
+    }
+
+    fn get_session_win(&self, sess: &str) -> Option<String> {
+        self.session_wins
+            .lock()
+            .ok()
+            .and_then(|m| m.get(sess).cloned())
+    }
+
     fn compute_turn_tokens(&self, sess: &str, conv_id: Option<&str>, total_tokens: i64) -> i64 {
         if total_tokens <= 0 {
             return 0;
@@ -713,9 +762,13 @@ impl AppState {
     }
 
     fn emit(&self, event: &str, mut data: Value) {
+        let sess_owned = data
+            .get("session")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
         if event == "step" {
             if let (Some(sess), Some(st)) = (
-                data.get("session").and_then(|v| v.as_str()),
+                sess_owned.as_deref(),
                 data.get("step").and_then(|v| v.as_str()),
             ) {
                 if let Ok(mut map) = self.steps.lock() {
@@ -725,16 +778,39 @@ impl AppState {
         }
         if let Some(obj) = data.as_object_mut() {
             obj.insert("event".to_string(), json!(event));
+            if let Some(sess) = sess_owned.as_deref() {
+                if let Some(win_id) = self.get_session_win(sess) {
+                    if matches!(
+                        event,
+                        "step"
+                            | "delta"
+                            | "live_tokens"
+                            | "memory_hit"
+                            | "memory_suggest"
+                            | "doc_live_update"
+                            | "done"
+                            | "error"
+                    ) {
+                        obj.entry("win_id".to_string())
+                            .or_insert_with(|| json!(win_id));
+                    } else if event == "note_agent_activity" {
+                        obj.entry("source_win_id".to_string())
+                            .or_insert_with(|| json!(win_id));
+                    }
+                }
+            }
         }
         let _ = self.tx.send(data);
     }
 }
 
+const CODE_PANEL_RULE: &str = "Kod çıktısı kuralı: Kendi arka plan işlemlerin için çalıştırdığın komut/kodları ekrana basma. Kullanıcıya kod yazarken veya düzeltirken kısa kod parçalarını/değişikliklerini sohbette normal ```dil bloğuyla ver; uzun veya doğrudan çalıştırılabilir kodları ise sağ Kod panelinde açılması için ```dil panel (isteğe bağlı dosya adı: ```python panel app.py) şeklinde ver.";
+
 fn ws_hint_for(session: &str) -> String {
     let vd = VAULT_DIR.to_string_lossy();
     if !config::is_restricted_session(session) {
         return format!(
-            "[AgyAI CLI: tam erişim aktif. Kasa: {vd}. Not açmak için [[Dosya_Adi]] yaz.]\n\n"
+            "[AgyAI CLI: tam erişim aktif. Kasa: {vd}. Not açmak için [[Dosya_Adi]] yaz. {CODE_PANEL_RULE} Görsel üretim/anlatım istendiğinde öncelikle `image-generator` (Nano Banana) alt ajanını kullan; kota/limit hatası verirse Python (`matplotlib`) veya Mermaid'e düş.]\n\n"
         );
     }
     let write_rule = if vault::is_split_vault() {
@@ -769,19 +845,30 @@ fn ws_hint_for(session: &str) -> String {
         String::new()
     };
     let mode_label = if config::is_study_session(session) {
-        "AgyStudy Çalışma Modu (Kasa/Drive otomatik; İndirilenler/Masaüstü/Belgeler/Resimler/Drive-yazma/terminal/Chrome tarayıcı kullanıcı onaylı; proje/yapılandırma kapalı)"
+        "AgyStudy Çalışma Modu (Kasa/Drive/AgyCal otomatik; İndirilenler/Masaüstü/Belgeler/Resimler/Drive-yazma/terminal/Chrome tarayıcı kullanıcı onaylı; proje/yapılandırma kapalı)"
     } else {
-        "AgyDesk Kısıtlı Çalışma Modu (yalnızca Kasa/Drive/Görsel/Web arama/Belge okuma/PDF üretimi/Dosya listeleme-kopyalama-taşıma-senkron; proje/genel shell kapalı)"
+        "AgyNote Çalışma Modu (Kasa/Drive/AgyCal/Görsel/Web arama/Belge okuma/PDF üretimi/Dosya işlemleri otomatik; açık Chrome tarayıcı kullanıcı onaylı; proje/genel shell kapalı)"
     };
     let guard_exe = ROOT.join("agydesk-guard.exe");
     let guard_str = guard_exe.to_string_lossy();
+    let note_browser_rule = if config::is_study_session(session) {
+        String::new()
+    } else {
+        " Açık Chrome tarayıcı penceresi (`chrome-devtools` MCP: list_pages, select_page, take_snapshot, take_screenshot, click, fill, navigate_page, evaluate_script) KULLANICI ONAYI (veya `/browser` komutu) ile açıktır; gerektiğinde doğrudan çağır, AgyDesk onay kartı gösterir."
+            .to_string()
+    };
+    let cal_rule = format!(
+        " AgyCal takvimine ve AgyTasks görevlerine tam erişim AÇIKTIR (değişiklikler 2sn içinde canlı yansır): \
+Takvim okumak için `{guard_str} --cal-list`, eklemek veya güncellemek (mevcut kayda `\"id\"` vererek) için kasaya/temp'e JSON yazıp `{guard_str} --cal-add-file \"<dosya.json>\"`, silmek için `{guard_str} --cal-del <id>`. \
+Görev/koşullu görev okumak için `{guard_str} --task-list`, eklemek için JSON (`{{\"list\":\"TermalHDR\",\"title\":\"...\",\"if\":\"...\",\"else\":\"skip|...\",\"chain\":true}}`) yazıp `{guard_str} --task-add-file \"<dosya.json>\"`, tamamlamak için `--task-done <id>`, koşul değerlendirmek için `--task-eval <id> met|failed|reset`, silmek için `--task-del <id>` çalıştır."
+    );
     format!(
-        "[{mode_label}. Kasa: {vd}. {write_rule}{drive_rule}{study_rule} \
+        "[{mode_label}. Kasa: {vd}. {write_rule}{drive_rule}{study_rule}{note_browser_rule}{cal_rule} \
 İkili Office/Simulink belgelerini (.docx, .doc, .pptx, .ppsx, .ppt, .pps, .xlsx, .xls, .odt, .ods, .odp, .slx) okumak için run_command ile: {guard_str} --read-doc \"<dosya>\" çalıştır. \
 Klasör içeriğini en yeniden eskiye listelemek için run_command ile: {guard_str} --list \"<klasor>\" çalıştır. \
 PDF oluşturmak için önce kasaya .md veya .html yaz, sonra run_command ile: {guard_str} --md-to-pdf \"<girdi.md>\" \"<cikti.pdf>\" (veya --html-to-pdf) çalıştır. \
-İkili dosya (PDF, görsel, PPTX, DOCX vb.) veya klasör kopyalamak/taşımak/Drive'a yedeklemek için run_command ile: {guard_str} --copy \"<kaynak>\" \"<hedef>\" (veya --move, --sync) çalıştır. image-generator ile üretilen `.gemini/.../brain/...` görsellerini `read_file` ile inceleyip `{guard_str} --copy \"<gorsel>\" \"<kasa_hedef>\"` ile doğrudan kasaya kopyalayabilirsin. \
-Not açmak için [[Dosya_Adi]] yaz. Matematik: $...$/$$...$$. ASCII çizme; devre için ```sema trafo-esdeger|trafo-bosta|trafo-kisadevre|trafo-baglanti|dc-sont```, akış için ```mermaid``` (alt çizgisiz etiket) kullan.]\n\n"
+İkili dosya (PDF, görsel, PPTX, DOCX vb.) veya klasör kopyalamak/taşımak/Drive'a yedeklemek için run_command ile: {guard_str} --copy \"<kaynak>\" \"<hedef>\" (veya --move, --sync) çalıştır. Görsel üretim/anlatım istendiğinde öncelikle `image-generator` (Nano Banana) alt ajanını kullan (kota/limit hatası verirse Python `matplotlib` veya Mermaid'e düş); image-generator ile üretilen `.gemini/.../brain/...` görsellerini `read_file` ile inceleyip `{guard_str} --copy \"<gorsel>\" \"<kasa_hedef>\"` ile doğrudan kasaya kopyalayabilirsin. \
+Not açmak için [[Dosya_Adi]] yaz. {CODE_PANEL_RULE} Matematik: $...$/$$...$$. ASCII çizme; devre için ```sema trafo-esdeger|trafo-bosta|trafo-kisadevre|trafo-baglanti|dc-sont```, akış için ```mermaid``` (alt çizgisiz etiket) kullan.]\n\n"
     )
 }
 
@@ -816,6 +903,8 @@ struct RunReq {
     memory_enabled: bool,
     #[serde(default = "default_cli_engine")]
     cli_engine: String,
+    #[serde(default)]
+    win_id: Option<String>,
 }
 
 fn default_cli_engine() -> String {
@@ -2266,13 +2355,124 @@ async fn post_calendar_ep(
         &format!("▦ Takvime eklendi ({} Kas): {}", r.day, r.title),
         "ok",
     );
+    st.emit("calendar_changed", json!({}));
     st.emit("log", json!({}));
     Json(ev).into_response()
 }
 
-async fn delete_calendar_ep(AxumPath(ev_id): AxumPath<i64>) -> Json<Value> {
+async fn delete_calendar_ep(State(st): State<AppState>, AxumPath(ev_id): AxumPath<i64>) -> Json<Value> {
     store::del_cal_event(ev_id);
+    st.emit("calendar_changed", json!({}));
     Json(json!({ "deleted": ev_id }))
+}
+
+async fn get_tasks_state_ep() -> Json<Value> {
+    Json(store::get_tasks_state())
+}
+
+async fn post_task_list_ep(State(st): State<AppState>, Json(r): Json<Value>) -> Response {
+    let title = r.get("title").and_then(|x| x.as_str()).unwrap_or("").trim();
+    if title.is_empty() {
+        return err_resp(StatusCode::BAD_REQUEST, "Liste başlığı boş olamaz".to_string());
+    }
+    let color = r.get("color").and_then(|x| x.as_str()).unwrap_or("");
+    let icon = r.get("icon").and_then(|x| x.as_str()).unwrap_or("☐");
+    let kasa = r.get("kasa").and_then(|x| x.as_str()).unwrap_or("");
+    let item = store::add_task_list(title, color, icon, kasa);
+    st.emit("tasks_changed", json!({}));
+    Json(item).into_response()
+}
+
+async fn patch_task_list_ep(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+    Json(r): Json<Value>,
+) -> Response {
+    match store::update_task_list(id, &r) {
+        Some(item) => {
+            st.emit("tasks_changed", json!({}));
+            Json(item).into_response()
+        }
+        None => err_resp(StatusCode::NOT_FOUND, "Liste bulunamadı".to_string()),
+    }
+}
+
+async fn delete_task_list_ep(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -> Json<Value> {
+    store::del_task_list(id);
+    st.emit("tasks_changed", json!({}));
+    Json(json!({ "deleted": id }))
+}
+
+async fn post_task_ep(State(st): State<AppState>, Json(r): Json<Value>) -> Response {
+    let title = r.get("title").and_then(|x| x.as_str()).unwrap_or("").trim();
+    if title.is_empty() {
+        return err_resp(StatusCode::BAD_REQUEST, "Görev başlığı boş olamaz".to_string());
+    }
+    let item = store::add_task(&r);
+    store::add_log("gorev", &format!("✓ Görev eklendi: {}", title), "ok");
+    st.emit("tasks_changed", json!({}));
+    st.emit("log", json!({}));
+    Json(item).into_response()
+}
+
+async fn patch_task_ep(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+    Json(r): Json<Value>,
+) -> Response {
+    match store::update_task(id, &r) {
+        Some(item) => {
+            st.emit("tasks_changed", json!({}));
+            Json(item).into_response()
+        }
+        None => err_resp(StatusCode::NOT_FOUND, "Görev bulunamadı".to_string()),
+    }
+}
+
+async fn delete_task_ep(State(st): State<AppState>, AxumPath(id): AxumPath<i64>) -> Json<Value> {
+    store::del_task(id);
+    st.emit("tasks_changed", json!({}));
+    Json(json!({ "deleted": id }))
+}
+
+async fn eval_task_condition_ep(
+    State(st): State<AppState>,
+    AxumPath(id): AxumPath<i64>,
+    Json(r): Json<Value>,
+) -> Response {
+    let res = r.get("result").and_then(|x| x.as_str()).unwrap_or("met");
+    match store::eval_task_condition(id, res) {
+        Some(out) => {
+            st.emit("tasks_changed", json!({}));
+            Json(out).into_response()
+        }
+        None => err_resp(StatusCode::NOT_FOUND, "Görev bulunamadı".to_string()),
+    }
+}
+
+async fn reorder_tasks_ep(State(st): State<AppState>, Json(r): Json<Value>) -> Json<Value> {
+    let mut items = Vec::new();
+    if let Some(arr) = r.get("items").and_then(|x| x.as_array()) {
+        for it in arr {
+            if let (Some(id), Some(lid), Some(pos)) = (
+                it.get("id").and_then(|x| x.as_i64()),
+                it.get("list_id").and_then(|x| x.as_i64()),
+                it.get("position").and_then(|x| x.as_i64()),
+            ) {
+                items.push((id, lid, pos));
+            }
+        }
+    }
+    store::reorder_tasks(&items);
+    st.emit("tasks_changed", json!({}));
+    Json(json!({ "ok": true, "count": items.len() }))
+}
+
+async fn clear_completed_tasks_ep(State(st): State<AppState>, Json(r): Json<Value>) -> Json<Value> {
+    let lid = r.get("list_id").and_then(|x| x.as_i64());
+    let removed = store::clear_completed_tasks(lid);
+    st.emit("tasks_changed", json!({}));
+    Json(json!({ "removed": removed }))
 }
 
 async fn upload_asset_ep(
@@ -2474,6 +2674,333 @@ async fn local_raw_file_ep(
     }
 }
 
+#[derive(Deserialize)]
+struct CodeRunReq {
+    lang: String,
+    code: String,
+    cwd: Option<String>,
+    timeout_secs: Option<u64>,
+    run_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CodeStopReq {
+    run_id: String,
+}
+
+static CODE_RUN_PIDS: std::sync::OnceLock<Mutex<HashMap<String, u32>>> = std::sync::OnceLock::new();
+
+fn code_run_pids() -> &'static Mutex<HashMap<String, u32>> {
+    CODE_RUN_PIDS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn kill_pid_tree(pid: u32) {
+    let mut k = Command::new("taskkill");
+    k.args(["/F", "/T", "/PID", &pid.to_string()])
+        .creation_flags(CREATE_NO_WINDOW);
+    let _ = k.output();
+}
+
+async fn code_stop_ep(Json(req): Json<CodeStopReq>) -> Response {
+    let pid = {
+        let mut map = code_run_pids().lock().unwrap_or_else(|e| e.into_inner());
+        map.remove(&req.run_id)
+    };
+    if let Some(p) = pid {
+        tokio::task::spawn_blocking(move || kill_pid_tree(p)).await.ok();
+        return Json(json!({ "ok": true, "stopped": true, "pid": p })).into_response();
+    }
+    Json(json!({ "ok": true, "stopped": false })).into_response()
+}
+
+async fn code_run_ep(Json(req): Json<CodeRunReq>) -> Response {
+    let raw_lang = req.lang.trim().to_lowercase();
+    let lang = match raw_lang.as_str() {
+        "py" | "python" | "python3" => "python",
+        "ps1" | "powershell" | "pwsh" => "powershell",
+        "js" | "javascript" | "node" | "mjs" => "node",
+        "bat" | "cmd" => "cmd",
+        "sh" | "bash" => "bash",
+        _ => {
+            return err_resp(
+                StatusCode::BAD_REQUEST,
+                format!("Desteklenmeyen dil: {}", req.lang),
+            )
+        }
+    };
+
+    let run_id = req
+        .run_id
+        .as_deref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            s.chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+                .take(48)
+                .collect::<String>()
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            let ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis();
+            format!("cr_{}", ms)
+        });
+
+    let run_dir = std::env::temp_dir().join("agydesk_coderun").join(&run_id);
+    if let Err(e) = std::fs::create_dir_all(&run_dir) {
+        return err_resp(StatusCode::INTERNAL_SERVER_ERROR, format!("Temp dir hatası: {}", e));
+    }
+
+    let work_dir = req
+        .cwd
+        .as_deref()
+        .map(|s| PathBuf::from(s.trim()))
+        .filter(|p| p.is_dir())
+        .unwrap_or_else(|| {
+            if VAULT_DIR.is_dir() {
+                VAULT_DIR.clone()
+            } else {
+                run_dir.clone()
+            }
+        });
+
+    let timeout_secs = req.timeout_secs.unwrap_or(60).clamp(5, 300);
+    let started_at = Instant::now();
+    let started_sys = SystemTime::now();
+
+    let mut cmd = match lang {
+        "python" => {
+            let user_py = run_dir.join("user_code.py");
+            if let Err(e) = std::fs::write(&user_py, &req.code) {
+                return err_resp(StatusCode::INTERNAL_SERVER_ERROR, format!("Kod yazılamadı: {}", e));
+            }
+            let runner_py = run_dir.join("runner.py");
+            let runner_src = format!(
+                concat!(
+                    "import os, sys, runpy\n",
+                    "_OUT_DIR = r'''{}'''\n",
+                    "_USER_PY = r'''{}'''\n",
+                    "_fig_n = [0]\n",
+                    "try:\n",
+                    "    import matplotlib\n",
+                    "    matplotlib.use('Agg')\n",
+                    "    import matplotlib.pyplot as _plt\n",
+                    "    def _agy_save_figs(*a, **kw):\n",
+                    "        for _num in list(_plt.get_fignums()):\n",
+                    "            _fig_n[0] += 1\n",
+                    "            _f = _plt.figure(_num)\n",
+                    "            _p = os.path.join(_OUT_DIR, f'fig_{{_fig_n[0]:02d}}.png')\n",
+                    "            _f.savefig(_p, dpi=150, bbox_inches='tight')\n",
+                    "            _plt.close(_f)\n",
+                    "    _plt.show = _agy_save_figs\n",
+                    "except Exception:\n",
+                    "    _plt = None\n",
+                    "try:\n",
+                    "    runpy.run_path(_USER_PY, run_name='__main__')\n",
+                    "finally:\n",
+                    "    if _plt is not None:\n",
+                    "        try:\n",
+                    "            _agy_save_figs()\n",
+                    "        except Exception:\n",
+                    "            pass\n"
+                ),
+                run_dir.display(),
+                user_py.display()
+            );
+            if let Err(e) = std::fs::write(&runner_py, runner_src) {
+                return err_resp(StatusCode::INTERNAL_SERVER_ERROR, format!("Runner yazılamadı: {}", e));
+            }
+            let mut c = tokio::process::Command::new("python");
+            c.args(["-X", "utf8", &runner_py.to_string_lossy()])
+                .env("PYTHONIOENCODING", "utf-8")
+                .env("MPLBACKEND", "Agg");
+            c
+        }
+        "powershell" => {
+            let script_ps1 = run_dir.join("script.ps1");
+            let mut bom = vec![0xEFu8, 0xBB, 0xBF];
+            bom.extend_from_slice(
+                b"[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\r\n$OutputEncoding = [System.Text.Encoding]::UTF8\r\n",
+            );
+            bom.extend_from_slice(req.code.as_bytes());
+            if let Err(e) = std::fs::write(&script_ps1, bom) {
+                return err_resp(StatusCode::INTERNAL_SERVER_ERROR, format!("PS1 yazılamadı: {}", e));
+            }
+            let mut c = tokio::process::Command::new("powershell.exe");
+            c.args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                &script_ps1.to_string_lossy(),
+            ]);
+            c
+        }
+        "node" => {
+            let script_js = run_dir.join("script.js");
+            if let Err(e) = std::fs::write(&script_js, &req.code) {
+                return err_resp(StatusCode::INTERNAL_SERVER_ERROR, format!("JS yazılamadı: {}", e));
+            }
+            let mut c = tokio::process::Command::new("node");
+            c.arg(&script_js);
+            c
+        }
+        "cmd" => {
+            let script_cmd = run_dir.join("script.cmd");
+            let body = format!("@echo off\r\nchcp 65001 >nul\r\n{}\r\n", req.code);
+            if let Err(e) = std::fs::write(&script_cmd, body) {
+                return err_resp(StatusCode::INTERNAL_SERVER_ERROR, format!("CMD yazılamadı: {}", e));
+            }
+            let mut c = tokio::process::Command::new("cmd.exe");
+            c.args(["/C", &script_cmd.to_string_lossy()]);
+            c
+        }
+        _ => {
+            let script_sh = run_dir.join("script.sh");
+            if let Err(e) = std::fs::write(&script_sh, &req.code) {
+                return err_resp(StatusCode::INTERNAL_SERVER_ERROR, format!("SH yazılamadı: {}", e));
+            }
+            let mut c = tokio::process::Command::new("bash");
+            c.arg(&script_sh);
+            c
+        }
+    };
+
+    cmd.current_dir(&work_dir)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW);
+
+    let child = match cmd.spawn() {
+        Ok(ch) => ch,
+        Err(e) => {
+            return err_resp(
+                StatusCode::BAD_REQUEST,
+                format!("Çalıştırıcı başlatılamadı ({}): {}", lang, e),
+            )
+        }
+    };
+
+    let pid = child.id();
+    if let Some(p) = pid {
+        if let Ok(mut map) = code_run_pids().lock() {
+            map.insert(run_id.clone(), p);
+        }
+    }
+
+    let wait_res = tokio::time::timeout(Duration::from_secs(timeout_secs), child.wait_with_output()).await;
+
+    if let Ok(mut map) = code_run_pids().lock() {
+        map.remove(&run_id);
+    }
+
+    let (exit_code, timed_out, mut stdout, mut stderr) = match wait_res {
+        Ok(Ok(out)) => (
+            out.status.code().unwrap_or(-1),
+            false,
+            String::from_utf8_lossy(&out.stdout).to_string(),
+            String::from_utf8_lossy(&out.stderr).to_string(),
+        ),
+        Ok(Err(e)) => (-1, false, String::new(), format!("Çalıştırma hatası: {}", e)),
+        Err(_) => {
+            if let Some(p) = pid {
+                tokio::task::spawn_blocking(move || kill_pid_tree(p)).await.ok();
+            }
+            (
+                -1,
+                true,
+                String::new(),
+                format!("Zaman aşımı ({} sn) — işlem durduruldu.", timeout_secs),
+            )
+        }
+    };
+
+    const MAX_OUT: usize = 200_000;
+    if stdout.len() > MAX_OUT {
+        let mut idx = MAX_OUT;
+        while !stdout.is_char_boundary(idx) && idx > 0 {
+            idx -= 1;
+        }
+        stdout.truncate(idx);
+        stdout.push_str("\n… [çıktı kırpıldı]");
+    }
+    if stderr.len() > MAX_OUT {
+        let mut idx = MAX_OUT;
+        while !stderr.is_char_boundary(idx) && idx > 0 {
+            idx -= 1;
+        }
+        stderr.truncate(idx);
+        stderr.push_str("\n… [hata çıktısı kırpıldı]");
+    }
+
+    let mut images: Vec<String> = Vec::new();
+    let mut files: Vec<String> = Vec::new();
+    let cutoff = started_sys.checked_sub(Duration::from_secs(1)).unwrap_or(started_sys);
+
+    if let Ok(rd) = std::fs::read_dir(&run_dir) {
+        let mut figs: Vec<PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n.starts_with("fig_") && n.ends_with(".png"))
+                    .unwrap_or(false)
+            })
+            .collect();
+        figs.sort();
+        for p in figs {
+            images.push(p.to_string_lossy().replace('\\', "/"));
+        }
+    }
+
+    if let Ok(rd) = std::fs::read_dir(&work_dir) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let modified = entry.metadata().and_then(|m| m.modified()).ok();
+            if modified.map(|t| t < cutoff).unwrap_or(true) {
+                continue;
+            }
+            let ext = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_lowercase())
+                .unwrap_or_default();
+            let norm = p.to_string_lossy().replace('\\', "/");
+            if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "svg") {
+                if !images.contains(&norm) && images.len() < 12 {
+                    images.push(norm);
+                }
+            } else if matches!(ext.as_str(), "docx" | "pptx" | "pdf" | "xlsx" | "html") {
+                if !files.contains(&norm) && files.len() < 12 {
+                    files.push(norm);
+                }
+            }
+        }
+    }
+
+    Json(json!({
+        "ok": !timed_out && exit_code == 0,
+        "run_id": run_id,
+        "lang": lang,
+        "exit_code": exit_code,
+        "timed_out": timed_out,
+        "duration_ms": started_at.elapsed().as_millis() as u64,
+        "stdout": stdout,
+        "stderr": stderr,
+        "images": images,
+        "files": files,
+        "cwd": work_dir.to_string_lossy().replace('\\', "/")
+    }))
+    .into_response()
+}
+
 async fn local_text_ep(Query(q): Query<LocalPathQuery>) -> Response {
     let path = q.path.clone();
     let res = tokio::task::spawn_blocking(move || vault::read_preview_text(&path))
@@ -2631,40 +3158,10 @@ async fn events_ep(
 
 async fn run_job(st: AppState, r: RunReq, mut dec: router::Decision) {
     let sess = r.session.clone();
-    let is_auto_mode = r
-        .force_provider
-        .as_deref()
-        .map(|s| s.trim().is_empty())
-        .unwrap_or(true);
-    let is_claude_engine = r.cli_engine.trim().eq_ignore_ascii_case("claude");
-    if is_auto_mode
-        && !is_claude_engine
-        && dec.provider != "local"
-        && router::is_ambiguous_auto(&r.text, r.skill.as_deref(), !r.images.is_empty())
-        && providers::ollama_alive().await
-    {
-        st.emit(
-            "step",
-            json!({
-                "session": sess,
-                "step": "Yerel yönlendirici isteği değerlendiriyor…"
-            }),
-        );
-        if let Some(picked) = providers::classify_route_local(&r.text).await {
-            let spec = provider_spec(picked);
-            let allowed = !spec.cloud || store::used_pct(picked) < *config::FALLBACK_THRESHOLD;
-            if allowed {
-                dec.provider = picked.to_string();
-                dec.label = spec.label.to_string();
-                dec.reason = match picked {
-                    "local" => "yerel yönlendirici → basit metin/sohbet (kota harcanmaz)".to_string(),
-                    "gemini-neon" => "yerel yönlendirici → Gemini 4 Neon (derin analiz)".to_string(),
-                    _ => "yerel yönlendirici → Gemini 4 Hydrogen (bulut/araç)".to_string(),
-                };
-            }
-        }
-    }
-    let resolved_effort = config::resolve_effort(
+    // Zero-latency deterministic routing only: never invoke local Ollama in the hot path.
+    st.set_last_provider(&sess, &dec.provider);
+    let resolved_effort = config::resolve_effort_for_provider(
+        &dec.provider,
         &r.effort,
         &r.text,
         r.skill.as_deref(),
@@ -2880,7 +3377,7 @@ async fn run_job(st: AppState, r: RunReq, mut dec: router::Decision) {
         r.text.clone()
     };
     let visual_ctx = if dec.provider != "local" && router::is_visual_request(trimmed_req) {
-        "[GÖRSEL ÜRETİM / ANLATIM İPUCU: İstek görsel, infografik veya görsel anlatım içeriyor. Zengin illüstrasyon, şema veya açıklayıcı görsel gerektiğinde Antigravity'nin yerleşik `image-generator` (Nano Banana) alt ajanını kullan, üretilen görseli uygun klasöre (_ekler/ veya ilgili not klasörü) kaydet ve nota Markdown görseli olarak ekle. Basit akış/blok diyagramı yeterliyse Mermaid diyagramı kullanabilirsin.]\n\n"
+        "[GÖRSEL ÜRETİM / ANLATIM KURALI: İstek görsel, infografik veya görsel anlatım içeriyor. Öncelikle Antigravity'nin yerleşik `image-generator` (Nano Banana) alt ajanını kullan, üretilen görseli `read_file` ile kontrol edip uygun klasöre (_ekler/ veya ilgili not klasörü) kaydet ve Markdown görseli olarak ekle. Nano Banana kota/limit hatası verirse veya başarısız olursa Python (`matplotlib`) ya da Mermaid diyagramına düş.]\n\n"
     } else {
         ""
     };
@@ -2947,6 +3444,18 @@ async fn run_job(st: AppState, r: RunReq, mut dec: router::Decision) {
     let st_step = st.clone();
     let sess_step = sess.clone();
     let on_step = move |s: String| {
+        if let Some(tok_str) = s.strip_prefix("\x1eTOK:") {
+            if let Ok(tok) = tok_str.trim().parse::<i64>() {
+                st_step.emit(
+                    "live_tokens",
+                    json!({
+                        "session": sess_step,
+                        "tokens": tok
+                    }),
+                );
+            }
+            return;
+        }
         st_step.emit(
             "step",
             json!({
@@ -2969,6 +3478,85 @@ async fn run_job(st: AppState, r: RunReq, mut dec: router::Decision) {
     };
 
     let turn_started = std::time::SystemTime::now();
+    let st_watch = st.clone();
+    let sess_watch = sess.clone();
+    let sess_cwd_watch = store::get_session_cwd(&sess)
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_dir());
+    let live_doc_watcher = tokio::spawn(async move {
+        let mut seen: std::collections::HashMap<String, (u128, u64)> =
+            std::collections::HashMap::new();
+        let cutoff = turn_started
+            .checked_sub(Duration::from_secs(1))
+            .unwrap_or(turn_started);
+        let mut tick = tokio::time::interval(Duration::from_millis(1100));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        tick.tick().await; // skip immediate 0ms tick
+        loop {
+            tick.tick().await;
+            let cwd_scan = sess_cwd_watch.clone();
+            let found = tokio::task::spawn_blocking(move || {
+                let mut recent: Vec<(std::path::PathBuf, u128)> = Vec::new();
+                scan_recent_vault_files(&VAULT_DIR, 0, cutoff, &mut recent);
+                if let Some(ref cwd_dir) = cwd_scan {
+                    if !cwd_dir.starts_with(&*VAULT_DIR) {
+                        scan_recent_vault_files(cwd_dir, 4, cutoff, &mut recent);
+                    }
+                }
+                recent
+                    .into_iter()
+                    .filter_map(|(p, mt)| {
+                        let ext = p
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .map(|e| format!(".{}", e.to_ascii_lowercase()))
+                            .unwrap_or_default();
+                        if !matches!(
+                            ext.as_str(),
+                            ".docx" | ".pptx" | ".xlsx" | ".md" | ".txt" | ".html" | ".htm" | ".pdf"
+                        ) {
+                            return None;
+                        }
+                        let sz = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+                        let rel = vault::vault_rel_if_inside(&p);
+                        let name = p
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("")
+                            .to_string();
+                        Some((p, rel, name, ext, mt, sz))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await
+            .unwrap_or_default();
+
+            let mut changed = false;
+            for (p, rel, name, ext, mt, sz) in found {
+                let key = p.to_string_lossy().to_lowercase();
+                let sig = (mt, sz);
+                if seen.get(&key).copied() != Some(sig) {
+                    seen.insert(key, sig);
+                    changed = true;
+                    st_watch.emit(
+                        "doc_live_update",
+                        json!({
+                            "session": sess_watch,
+                            "path": p.to_string_lossy(),
+                            "rel": rel,
+                            "name": name,
+                            "ext": ext,
+                            "mtime_ms": mt,
+                            "size": sz
+                        }),
+                    );
+                }
+            }
+            if changed {
+                st_watch.invalidate_vault_cache();
+            }
+        }
+    });
     let mut failover_prov: Option<(String, String)> = None;
     let conv_id_for_tok = conv_id.clone();
     st.set_guard_mode(&sess, &r.mode);
@@ -2988,6 +3576,7 @@ async fn run_job(st: AppState, r: RunReq, mut dec: router::Decision) {
         },
     )
     .await;
+    live_doc_watcher.abort();
 
     if let Some((np, why)) = failover_prov {
         dec.label = provider_spec(&np).label.to_string();
@@ -3148,6 +3737,7 @@ async fn run_job(st: AppState, r: RunReq, mut dec: router::Decision) {
         "note_agent_activity",
         json!({ "phase": "idle", "session": sess }),
     );
+    st.set_session_win(&sess, None);
 }
 
 async fn run_ep(State(st): State<AppState>, Json(r): Json<RunReq>) -> Response {
@@ -3182,6 +3772,15 @@ async fn run_ep(State(st): State<AppState>, Json(r): Json<RunReq>) -> Response {
         "agy" => false,
         _ => !providers::agy_installed_exact() && providers::claude_available(),
     };
+    let last_prov = st.get_last_provider(&r.session);
+    let route_ctx = router::RouteCtx {
+        session: &r.session,
+        text: &r.text,
+        skill: r.skill.as_deref(),
+        has_images: !r.images.is_empty(),
+        source_count: r.sources.len(),
+        last_provider: last_prov.as_deref(),
+    };
     let dec = if let Some(fp) = r.force_provider.as_deref().filter(|s| !s.trim().is_empty()) {
         let restricted = config::is_restricted_session(&r.session);
         if let Some((canon_id, label)) = config::resolve_provider_choice(fp, restricted && !use_claude_cli) {
@@ -3194,13 +3793,7 @@ async fn run_ep(State(st): State<AppState>, Json(r): Json<RunReq>) -> Response {
         } else if use_claude_cli {
             router::route_for_claude(&r.session, &r.text, r.skill.as_deref(), store::used_pct)
         } else {
-            router::route_for_session(
-                &r.session,
-                &r.text,
-                r.skill.as_deref(),
-                !r.images.is_empty(),
-                store::used_pct,
-            )
+            router::route_with_context(&route_ctx, store::used_pct)
         }
     } else if use_claude_cli {
         router::route_for_claude(&r.session, &r.text, r.skill.as_deref(), store::used_pct)
@@ -3210,13 +3803,7 @@ async fn run_ep(State(st): State<AppState>, Json(r): Json<RunReq>) -> Response {
                 let _ = tokio::task::spawn_blocking(|| store::fetch_agy_usage(false)).await;
             });
         }
-        let auto_dec = router::route_for_session(
-            &r.session,
-            &r.text,
-            r.skill.as_deref(),
-            !r.images.is_empty(),
-            store::used_pct,
-        );
+        let auto_dec = router::route_with_context(&route_ctx, store::used_pct);
         if router::is_scarce_provider(&auto_dec.provider) {
             if r.avoid_scarce {
                 router::fallback_non_scarce(
@@ -3294,6 +3881,7 @@ async fn run_ep(State(st): State<AppState>, Json(r): Json<RunReq>) -> Response {
     let sess = r.session.clone();
     let dec_ret = dec.clone();
     let st_clone = st.clone();
+    st.set_session_win(&sess, r.win_id.as_deref());
 
     let handle = tokio::spawn(async move {
         run_job(st_clone, r, dec).await;
@@ -3325,6 +3913,7 @@ async fn stop_ep(State(st): State<AppState>, Json(r): Json<SessionReq>) -> Json<
     if let Ok(mut steps) = st.steps.lock() {
         steps.remove(&r.session);
     }
+    st.set_session_win(&r.session, None);
     emit_pet_state_snapshot(&st);
     cancel_guard_approvals_for_session(&st, &r.session);
     store::add_log(&r.session, "■ Acil durdurma", "w");
@@ -3351,6 +3940,9 @@ async fn clear_ep(State(st): State<AppState>, Json(r): Json<SessionReq>) -> Json
         m.remove(&r.session);
     }
     if let Ok(mut m) = st.session_tokens.lock() {
+        m.remove(&r.session);
+    }
+    if let Ok(mut m) = st.last_provider.lock() {
         m.remove(&r.session);
     }
     store::add_log(&r.session, "🧹 Oturum bağlamı sıfırlandı", "m");
@@ -3682,6 +4274,9 @@ async fn compact_ep(State(st): State<AppState>, Json(r): Json<CompactReq>) -> Re
     if let Ok(mut m) = st.session_tokens.lock() {
         m.remove(&r.session);
     }
+    if let Ok(mut m) = st.last_provider.lock() {
+        m.remove(&r.session);
+    }
     store::set_conv_id(&r.session, None);
     store::set_compact_ctx(&r.session, Some(&summary));
     store::clear_chat_msgs(&r.session);
@@ -3748,6 +4343,14 @@ struct GuardDecideReq {
     remember: bool,
     #[serde(default)]
     root_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GuardModeReq {
+    session: String,
+    mode: String,
+    #[serde(default)]
+    approve_pending: bool,
 }
 
 const CLIENT_FOCUS_TTL: Duration = Duration::from_secs(35);
@@ -4098,6 +4701,58 @@ async fn guard_scope_ep(State(st): State<AppState>, Json(r): Json<SessionReq>) -
         .and_then(|m| m.get(&r.session).cloned())
         .unwrap_or_else(|| "full_confirm".to_string());
     Json(json!({ "scope": scope }))
+}
+
+async fn guard_mode_ep(State(st): State<AppState>, Json(r): Json<GuardModeReq>) -> Json<Value> {
+    let sess = r.session.trim().to_string();
+    if sess.is_empty() || config::is_restricted_session(&sess) {
+        return Json(json!({ "ok": false, "restricted": true }));
+    }
+    let mode = match r.mode.trim() {
+        "r" => "r",
+        "y" => "y",
+        _ => "g",
+    };
+    st.set_guard_mode(&sess, mode);
+    let scope = vault_guard::mode_to_cli_scope(mode);
+
+    let mut approved_ids: Vec<String> = Vec::new();
+    if mode == "r" && r.approve_pending {
+        let mut to_approve: Vec<(String, oneshot::Sender<bool>)> = Vec::new();
+        if let Ok(mut pending) = st.guard_pending.lock() {
+            let keys: Vec<String> = pending
+                .iter()
+                .filter(|(_, (s, _))| s == &sess)
+                .map(|(k, _)| k.clone())
+                .collect();
+            for k in keys {
+                if let Some((_, tx)) = pending.remove(&k) {
+                    to_approve.push((k, tx));
+                }
+            }
+        }
+        if !to_approve.is_empty() {
+            if let Ok(mut meta) = st.guard_meta.lock() {
+                for (id, _) in &to_approve {
+                    meta.remove(id);
+                }
+            }
+            for (id, tx) in to_approve {
+                let _ = tx.send(true);
+                approved_ids.push(id.clone());
+                st.emit(
+                    "guard_approval_done",
+                    json!({ "id": id, "session": sess, "allow": true }),
+                );
+            }
+        }
+    }
+
+    Json(json!({
+        "ok": true,
+        "scope": scope,
+        "approved_pending": approved_ids.len(),
+    }))
 }
 
 async fn guard_pending_ep(State(st): State<AppState>) -> Json<Value> {
@@ -5552,7 +6207,10 @@ async fn local_auth_mw(req: axum::extract::Request, next: Next) -> Response {
         return next.run(req).await;
     }
 
-    if path == "/api/guard/decide" || path == "/api/guard/pending" {
+    if path == "/api/guard/decide"
+        || path == "/api/guard/pending"
+        || path == "/api/guard/mode"
+    {
         if !(has_valid_session(headers) && has_valid_guard_ui(headers)) {
             return err_resp(
                 StatusCode::FORBIDDEN,
@@ -7898,9 +8556,11 @@ fn build_router() -> Router {
         tx,
         tasks: Arc::new(Mutex::new(HashMap::new())),
         steps: Arc::new(Mutex::new(HashMap::new())),
+        session_wins: Arc::new(Mutex::new(HashMap::new())),
         src_hashes: Arc::new(Mutex::new(HashMap::new())),
         mem_hashes: Arc::new(Mutex::new(HashMap::new())),
         session_tokens: Arc::new(Mutex::new(HashMap::new())),
+        last_provider: Arc::new(Mutex::new(HashMap::new())),
         auth_needed: Arc::new(AtomicBool::new(false)),
         auth_running: Arc::new(AtomicBool::new(false)),
         guard_pending: Arc::new(Mutex::new(HashMap::new())),
@@ -7934,6 +8594,32 @@ fn build_router() -> Router {
     tokio::spawn(async {
         let _ = tokio::task::spawn_blocking(vault::prune_old_chat_images).await;
     });
+    let st_tasks_watch = state.clone();
+    tokio::spawn(async move {
+        let mut last_sig = tokio::task::spawn_blocking(store::get_tasks_version_sig)
+            .await
+            .unwrap_or((0, 0, 0));
+        let mut last_cal_sig = tokio::task::spawn_blocking(store::get_cal_version_sig)
+            .await
+            .unwrap_or((0, 0, 0));
+        let mut ticker = tokio::time::interval(Duration::from_secs(2));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            ticker.tick().await;
+            if let Ok(sig) = tokio::task::spawn_blocking(store::get_tasks_version_sig).await {
+                if sig != last_sig {
+                    last_sig = sig;
+                    st_tasks_watch.emit("tasks_changed", json!({}));
+                }
+            }
+            if let Ok(csig) = tokio::task::spawn_blocking(store::get_cal_version_sig).await {
+                if csig != last_cal_sig {
+                    last_cal_sig = csig;
+                    st_tasks_watch.emit("calendar_changed", json!({}));
+                }
+            }
+        }
+    });
 
     let frontend_dir = ROOT.join("frontend");
     Router::new()
@@ -7963,6 +8649,14 @@ fn build_router() -> Router {
         .route("/api/note/create", post(create_note_ep))
         .route("/api/calendar", get(get_calendar_ep).post(post_calendar_ep))
         .route("/api/calendar/:ev_id", delete(delete_calendar_ep))
+        .route("/api/tasks/state", get(get_tasks_state_ep))
+        .route("/api/task-lists", post(post_task_list_ep))
+        .route("/api/task-lists/:id", patch(patch_task_list_ep).delete(delete_task_list_ep))
+        .route("/api/tasks", post(post_task_ep))
+        .route("/api/tasks/:id", patch(patch_task_ep).delete(delete_task_ep))
+        .route("/api/tasks/:id/condition", post(eval_task_condition_ep))
+        .route("/api/tasks/reorder", post(reorder_tasks_ep))
+        .route("/api/tasks/clear-completed", post(clear_completed_tasks_ep))
         .route(
             "/api/upload",
             post(upload_asset_ep).layer(DefaultBodyLimit::max(105 * 1024 * 1024)),
@@ -7977,6 +8671,8 @@ fn build_router() -> Router {
         .route("/api/raw/*rel", get(raw_file_ep))
         .route("/api/local_raw", get(local_raw_file_ep))
         .route("/api/local_text", get(local_text_ep))
+        .route("/api/code/run", post(code_run_ep))
+        .route("/api/code/stop", post(code_stop_ep))
         .route("/api/chats", get(get_chats_ep).post(post_chat_ep))
         .route("/api/models", get(models_ep))
         .route("/api/quota", get(quota_ep))
@@ -7995,6 +8691,7 @@ fn build_router() -> Router {
         .route("/api/guard/pending", get(guard_pending_ep))
         .route("/api/guard/approve", post(guard_approve_ep))
         .route("/api/guard/scope", post(guard_scope_ep))
+        .route("/api/guard/mode", post(guard_mode_ep))
         .route("/api/guard/decide", post(guard_decide_ep))
         .route("/api/guard/note_activity", post(guard_note_activity_ep))
         .route(
@@ -8060,7 +8757,7 @@ fn main() {
     let daemon_only = args.iter().any(|a| a == "--daemon-only");
     let is_reader_launch =
         !daemon_only && parse_detach_cli_args().is_none() && parse_open_file_cli_arg().is_some();
-    init_windows_process_lifecycle(is_reader_launch);
+    init_windows_process_lifecycle(is_reader_launch, daemon_only);
     disable_windows_power_throttling();
     let _ = vault_guard::ensure_vault_guard_installed();
 
@@ -8295,6 +8992,37 @@ mod tests {
             app.clone().oneshot(legit_decide).await.unwrap().status(),
             StatusCode::OK
         );
+
+        // 6b. /api/guard/mode without UI-only guard token must be rejected (prevents self-escalation).
+        let self_escalate = Request::builder()
+            .method("POST")
+            .uri("/api/guard/mode")
+            .header("content-type", "application/json")
+            .header("x-agydesk-token", &config::AUTH_TOKENS.session_token)
+            .body(Body::from(r#"{"session":"ai_1","mode":"r","approve_pending":true}"#))
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(self_escalate).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+
+        // 6c. /api/guard/mode WITH both tokens switches live scope to full.
+        let legit_mode = Request::builder()
+            .method("POST")
+            .uri("/api/guard/mode")
+            .header("content-type", "application/json")
+            .header("x-agydesk-token", &config::AUTH_TOKENS.session_token)
+            .header("x-agydesk-guard-ui", &config::AUTH_TOKENS.guard_ui_token)
+            .body(Body::from(r#"{"session":"ai_1","mode":"r","approve_pending":true}"#))
+            .unwrap();
+        let mode_resp = app.clone().oneshot(legit_mode).await.unwrap();
+        assert_eq!(mode_resp.status(), StatusCode::OK);
+        let mode_bytes = axum::body::to_bytes(mode_resp.into_body(), 1024 * 16)
+            .await
+            .unwrap();
+        let mode_json: Value = serde_json::from_slice(&mode_bytes).unwrap();
+        assert_eq!(mode_json["ok"], true);
+        assert_eq!(mode_json["scope"], "full");
 
         // 7. Spoofed Sec-Fetch-Dest: document WITHOUT boot_token must NOT receive session cookie.
         let spoof_doc = Request::builder()
@@ -8594,5 +9322,66 @@ mod tests {
             app_user_model_id_for_mode(false),
             app_user_model_id_for_mode(true)
         );
+    }
+
+    #[test]
+    fn session_win_id_propagates_to_run_events_and_not_guard() {
+        let req: RunReq = serde_json::from_value(json!({
+            "session": "ai1",
+            "text": "simülasyon yap",
+            "win_id": "w_ai_window"
+        }))
+        .expect("RunReq should deserialize win_id");
+        assert_eq!(req.win_id.as_deref(), Some("w_ai_window"));
+
+        let (tx, mut rx) = broadcast::channel::<Value>(16);
+        let st = AppState {
+            tx,
+            tasks: Arc::new(Mutex::new(HashMap::new())),
+            steps: Arc::new(Mutex::new(HashMap::new())),
+            session_wins: Arc::new(Mutex::new(HashMap::new())),
+            src_hashes: Arc::new(Mutex::new(HashMap::new())),
+            mem_hashes: Arc::new(Mutex::new(HashMap::new())),
+            session_tokens: Arc::new(Mutex::new(HashMap::new())),
+            last_provider: Arc::new(Mutex::new(HashMap::new())),
+            auth_needed: Arc::new(AtomicBool::new(false)),
+            auth_running: Arc::new(AtomicBool::new(false)),
+            guard_pending: Arc::new(Mutex::new(HashMap::new())),
+            guard_meta: Arc::new(Mutex::new(HashMap::new())),
+            guard_grants: Arc::new(Mutex::new(HashMap::new())),
+            guard_modes: Arc::new(Mutex::new(HashMap::new())),
+            guard_recent_decisions: Arc::new(Mutex::new(HashMap::new())),
+            guard_seq: Arc::new(AtomicU64::new(0)),
+            focused_clients: Arc::new(Mutex::new(HashMap::new())),
+            tts_worker: Arc::new(tokio::sync::Mutex::new(None)),
+            tts_cache: Arc::new(Mutex::new(Vec::new())),
+            vault_cache: Arc::new(Mutex::new(None)),
+            vault_scan_lock: Arc::new(tokio::sync::Mutex::new(())),
+            pet_state: Arc::new(Mutex::new(PetState::default())),
+        };
+
+        st.set_session_win("ai1", req.win_id.as_deref());
+        st.emit("doc_live_update", json!({ "session": "ai1", "rel": "sim.html" }));
+        st.emit("done", json!({ "session": "ai1", "reply": "ok" }));
+        st.emit("note_agent_activity", json!({ "session": "ai1", "phase": "start" }));
+        st.emit("guard_approval", json!({ "session": "ai1", "id": "g1" }));
+
+        let ev_live = rx.try_recv().unwrap();
+        assert_eq!(ev_live["win_id"], "w_ai_window");
+
+        let ev_done = rx.try_recv().unwrap();
+        assert_eq!(ev_done["win_id"], "w_ai_window");
+
+        let ev_note = rx.try_recv().unwrap();
+        assert!(ev_note.get("win_id").is_none());
+        assert_eq!(ev_note["source_win_id"], "w_ai_window");
+
+        let ev_guard = rx.try_recv().unwrap();
+        assert!(ev_guard.get("win_id").is_none());
+
+        st.set_session_win("ai1", None);
+        st.emit("doc_live_update", json!({ "session": "ai1", "rel": "sim.html" }));
+        let ev_after = rx.try_recv().unwrap();
+        assert!(ev_after.get("win_id").is_none());
     }
 }

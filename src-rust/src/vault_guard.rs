@@ -450,7 +450,7 @@ pub fn evaluate_hook_decision(payload: &Value, scope: &str, policy: &GuardPolicy
             );
         };
         let norm = normalize_win(Path::new(&pstr), &cwd);
-        if allow_personal && is_allowed_browser_mcp_schema(&norm) {
+        if is_allowed_browser_mcp_schema(&norm) {
             return GuardDecision::Allow;
         }
         if matches!(name, "read_file" | "view_file") && is_allowed_gemini_brain_image(&norm) {
@@ -626,13 +626,13 @@ pub fn evaluate_hook_decision(payload: &Value, scope: &str, policy: &GuardPolicy
         }
         let guard_exe = crate::config::ROOT.join("agydesk-guard.exe");
         return GuardDecision::Deny(format!(
-            "AgyNote kısıtlı modda: genel terminal komutları kapalıdır. Yalnızca `{}` ile `--read-doc`, `--list`, `--md-to-pdf`, `--html-to-pdf`, `--copy`, `--move`, `--sync` izinlidir. Genel terminal için AgyAI sekmesini kullanın.",
+            "AgyNote kısıtlı modda: genel terminal komutları kapalıdır. Yalnızca `{}` ile `--read-doc`, `--list`, `--md-to-pdf`, `--html-to-pdf`, `--copy`, `--move`, `--sync`, `--cal-list`, `--cal-add-file`, `--cal-update-file`, `--cal-del`, `--task-list`, `--task-add-file`, `--task-done`, `--task-eval`, `--task-del` izinlidir. Genel terminal için AgyAI sekmesini kullanın.",
             guard_exe.display()
         ));
     }
 
-    // 4c. Browser MCP tools (`chrome-devtools`, `playwright`) in AgyStudy (`study` scope) -> approval-gated
-    if allow_personal && (name == "call_mcp_tool" || name.starts_with("mcp__chrome-devtools__") || name.starts_with("mcp__playwright__")) {
+    // 4c. Browser MCP tools (`chrome-devtools`, `playwright`) in AgyNote & AgyStudy -> approval-gated
+    if name == "call_mcp_tool" || name.starts_with("mcp__chrome-devtools__") || name.starts_with("mcp__playwright__") {
         let (server, tool_name, inner_args) = if name == "call_mcp_tool" {
             let srv = args
                 .get("ServerName")
@@ -692,7 +692,7 @@ pub fn evaluate_hook_decision(payload: &Value, scope: &str, policy: &GuardPolicy
         );
     }
     GuardDecision::Deny(
-        "AgyNote kısıtlı modda: terminal komutu, proje değişikliği, MCP/tarayıcı ve dosya indirme/yükleme kapalıdır. Tam erişim için AgyAI sekmesini kullanın.".to_string(),
+        "AgyNote kısıtlı modda: genel terminal, proje değişikliği ve tarayıcı dışı MCP araçları kapalıdır. AgyCal için `agydesk-guard.exe --cal-list/--cal-add-file/--cal-del`, açık Chrome için `chrome-devtools` MCP kullanılabilir; tam erişim için AgyAI sekmesini kullanın.".to_string(),
     )
 }
 
@@ -967,6 +967,44 @@ fn validate_list_path(
     None
 }
 
+fn validate_json_payload_path(
+    file_raw: &str,
+    cwd: &Path,
+    policy: &GuardPolicy,
+    allow_personal: bool,
+) -> Option<(PathBuf, Option<(String, String)>)> {
+    let base_cwd = if Path::new(file_raw).is_absolute() {
+        cwd
+    } else {
+        policy.vault_dir.as_path()
+    };
+    let norm = normalize_win(Path::new(file_raw), base_cwd);
+    if touches_forbidden_dir(&norm, policy) || !norm.ends_with(".json") {
+        return None;
+    }
+    let in_vault = is_under(&norm, &policy.vault_dir);
+    let in_drive = policy
+        .drive_dir
+        .as_ref()
+        .map(|d| is_under(&norm, d))
+        .unwrap_or(false);
+    let in_drive_vault = policy
+        .drive_vault_dir
+        .as_ref()
+        .map(|d| is_under(&norm, d))
+        .unwrap_or(false);
+    let in_temp = is_under(&norm, &std::env::temp_dir());
+    if in_vault || in_drive || in_drive_vault || in_temp {
+        return Some((resolve_win_preserve_case(Path::new(file_raw), base_cwd), None));
+    }
+    if allow_personal {
+        if let Some(p) = match_personal_dir(&norm, policy) {
+            return Some((resolve_win_preserve_case(Path::new(file_raw), base_cwd), Some(p)));
+        }
+    }
+    None
+}
+
 fn validate_read_doc_path(
     file_raw: &str,
     cwd: &Path,
@@ -979,7 +1017,7 @@ fn validate_read_doc_path(
     }
     const ALLOWED_EXTS: &[&str] = &[
         ".docx", ".doc", ".pptx", ".ppsx", ".ppt", ".pps", ".xlsx", ".xls", ".odt", ".ods", ".odp",
-        ".slx", ".rtf", ".csv", ".txt", ".md",
+        ".slx", ".rtf", ".csv", ".txt", ".md", ".json",
     ];
     if !ALLOWED_EXTS.iter().any(|e| norm.ends_with(e)) {
         return None;
@@ -1008,7 +1046,7 @@ fn parse_safe_guard_cmd(
     allow_personal: bool,
 ) -> Option<(String, PathBuf, Option<PathBuf>, Option<(String, String)>)> {
     let tokens = split_simple_tokens(cmdline.trim())?;
-    if tokens.len() != 3 && tokens.len() != 4 {
+    if tokens.len() < 2 || tokens.len() > 4 {
         return None;
     }
     let exe_norm = tokens[0].replace('/', "\\").to_ascii_lowercase();
@@ -1028,6 +1066,30 @@ fn parse_safe_guard_cmd(
     }
     let mode = tokens[1].as_str();
     match (tokens.len(), mode) {
+        (2, "--cal-list") | (2, "--task-list") => {
+            Some((mode.to_string(), PathBuf::from("agydesk.db"), None, None))
+        }
+        (3, "--cal-add-file") | (3, "--cal-update-file") | (3, "--task-add-file") => {
+            let (file_p, appr) = validate_json_payload_path(&tokens[2], cwd, policy, allow_personal)?;
+            Some((mode.to_string(), file_p, None, appr))
+        }
+        (3, "--cal-del") | (3, "--task-done") | (3, "--task-del") => {
+            let id = tokens[2].trim();
+            if id.parse::<i64>().is_ok() {
+                Some((mode.to_string(), PathBuf::from(id), None, None))
+            } else {
+                None
+            }
+        }
+        (4, "--task-eval") => {
+            let id = tokens[2].trim();
+            let res = tokens[3].trim();
+            if id.parse::<i64>().is_ok() && matches!(res, "met" | "failed" | "skip" | "reset") {
+                Some((mode.to_string(), PathBuf::from(id), Some(PathBuf::from(res)), None))
+            } else {
+                None
+            }
+        }
         (3, "--list") => {
             let (dir_p, appr) = validate_list_path(&tokens[2], cwd, policy, allow_personal)?;
             Some((mode.to_string(), dir_p, None, appr))
@@ -1716,6 +1778,389 @@ fn list_dir_entries(dir_path: &Path, policy: &GuardPolicy) -> io::Result<Vec<(u6
     }
     items.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.3.to_lowercase().cmp(&b.3.to_lowercase())));
     Ok(items)
+}
+
+fn open_cal_db(policy: &GuardPolicy) -> Result<rusqlite::Connection, String> {
+    let db_path = policy.project_dir.join("agydesk.db");
+    let conn = rusqlite::Connection::open(&db_path)
+        .map_err(|e| format!("agydesk.db açılamadı ({}): {}", db_path.display(), e))?;
+    let _ = conn.busy_timeout(Duration::from_secs(5));
+    Ok(conn)
+}
+
+/// Lists all AgyCal events as JSON (`agydesk-guard.exe --cal-list`).
+#[allow(dead_code)]
+pub fn run_cal_list() -> i32 {
+    let policy = GuardPolicy::from_config();
+    let conn = match open_cal_db(&policy) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("HATA: {}", e);
+            return 2;
+        }
+    };
+    let mut stmt = match conn.prepare("SELECT id, day, title, kind, kasa FROM cal_events ORDER BY day, id") {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("HATA: cal_events okunamadı: {}", e);
+            return 3;
+        }
+    };
+    let mut out = Vec::new();
+    if let Ok(rows) = stmt.query_map([], |r| {
+        Ok(json!({
+            "id": r.get::<_, i64>(0)?,
+            "day": r.get::<_, i64>(1)?,
+            "title": r.get::<_, String>(2)?,
+            "kind": r.get::<_, String>(3)?,
+            "kasa": r.get::<_, String>(4)?,
+        }))
+    }) {
+        for r in rows.flatten() {
+            out.push(r);
+        }
+    }
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_else(|_| "[]".to_string()));
+    0
+}
+
+/// Adds or updates one or more AgyCal events from a JSON file (`agydesk-guard.exe --cal-add-file <path>`).
+#[allow(dead_code)]
+pub fn run_cal_add_file(file_arg: &str) -> i32 {
+    let policy = GuardPolicy::from_config();
+    let cwd = std::env::current_dir().unwrap_or_else(|_| policy.vault_dir.clone());
+    let allow_personal = std::env::var("AGYDESK_SCOPE").ok().as_deref() == Some("study");
+    let Some((file_path, _)) = validate_json_payload_path(file_arg, &cwd, &policy, allow_personal) else {
+        eprintln!("HATA: Bu JSON dosyasını okuma yetkisi yok: {}", file_arg);
+        return 2;
+    };
+    let raw = match std::fs::read_to_string(&file_path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("HATA: JSON dosyası okunamadı ({}): {}", file_path.display(), e);
+            return 3;
+        }
+    };
+    let parsed: Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("HATA: Geçersiz JSON: {}", e);
+            return 4;
+        }
+    };
+    let items: Vec<Value> = match parsed {
+        Value::Array(arr) => arr,
+        obj @ Value::Object(_) => vec![obj],
+        _ => {
+            eprintln!("HATA: JSON bir nesne veya dizi olmalıdır.");
+            return 4;
+        }
+    };
+    let conn = match open_cal_db(&policy) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("HATA: {}", e);
+            return 5;
+        }
+    };
+    let mut added = Vec::new();
+    for item in items {
+        let title = item
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if title.is_empty() {
+            continue;
+        }
+        let kind = item
+            .get("kind")
+            .and_then(|v| v.as_str())
+            .unwrap_or("event")
+            .trim()
+            .to_string();
+        let date_str = item
+            .get("date")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let day: i64 = item
+            .get("day")
+            .and_then(|v| v.as_i64())
+            .filter(|&d| (1..=31).contains(&d))
+            .or_else(|| {
+                date_str
+                    .split('-')
+                    .nth(2)
+                    .and_then(|d| d.parse::<i64>().ok())
+                    .filter(|&d| (1..=31).contains(&d))
+            })
+            .unwrap_or(1);
+
+        let kasa_raw = item.get("kasa").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let kasa_json = if kasa_raw.starts_with('{') {
+            kasa_raw.to_string()
+        } else {
+            let start = item.get("start").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let end = item.get("end").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let all_day = item
+                .get("allDay")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(start.is_empty());
+            let loc = item.get("loc").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let desc = item.get("desc").and_then(|v| v.as_str()).unwrap_or("").trim();
+            json!({
+                "kasa": kasa_raw,
+                "date": date_str,
+                "start": start,
+                "end": end,
+                "allDay": all_day,
+                "loc": loc,
+                "desc": desc,
+                "guests": "",
+                "meet": "",
+                "repeat": "Yinelenmez",
+                "notify": "Bir gün önce şu saatte: 5pm bildir",
+                "done": false,
+                "kind": kind
+            })
+            .to_string()
+        };
+        if let Some(upd_id) = item.get("id").and_then(|v| v.as_i64()).filter(|&x| x > 0) {
+            if conn
+                .execute(
+                    "UPDATE cal_events SET day=?1, title=?2, kind=?3, kasa=?4 WHERE id=?5",
+                    rusqlite::params![day, title, kind, kasa_json, upd_id],
+                )
+                .is_ok()
+            {
+                added.push(json!({ "id": upd_id, "day": day, "title": title, "kind": kind, "updated": true }));
+            }
+        } else if conn
+            .execute(
+                "INSERT INTO cal_events(day,title,kind,kasa) VALUES(?1,?2,?3,?4)",
+                rusqlite::params![day, title, kind, kasa_json],
+            )
+            .is_ok()
+        {
+            let id = conn.last_insert_rowid();
+            added.push(json!({ "id": id, "day": day, "title": title, "kind": kind }));
+        }
+    }
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({ "count": added.len(), "added": added }))
+            .unwrap_or_else(|_| "{}".to_string())
+    );
+    0
+}
+
+/// Lists AgyTasks lists & open tasks as JSON (`agydesk-guard.exe --task-list`).
+#[allow(dead_code)]
+pub fn run_task_list() -> i32 {
+    let policy = GuardPolicy::from_config();
+    let conn = match open_cal_db(&policy) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("HATA: {}", e);
+            return 2;
+        }
+    };
+    let mut rows_out = Vec::new();
+    if let Ok(mut st) = conn.prepare(
+        "SELECT t.id, l.title, t.title, t.status, t.due_date, t.due_time, t.starred, t.condition_text, t.condition_state, t.fallback_text, t.depends_on_id
+         FROM tasks t JOIN task_lists l ON l.id = t.list_id
+         ORDER BY l.position ASC, t.position ASC, t.id ASC",
+    ) {
+        if let Ok(rows) = st.query_map([], |r| {
+            Ok(json!({
+                "id": r.get::<_, i64>(0)?,
+                "list": r.get::<_, String>(1)?,
+                "title": r.get::<_, String>(2)?,
+                "status": r.get::<_, String>(3)?,
+                "due_date": r.get::<_, String>(4)?,
+                "due_time": r.get::<_, String>(5)?,
+                "starred": r.get::<_, i64>(6)? != 0,
+                "condition_text": r.get::<_, String>(7)?,
+                "condition_state": r.get::<_, String>(8)?,
+                "fallback_text": r.get::<_, String>(9)?,
+                "depends_on_id": r.get::<_, Option<i64>>(10)?,
+            }))
+        }) {
+            for r in rows.flatten() {
+                rows_out.push(r);
+            }
+        }
+    }
+    println!("{}", serde_json::to_string_pretty(&rows_out).unwrap_or_else(|_| "[]".to_string()));
+    0
+}
+
+/// Adds one or more AgyTasks from a JSON file (`agydesk-guard.exe --task-add-file <path>`).
+#[allow(dead_code)]
+pub fn run_task_add_file(file_arg: &str) -> i32 {
+    let policy = GuardPolicy::from_config();
+    let cwd = std::env::current_dir().unwrap_or_else(|_| policy.vault_dir.clone());
+    let allow_personal = std::env::var("AGYDESK_SCOPE").ok().as_deref() == Some("study");
+    let Some((file_path, _)) = validate_json_payload_path(file_arg, &cwd, &policy, allow_personal) else {
+        eprintln!("HATA: Bu JSON dosyasını okuma yetkisi yok: {}", file_arg);
+        return 2;
+    };
+    let raw = match std::fs::read_to_string(&file_path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("HATA: JSON dosyası okunamadı: {}", e);
+            return 3;
+        }
+    };
+    let parsed: Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("HATA: Geçersiz JSON: {}", e);
+            return 4;
+        }
+    };
+    let items: Vec<Value> = match parsed {
+        Value::Array(arr) => arr,
+        obj @ Value::Object(_) => vec![obj],
+        _ => return 4,
+    };
+    let conn = match open_cal_db(&policy) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("HATA: {}", e);
+            return 5;
+        }
+    };
+    let now_i = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let mut added = Vec::new();
+    let mut last_id: Option<i64> = None;
+    for item in items {
+        let title = item.get("title").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+        if title.is_empty() {
+            continue;
+        }
+        let list_name = item.get("list").and_then(|v| v.as_str()).unwrap_or("Görevlerim").trim();
+        let list_id: i64 = match conn.query_row(
+            "SELECT id FROM task_lists WHERE LOWER(title)=LOWER(?1) LIMIT 1",
+            rusqlite::params![list_name],
+            |r| r.get(0),
+        ) {
+            Ok(id) => id,
+            Err(_) => {
+                let pos: i64 = conn.query_row("SELECT COALESCE(MAX(position),-1)+1 FROM task_lists", [], |r| r.get(0)).unwrap_or(0);
+                let icon = item.get("icon").and_then(|v| v.as_str()).unwrap_or("☐");
+                let _ = conn.execute(
+                    "INSERT INTO task_lists(title,color,icon,kasa,sort_mode,position,visible,created_at) VALUES(?1,'',?2,'','manual',?3,1,?4)",
+                    rusqlite::params![list_name, icon, pos, now_i],
+                );
+                conn.last_insert_rowid()
+            }
+        };
+        let notes = item.get("notes").and_then(|v| v.as_str()).unwrap_or("");
+        let due_date = item.get("due_date").and_then(|v| v.as_str()).unwrap_or("");
+        let due_time = item.get("due_time").and_then(|v| v.as_str()).unwrap_or("");
+        let starred = if item.get("starred").and_then(|v| v.as_bool()).unwrap_or(false) { 1 } else { 0 };
+        let cond_text = item.get("condition_text").or_else(|| item.get("if")).and_then(|v| v.as_str()).unwrap_or("").trim();
+        let chain_prev = item.get("chain").and_then(|v| v.as_bool()).unwrap_or(false);
+        let depends_on = item.get("depends_on_id").and_then(|v| v.as_i64()).or_else(|| if chain_prev { last_id } else { None });
+        let cond_type = if !cond_text.is_empty() { "manual" } else if depends_on.is_some() { "after_task" } else { "" };
+        let cond_state = if !cond_type.is_empty() { "pending" } else { "" };
+        let fb_text = item.get("fallback_text").or_else(|| item.get("else")).and_then(|v| v.as_str()).unwrap_or("").trim();
+        let fb_mode = if fb_text.is_empty() || matches!(fb_text.to_lowercase().as_str(), "skip" | "es geç" | "es gec" | "atla") {
+            "skip"
+        } else {
+            "spawn_task"
+        };
+        let pos: i64 = conn.query_row("SELECT COALESCE(MAX(position),-1)+1 FROM tasks WHERE list_id=?1", rusqlite::params![list_id], |r| r.get(0)).unwrap_or(0);
+        if conn.execute(
+            "INSERT INTO tasks(list_id,title,notes,due_date,due_time,starred,status,condition_type,condition_text,condition_state,depends_on_id,fallback_mode,fallback_text,position,origin,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,'open',?7,?8,?9,?10,?11,?12,?13,'ai',?14,?14)",
+            rusqlite::params![list_id, title, notes, due_date, due_time, starred, cond_type, cond_text, cond_state, depends_on, fb_mode, if fb_mode == "skip" { "" } else { fb_text }, pos, now_i],
+        ).is_ok() {
+            let tid = conn.last_insert_rowid();
+            last_id = Some(tid);
+            added.push(json!({ "id": tid, "list": list_name, "title": title }));
+        }
+    }
+    println!("{}", serde_json::to_string_pretty(&json!({ "count": added.len(), "added": added })).unwrap_or_else(|_| "{}".to_string()));
+    0
+}
+
+#[allow(dead_code)]
+pub fn run_task_done(id_arg: &str) -> i32 {
+    let Ok(tid) = id_arg.trim().parse::<i64>() else { return 2; };
+    let policy = GuardPolicy::from_config();
+    let Ok(conn) = open_cal_db(&policy) else { return 3; };
+    let now_i = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let _ = conn.execute("UPDATE tasks SET status='done', completed_at=?1, updated_at=?1 WHERE id=?2", rusqlite::params![now_i, tid]);
+    let _ = conn.execute("UPDATE tasks SET condition_state='met', updated_at=?1 WHERE depends_on_id=?2 AND condition_state='pending'", rusqlite::params![now_i, tid]);
+    println!("{}", json!({ "id": tid, "status": "done" }));
+    0
+}
+
+#[allow(dead_code)]
+pub fn run_task_eval(id_arg: &str, res_arg: &str) -> i32 {
+    let Ok(tid) = id_arg.trim().parse::<i64>() else { return 2; };
+    let policy = GuardPolicy::from_config();
+    let Ok(conn) = open_cal_db(&policy) else { return 3; };
+    let now_i = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    match res_arg.trim() {
+        "met" => {
+            let _ = conn.execute("UPDATE tasks SET condition_state='met', status='open', completed_at=NULL, updated_at=?1 WHERE id=?2", rusqlite::params![now_i, tid]);
+        }
+        "failed" | "skip" => {
+            let _ = conn.execute("UPDATE tasks SET condition_state='failed', status='skipped', completed_at=?1, updated_at=?1 WHERE id=?2", rusqlite::params![now_i, tid]);
+            let _ = conn.execute("UPDATE tasks SET condition_state='met', updated_at=?1 WHERE depends_on_id=?2 AND condition_state='pending'", rusqlite::params![now_i, tid]);
+        }
+        _ => {
+            let _ = conn.execute("UPDATE tasks SET condition_state='pending', status='open', completed_at=NULL, updated_at=?1 WHERE id=?2", rusqlite::params![now_i, tid]);
+        }
+    }
+    println!("{}", json!({ "id": tid, "result": res_arg.trim() }));
+    0
+}
+
+#[allow(dead_code)]
+pub fn run_task_del(id_arg: &str) -> i32 {
+    let Ok(tid) = id_arg.trim().parse::<i64>() else { return 2; };
+    let policy = GuardPolicy::from_config();
+    let Ok(conn) = open_cal_db(&policy) else { return 3; };
+    let _ = conn.execute("DELETE FROM tasks WHERE parent_id=?1", rusqlite::params![tid]);
+    let _ = conn.execute("DELETE FROM tasks WHERE id=?1", rusqlite::params![tid]);
+    println!("{}", json!({ "deleted": tid }));
+    0
+}
+
+/// Deletes an AgyCal event by ID (`agydesk-guard.exe --cal-del <id>`).
+#[allow(dead_code)]
+pub fn run_cal_del(id_arg: &str) -> i32 {
+    let Ok(ev_id) = id_arg.trim().parse::<i64>() else {
+        eprintln!("HATA: Geçersiz etkinlik ID: {}", id_arg);
+        return 2;
+    };
+    let policy = GuardPolicy::from_config();
+    let conn = match open_cal_db(&policy) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("HATA: {}", e);
+            return 3;
+        }
+    };
+    match conn.execute("DELETE FROM cal_events WHERE id=?1", rusqlite::params![ev_id]) {
+        Ok(n) => {
+            println!("{}", json!({ "deleted": ev_id, "rows": n }));
+            0
+        }
+        Err(e) => {
+            eprintln!("HATA: Etkinlik silinemedi: {}", e);
+            4
+        }
+    }
 }
 
 /// Strictly sandboxed directory listing sorted newest-first (`agydesk-guard.exe --list <dir>`).
@@ -3316,7 +3761,7 @@ mod tests {
         );
         assert_eq!(
             evaluate_hook(&hook_call("call_mcp_tool", json!({ "ServerName": "playwright", "ToolName": "browser_navigate" })), "restricted", &p)["decision"],
-            "deny"
+            "ask"
         );
         assert_eq!(
             evaluate_hook(&hook_call("read_file", json!({ "Path": r"C:\Users\demo\ai-workstation\frontend\app.js" })), "restricted", &p)["decision"],
@@ -3767,7 +4212,7 @@ mod tests {
             json!({ "Path": r"C:\Users\demo\.gemini\antigravity-cli\mcp\chrome-devtools\list_pages.json" }),
         );
         assert_eq!(evaluate_hook(&schema_read, "study", &p)["decision"], "allow");
-        assert_eq!(evaluate_hook(&schema_read, "restricted", &p)["decision"], "deny");
+        assert_eq!(evaluate_hook(&schema_read, "restricted", &p)["decision"], "allow");
 
         let schema_write = hook_call(
             "write_file",
@@ -3787,7 +4232,17 @@ mod tests {
         let res_study = evaluate_hook(&cdp_call, "study", &p);
         assert_eq!(res_study["decision"], "ask");
         assert_eq!(res_study["root_key"], "browser");
-        assert_eq!(evaluate_hook(&cdp_call, "restricted", &p)["decision"], "deny");
+        let res_restricted = evaluate_hook(&cdp_call, "restricted", &p);
+        assert_eq!(res_restricted["decision"], "ask");
+        assert_eq!(res_restricted["root_key"], "browser");
+
+        // AgyCal helpers allowed in both AgyNote (restricted) and AgyStudy (study)
+        let cal_list = hook_call(
+            "run_command",
+            json!({ "CommandLine": format!("\"{}\" --cal-list", p.project_dir.join("agydesk-guard.exe").display()) }),
+        );
+        assert_eq!(evaluate_hook(&cal_list, "restricted", &p)["decision"], "allow");
+        assert_eq!(evaluate_hook(&cal_list, "study", &p)["decision"], "allow");
 
         let bad_upload = hook_call(
             "call_mcp_tool",

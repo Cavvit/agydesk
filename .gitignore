@@ -29,6 +29,12 @@ dist/
 # Compiled binaries (distributed via GitHub Releases, not tracked in Git)
 /*.exe
 /*.dll
+*.WebView2/
+
+# Local backups & OAuth credentials/tokens
+backups/
+gcal_credentials.json
+gcal_token.json
 
 # Personal / course-specific utility scripts (kept local only)
 /convert_all_to_pdf.py

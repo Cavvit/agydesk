@@ -726,17 +726,32 @@ Sohbet geçmişi:\n{}\nYeni mesaj: {}",
     build_deterministic_handoff(&cleaned)
 }
 
-/// Fast local "traffic cop" for ambiguous auto-routed prompts.
-/// Returns Some("local" | "gemini-hydrogen" | "gemini-neon") within ~3s, or None on timeout/offline.
-pub async fn classify_route_local(user_text: &str) -> Option<&'static str> {
+/// Fast local "traffic cop" for ambiguous auto-routed prompts across all sessions.
+/// Returns Some("local" | "gemini-hydrogen" | "gemini-helium" | "gemini-neon") within ~3s, or None on timeout/offline.
+pub async fn classify_route_local(
+    user_text: &str,
+    session: &str,
+    source_count: usize,
+    last_provider: Option<&str>,
+) -> Option<&'static str> {
+    let sess_hint = if is_study_session(session) {
+        "AgyStudy (ders/kaynak çalışma)"
+    } else if is_restricted_session(session) {
+        "AgyNote (not/belge)"
+    } else {
+        "AgyAI (genel)"
+    };
+    let last_hint = last_provider.unwrap_or("yok");
     let prompt = format!(
-        "Sen bir görev yönlendiricisin. Kullanıcının isteğine göre SADECE tek kelime yaz: LOCAL, CLOUD veya DEEP.\n\
-- LOCAL: Sadece basit sohbet, kısa çeviri, metin düzenleme veya genel bilgi sorusu (dosya/kod/uygulama/tarayıcı gerektirmez).\n\
-- CLOUD: Uygulama/ayar/özellik değişikliği, kodlama, dosya-klasör işlemi, bilgisayar komutu, web/tarayıcı veya çok adımlı iş.\n\
-- DEEP: Ağır matematik, ispat, karmaşık sistem mimarisi veya derin mühendislik analizi.\n\
+        "Sen bir akıllı görev yönlendiricisin. Kelimelere değil kullanıcının GERÇEK NİYETİNE ve bağlama bakarak SADECE tek kelime yaz: LOCAL, FAST, BALANCED veya DEEP.\n\
+- LOCAL: Araçsız ve kaynaksız çok basit çeviri, kısa özet, imla düzeltme veya basit genel bilgi.\n\
+- FAST: Kısa/basit sohbet, hızlı tek adımlı bilgi veya basit uygulama/dosya işlemi.\n\
+- BALANCED: Ders çalışma, soru/sınav hazırlama, kavram ve yöntem ayrımı, karşılaştırma, kaynaklar üzerinden sentez, orta düzey analiz veya çok adımlı sohbet.\n\
+- DEEP: Ağır matematik/ispat, karmaşık mühendislik/mimari tasarım, derin çok katmanlı analiz veya zor hata ayıklama.\n\
+Bağlam: sekme={sess_hint}, ekli_kaynak={source_count}, önceki_model={last_hint}\n\
 İstek: {}\n\
 Cevap (tek kelime):",
-        truncate_chars(user_text, 400)
+        truncate_chars(user_text, 450)
     );
     let raw = local_quick_text(&prompt, 12, 3).await?;
     let tok = raw
@@ -746,9 +761,11 @@ Cevap (tek kelime):",
         .trim_matches(|c: char| !c.is_ascii_alphabetic())
         .to_ascii_uppercase();
     match tok.as_str() {
-        "LOCAL" => Some("local"),
-        "DEEP" => Some("gemini-neon"),
-        "CLOUD" => Some("gemini-hydrogen"),
+        "LOCAL" if source_count == 0 => Some("local"),
+        "LOCAL" => Some("gemini-hydrogen"),
+        "FAST" | "CLOUD" => Some("gemini-hydrogen"),
+        "BALANCED" | "MEDIUM" | "HELIUM" => Some("gemini-helium"),
+        "DEEP" | "NEON" => Some("gemini-neon"),
         _ => None,
     }
 }
@@ -1201,12 +1218,18 @@ where
                                 on_step(lbl);
                             }
                         }
-                        if let Some(tot) = su
-                            .get("usage")
-                            .and_then(|u| u.get("total_tokens"))
-                            .and_then(|v| v.as_i64())
-                        {
-                            tokens = tot;
+                        if let Some(u) = su.get("usage") {
+                            let tot = u
+                                .get("total_tokens")
+                                .and_then(|v| v.as_i64())
+                                .unwrap_or_else(|| {
+                                    u.get("input_tokens").and_then(|v| v.as_i64()).unwrap_or(0)
+                                        + u.get("output_tokens").and_then(|v| v.as_i64()).unwrap_or(0)
+                                });
+                            if tot > 0 && tot != tokens {
+                                tokens = tot;
+                                on_step(format!("\x1eTOK:{}", tot));
+                            }
                         }
                     }
                 }
@@ -1691,11 +1714,9 @@ where
                     }
                     "tool_call" | "tool_call_update" => {
                         let tname = upd.get("name").and_then(|s| s.as_str()).unwrap_or("");
+                        let raw_in = upd.get("args").or_else(|| upd.get("rawInput"));
                         if tname == "ask_question" {
-                            store_last_ask_questions(
-                                session,
-                                upd.get("args").or_else(|| upd.get("rawInput")),
-                            );
+                            store_last_ask_questions(session, raw_in);
                         }
                         let title = upd
                             .get("title")
@@ -1703,8 +1724,21 @@ where
                             .and_then(|s| s.as_str())
                             .unwrap_or("")
                             .trim();
+                        let path_hint = raw_in
+                            .and_then(|v| {
+                                v.get("Path")
+                                    .or_else(|| v.get("path"))
+                                    .or_else(|| v.get("TargetFile"))
+                                    .or_else(|| v.get("target_file"))
+                                    .and_then(|p| p.as_str())
+                            })
+                            .map(|s| s.trim())
+                            .filter(|s| !s.is_empty());
                         if !title.is_empty() {
-                            let label = format!("🔧 {}", title);
+                            let label = match path_hint {
+                                Some(ph) if !title.contains(ph) => format!("🔧 {} · {}", title, ph),
+                                _ => format!("🔧 {}", title),
+                            };
                             if label != last_step_label {
                                 last_step_label = label.clone();
                                 on_step(label);
@@ -1712,11 +1746,11 @@ where
                         }
                     }
                     "usage_update" => {
-                        if turn_tokens == 0 {
-                            if let Some(used) = upd.get("used").and_then(|x| x.as_i64()) {
-                                if used > 0 {
-                                    turn_tokens = used;
-                                }
+                        if let Some(used) = upd.get("used").and_then(|x| x.as_i64()) {
+                            if used > 0 && used != turn_tokens {
+                                turn_tokens = used;
+                                let live_tot = wp.cumulative_tokens.saturating_add(used);
+                                on_step(format!("\x1eTOK:{}", live_tot));
                             }
                         }
                     }

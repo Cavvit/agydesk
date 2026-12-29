@@ -375,6 +375,7 @@
   .stage[data-mood="dance"][data-dance-style="rock"] .bot-svg { animation: danceRock var(--dance-dur, 0.46s) ease-in-out infinite; }
   .stage[data-mood="dance"][data-dance-style="latin"] .bot-svg { animation: danceLatin var(--dance-dur, 0.56s) ease-in-out infinite; }
   .stage[data-mood="dance"][data-dance-style="garen"] .bot-svg { animation: danceGaren var(--dance-dur, 0.48s) cubic-bezier(.36,.07,.19,.97) infinite; }
+  .stage[data-mood="dance"][data-dance-style="swagger"] .bot-svg { animation: danceSwagger var(--dance-dur, 0.72s) ease-in-out infinite; }
   .stage[data-mood="dance"][data-dance-style="chill"] .bot-svg { animation: danceChill var(--dance-dur, 1.35s) ease-in-out infinite; }
   .stage[data-mood="dance"][data-dance-style="chill"] .foot-l,
   .stage[data-mood="dance"][data-dance-style="chill"] .foot-r { animation: none; }
@@ -426,6 +427,12 @@
     25% { transform: translateX(0) translateY(-7px) rotate(0deg) scale(0.95, 1.08); }
     50% { transform: translateX(4px) translateY(0) rotate(9deg) scale(1.04, 0.95); }
     75% { transform: translateX(0) translateY(-9px) rotate(0deg) scale(1.06, 0.94); }
+  }
+  @keyframes danceSwagger {
+    0%, 100% { transform: translateY(0) rotate(-4deg) skewX(-2deg); }
+    25% { transform: translateY(-4px) rotate(2deg); }
+    50% { transform: translateY(0) rotate(4deg) skewX(2deg); }
+    75% { transform: translateY(-4px) rotate(-2deg); }
   }
   @keyframes danceChill {
     0%, 100% { transform: translateX(-2px) rotate(-3deg); }
@@ -611,6 +618,7 @@
   .stage[data-mood="dance"][data-dance-style="edm"] .eye { fill: #22d3ee; animation: none; }
   .stage[data-mood="dance"][data-dance-style="latin"] .eye { fill: #fb7185; }
   .stage[data-mood="dance"][data-dance-style="garen"] .eye { fill: #38bdf8; animation: none; }
+  .stage[data-mood="dance"][data-dance-style="swagger"] .eye { fill: #facc15; transform: scaleY(0.62); }
 
   .core-bar {
     fill: var(--pet-core);
@@ -1018,8 +1026,9 @@
 
   const DANCE_FIGURES = ["groove", "edm", "hiphop", "rock", "latin", "garen"];
   const MEDIA_STYLE_META = {
-    garen:  { dur: "0.48s", emoji: "⚔️", label: "Garen Dansı" },
-    sad:    { dur: "2.2s",  emoji: "🥀", label: "Duygusal" },
+    garen:   { dur: "0.48s", emoji: "⚔️", label: "Garen Dansı" },
+    swagger: { dur: "0.72s", emoji: "🕶️", label: "Havalı Yürüyüş" },
+    sad:     { dur: "2.2s",  emoji: "🥀", label: "Duygusal" },
     opera:  { dur: "1.6s",  emoji: "🎼", label: "Opera / Klasik" },
     rock:   { dur: "0.46s", emoji: "🤘", label: "Rock" },
     edm:    { dur: "0.44s", emoji: "⚡", label: "EDM" },
@@ -1128,8 +1137,8 @@
     if (/garen|demacia|league of legends|pentakill|riot games|arcane|johnny bravo|do the monkey/.test(q)) {
       return buildMediaMoodStyle("garen");
     }
-    if (/türkü|bağlama|saz|neşet|aşık|mahzuni|arabesk|müslüm|tatlıses|ferdi|orhan|sezen|ahmet kaya|yıldız tilbe|bergen|ebru gündeş|cem adrian|kalben|pinhani|emre aydın|sıla|zeki müren|bülent ersoy|fikret kızılok|hüzün|ağla|ayrılık|ayrıl|acı|veda|elveda|dert|yalan|hasret|özledim|sensiz|unutamam|yalnız|kırık|gözyaşı|pişman|gitme|yoksun|sonbahar|slow|ballad|acoustic|akustik|unplugged|melanchol|sad|hurt|lonely|tears|cry|broken|goodbye|sorry|adele|billie eilish|lana del rey|mitski|radiohead|hozier|sam smith|lewis capaldi/.test(q)) {
-      return buildMediaMoodStyle("sad");
+    if (/\b(montagem|phonk|slowed|reverb|drift|krush|baile|brazilian funk|gigachad|sigma|bass boosted|sped up|nightcore)\b/.test(q)) {
+      return buildMediaMoodStyle("swagger");
     }
     if (/opera|aria|pavarotti|bocelli|callas|mozart|beethoven|bach|chopin|vivaldi|tchaikovsky|symphony|senfoni|konçerto|concerto|philharmonic|klasik|classical|fazıl say|piano|piyano|viyola|keman|violin|cello/.test(q)) {
       return buildMediaMoodStyle("opera");
@@ -1137,7 +1146,7 @@
     if (/rock|metal|punk|grunge|nirvana|metallica|queen|ac\/dc|linkin park|duman|mor ve ötesi|teoman|manga|şebnem|hayko|gripin|kıraç|cem karaca|barış manço|erkin koray|madrigal|yüzyüzeyken/.test(q)) {
       return buildMediaMoodStyle("rock");
     }
-    if (/edm|techno|house|trance|dubstep|dnb|remix|club|rave|electronic|electro|synth|hardstyle|phonk|dj |tiesto|avicii|daft punk|calvin harris/.test(q)) {
+    if (/edm|techno|house|trance|dubstep|dnb|remix|club|rave|electronic|electro|synth|hardstyle|dj |tiesto|avicii|daft punk|calvin harris/.test(q)) {
       return buildMediaMoodStyle("edm");
     }
     if (/hiphop|hip-hop|rap|trap|drill|cypher|ezhel|ceza|sagopa|drake|kendrick|eminem|travis|lvbel|uzi|çakal|semicenk|motive|ben fero|norm ender/.test(q)) {
@@ -1145,6 +1154,9 @@
     }
     if (/latin|salsa|reggaeton|bachata|tango|samba|flamenco|mambo|merengue|dembow|cumbia|shakira|bad bunny|despacito|daddy yankee|maluma|don miguelo|ozuna|karol g|j balvin|feid|el alfa|romeo santos|pitbull|enrique iglesias|luis fonsi|marc anthony|peso pluma|rauw alejandro|myke towers|nicky jam|farruko/.test(q)) {
       return buildMediaMoodStyle("latin");
+    }
+    if (/türkü|bağlama|saz|neşet|aşık|mahzuni|arabesk|müslüm|tatlıses|ferdi|orhan|sezen|ahmet kaya|yıldız tilbe|bergen|ebru gündeş|cem adrian|kalben|pinhani|emre aydın|sıla|zeki müren|bülent ersoy|fikret kızılok|hüzün|ağla|ayrılık|ayrıl|acı|veda|elveda|dert|yalan|hasret|özledim|sensiz|unutamam|yalnız|kırık|gözyaşı|pişman|gitme|yoksun|sonbahar|ballad|acoustic|akustik|unplugged|melanchol|sad|hurt|lonely|tears|cry|broken|goodbye|sorry|adele|billie eilish|lana del rey|mitski|radiohead|hozier|sam smith|lewis capaldi/.test(q)) {
+      return buildMediaMoodStyle("sad");
     }
     if (/lofi|lo-fi|chill|jazz|blues|bossa|ambient|study|sleep|rain|gece|yağmur|rüzgar|soft|dream/.test(q)) {
       return buildMediaMoodStyle("groove");
@@ -1975,7 +1987,9 @@
         : dm.style === "opera"
           ? (st.mediaTitle ? ("🎼 " + st.mediaTitle.slice(0, 34) + " — dinliyor…") : "🎼 Keyifli dinlemeler…")
           : (st.mediaTitle ? ("🎧 " + st.mediaTitle.slice(0, 34) + " — dinliyor…") : "🎧 Keyifli dinlemeler…");
-      const msg = q ? q.text : (isCalmMood ? calmFallback : (st.mediaTitle ? ("🎶 " + st.mediaTitle.slice(0, 34) + " — dans zamanı! 🕺") : "🎵 Ritim yakalandı! Dans zamanı! 🕺"));
+      const msg = q ? q.text : (isCalmMood ? calmFallback : (dm.style === "swagger"
+        ? (st.mediaTitle ? ("🕶️ " + st.mediaTitle.slice(0, 34) + " — havalı yürüyüş!") : "🕶️ Ritime göre havalı yürüyüş!")
+        : (st.mediaTitle ? ("🎶 " + st.mediaTitle.slice(0, 34) + " — dans zamanı! 🕺") : "🎵 Ritim yakalandı! Dans zamanı! 🕺")));
       flash("quip", msg, 4800);
       _lastContextReactAt = now;
       return;
@@ -2140,7 +2154,7 @@
         const msg = "Klonlarım gelince parti yapıyoruz, muzlu pasta benden... Acaba gelmeyecekler mi? Yok yok, gelirler kesin! 🥺🍌";
         flash("quip", msg, 6200);
         if (has3D) window.AgyPet3D.triggerSurprise(0.65);
-        speakPetText(msg, null);
+        speakPetText(msg, "party_wait");
         return;
       }
       if (cloneParty.sadSaid && now - cloneParty.startedAt >= cloneParty.partyDelayMs) {
@@ -2151,7 +2165,7 @@
         syncClones(Math.max(st.aiCount || 0, cloneParty.partyCount));
         const msg = "GELDİLER İŞTE!! Muzlu pasta partisi başlıyoooor! 🎂🍌🎉";
         flash("quip", msg, 6000);
-        speakPetText(msg, null);
+        speakPetText(msg, "party_start");
         if (has3D) {
           window.AgyPet3D.triggerBounce(1.35);
           window.AgyPet3D.triggerBurst(0xfacc15, 16);
@@ -2176,7 +2190,7 @@
         syncClones(st.aiCount || 0);
         const msg = "Harika partiydi! Pasta da efsaneydi, görüşürüz klonlar! 💛🍌";
         flash("quip", msg, 5000);
-        speakPetText(msg, null);
+        speakPetText(msg, "party_end");
         return;
       }
       if (has3D && now - cloneParty.lastBurstAt >= 3500) {
@@ -2537,6 +2551,7 @@
   function canWalkNow() {
     if (!petVisible || hovered || dragging) return false;
     const m = currentMood();
+    if (m === "dance") return stage.getAttribute("data-dance-style") === "swagger";
     return m === "idle" || m === "pomo" || m === "thinking" || m === "approval";
   }
 
@@ -2652,12 +2667,19 @@
         phaseUntil = now + (am.stageIdx >= 2 ? 900 : 1800) + Math.random() * 1200;
       }
     } else if (now >= phaseUntil) {
+      const inSwagger = currentMood() === "dance" && stage.getAttribute("data-dance-style") === "swagger";
       walking = !walking;
       if (walking) {
         pickWalkVector();
-        phaseUntil = now + 2600 + Math.random() * 3400; // walk 2.6 - 6.0s
+        if (inSwagger) {
+          walkVx = (walkVx < 0 ? -1 : 1) * 1.45;
+          walkVy = (Math.random() - 0.5) * 0.25;
+          phaseUntil = now + 3400 + Math.random() * 2800;
+        } else {
+          phaseUntil = now + 2600 + Math.random() * 3400; // walk 2.6 - 6.0s
+        }
       } else {
-        phaseUntil = now + 3800 + Math.random() * 5200; // rest 3.8 - 9.0s
+        phaseUntil = now + (inSwagger ? (1400 + Math.random() * 1400) : (3800 + Math.random() * 5200));
       }
       stage.classList.toggle("walking", walking);
       if (has3D) window.AgyPet3D.setState({ walking });

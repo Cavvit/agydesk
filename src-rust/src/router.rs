@@ -8,15 +8,25 @@ static LIGHT_RE: Lazy<Regex> = Lazy::new(|| {
 });
 /// Requests asking for image generation, visual explanations, diagrams, or infographics.
 static VISUAL_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)(görsel üret|görsel oluştur|görsel ekle|görsel anlatım|resim üret|resim oluştur|resim çiz|infografik|diyagram|şema çiz|illüstrasyon|grafik çiz|mermaid|nano banana)").unwrap()
+    Regex::new(r"(?i)(görsel üret|görsel oluştur|görsel ekle|görsel anlatım|görsel ile|görselle|görsel olarak|görselleştir|çizerek anlat|resim üret|resim oluştur|resim çiz|infografik|diyagram|şema çiz|illüstrasyon|grafik çiz|mermaid|nano banana)").unwrap()
 });
-/// Requests involving AgyDesk modules, UI/settings changes, note/PDF/web work, file/folder operations,
-/// or real actions require tool access and must never be sent to the toolless local model.
+/// Simple/quick app, UI, file, or document actions → Hydrogen (fast cloud tool-use).
 static ACTION_OR_APP_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)(agypet|agyped|agydesk|agynote|agystudy|agycal|agyai|agydikte|zihin ağacı|sağ tık|ayarlar|ayarlardan|metin balonu|buton|menü|sekme|kısayol|bildirim|ekran|pencere|dosya|klasör|hata|bug|düzelt|ekle|kaldır|değiştir|güncelle|çalıştır|derle|build|commit|\bgit\b|tarayıcı|yazdır|not oluştur|not çıkar|not yaz|kaydet|\bpdf\b|sunum|slayt|excel|araştır|webde ara|internette ara|sınav hazırla|soru hazırla)").unwrap()
+    Regex::new(r"(?i)(agypet|agyped|agydesk|agynote|agystudy|agycal|agyai|agydikte|zihin ağacı|sağ tık|ayarlar|ayarlardan|metin balonu|buton|menü|sekme|kısayol|bildirim|ekran|pencere|dosya|klasör|\bekle|\bkaldır|değiştir|güncelle|çalıştır|tarayıcı|yazdır|not oluştur|not çıkar|not yaz|kaydet|\bpdf\b|sunum|slayt|excel)").unwrap()
+});
+/// Multi-step engineering, troubleshooting, setup, sync, build, or web-research tasks → Helium.
+static BALANCED_WORK_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)(\bhata|\bbug\b|düzelt|çalışmıyor|olmuyor|takıldı|açılmıyor|bozuldu|sorun|derle|\bbuild\b|\bcommit\b|\bgit\b|senkron|\bsync\b|oauth|token|kurulum|entegrasyon|veritabanı|\bsql\b|sqlite|terminal|powershell|sunucu|server|endpoint|webhook|\bjson\b|yapılandır|araştır|webde ara|internette ara|incele|analiz|rapor|planla|strateji|değerlendir|tasarla)").unwrap()
+});
+/// Balanced study, pedagogical, comparative, or problem-strategy requests → Helium.
+static STUDY_OR_BALANCED_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)(soru hazırla|sınav hazırla|quiz|test hazırla|örnek soru|karşılaştır|farkı nedir|farkları|nasıl uygulanır|hangi yöntem|hangi konuda|adım adım anlat|mantığını anlat|kavram|çalışma planı|çözüm yolu|birlikte çözelim|neden böyle)").unwrap()
 });
 static NEON_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)\bneon\b").unwrap()
+});
+static HELIUM_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)\bhelium\b").unwrap()
 });
 static MATH_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)ispat|türev|integral|matematik|denklem|limit|olasılık|fourier|laplace").unwrap()
@@ -74,14 +84,39 @@ pub fn is_scarce_provider(prov: &str) -> bool {
     )
 }
 
-fn pick(text: &str, skill: Option<&str>, restricted: bool) -> (&'static str, String) {
+#[derive(Clone, Debug, Default)]
+pub struct RouteCtx<'a> {
+    pub session: &'a str,
+    pub text: &'a str,
+    pub skill: Option<&'a str>,
+    pub has_images: bool,
+    pub source_count: usize,
+    pub last_provider: Option<&'a str>,
+}
+
+fn is_substantial_or_multi_sentence(text: &str) -> bool {
+    let trimmed = text.trim();
+    let len = trimmed.chars().count();
+    if len >= 180 {
+        return true;
+    }
+    let sentence_breaks = trimmed
+        .chars()
+        .filter(|&c| c == '.' || c == '?' || c == '!' || c == '\n')
+        .count();
+    len >= 110 && (sentence_breaks >= 2 || trimmed.contains('?'))
+}
+
+fn pick_with_ctx(ctx: &RouteCtx, restricted: bool) -> (&'static str, String) {
+    let text = ctx.text;
+    let skill = ctx.skill;
     let is_browser = skill == Some("browser")
         || text.trim_start().to_ascii_lowercase().starts_with("/browser");
     if is_browser {
-        if MATH_RE.is_match(text) || HARD_RE.is_match(text) || CARBON_RE.is_match(text) {
+        if MATH_RE.is_match(text) || HARD_RE.is_match(text) || CARBON_RE.is_match(text) || CODE_RE.is_match(text) {
             return ("gemini-neon", "/browser + analiz → Gemini 4 Neon".to_string());
         }
-        return ("gemini-hydrogen", "/browser (Chrome MCP) → Gemini 4 Hydrogen".to_string());
+        return ("gemini-helium", "/browser (Chrome MCP) → Gemini 4 Helium".to_string());
     }
     if let Some(s) = skill {
         if LOCAL_SKILLS.contains(&s) {
@@ -103,54 +138,105 @@ fn pick(text: &str, skill: Option<&str>, restricted: bool) -> (&'static str, Str
     if NEON_RE.is_match(text) {
         return ("gemini-neon", "Gemini 4 Neon seçildi".to_string());
     }
+    if HELIUM_RE.is_match(text) {
+        return ("gemini-helium", "Gemini 4 Helium seçildi".to_string());
+    }
     let has_heavy_or_action = VISUAL_RE.is_match(text)
         || ACTION_OR_APP_RE.is_match(text)
+        || BALANCED_WORK_RE.is_match(text)
+        || STUDY_OR_BALANCED_RE.is_match(text)
         || CODE_RE.is_match(text)
         || HARD_RE.is_match(text)
         || MATH_RE.is_match(text)
         || CARBON_RE.is_match(text);
-    if LIGHT_RE.is_match(text) && !has_heavy_or_action {
+    if LIGHT_RE.is_match(text) && !has_heavy_or_action && ctx.source_count == 0 {
         return ("local", "basit görev → yerel (kota harcanmaz)".to_string());
     }
     if restricted {
-        // AgyNote & AgyStudy: NEVER burn Claude Opus/Sonnet or Carbon quota; use Neon for heavy study/math and Hydrogen for general chat.
+        // AgyNote & AgyStudy: NEVER burn Claude Opus/Sonnet or Carbon quota; use Neon for heavy study/math, Helium for balanced study, Hydrogen for quick tasks.
         if MATH_RE.is_match(text) || HARD_RE.is_match(text) || CARBON_RE.is_match(text) || CODE_RE.is_match(text) {
             return ("gemini-neon", "derin çalışma/matematik → Gemini 4 Neon".to_string());
         }
         if VISUAL_RE.is_match(text) {
             return ("gemini-hydrogen", "görsel anlatım/üretim → Gemini 4 Hydrogen (Nano Banana)".to_string());
         }
-        if ACTION_OR_APP_RE.is_match(text) {
-            return ("gemini-hydrogen", "uygulama/araç görevi → Gemini 4 Hydrogen".to_string());
+    } else {
+        if VISUAL_RE.is_match(text) {
+            if MATH_RE.is_match(text) {
+                return ("gemini-neon", "görsel anlatım + matematik → Gemini 4 Neon (Nano Banana)".to_string());
+            }
+            return ("gemini-hydrogen", "görsel üretim/anlatım → Gemini 4 Hydrogen (Nano Banana)".to_string());
         }
-        return ("gemini-hydrogen", "genel sohbet → Gemini 4 Hydrogen".to_string());
-    }
-    if VISUAL_RE.is_match(text) {
+        if HARD_RE.is_match(text) {
+            return ("claude-opus", "mimari/kritik analiz → Opus".to_string());
+        }
         if MATH_RE.is_match(text) {
-            return ("gemini-neon", "görsel anlatım + matematik → Gemini 4 Neon (Nano Banana)".to_string());
+            return ("gemini-neon", "matematik analizi → Gemini 4 Neon".to_string());
         }
-        return ("gemini-hydrogen", "görsel üretim/anlatım → Gemini 4 Hydrogen (Nano Banana)".to_string());
+        if CARBON_RE.is_match(text) {
+            return ("gemini-argon", "mühendislik/derin analiz → Gemini 4 Carbon".to_string());
+        }
+        if CODE_RE.is_match(text) {
+            return ("claude-sonnet", "kodlama → Sonnet".to_string());
+        }
     }
-    if HARD_RE.is_match(text) {
-        return ("claude-opus", "mimari/kritik analiz → Opus".to_string());
+
+    if STUDY_OR_BALANCED_RE.is_match(text) {
+        return ("gemini-helium", "çalışma/analiz görevi → Gemini 4 Helium".to_string());
     }
-    if MATH_RE.is_match(text) {
-        return ("gemini-neon", "matematik analizi → Gemini 4 Neon".to_string());
+    if BALANCED_WORK_RE.is_match(text) {
+        return ("gemini-helium", "çok adımlı/teknik görev → Gemini 4 Helium".to_string());
     }
-    if CARBON_RE.is_match(text) {
-        return ("gemini-argon", "mühendislik/derin analiz → Gemini 4 Carbon".to_string());
+
+    // Screenshot / image inspection (beyond simple OCR/summary handled above) benefits from Helium.
+    if ctx.has_images {
+        return ("gemini-helium", "görsel/ekran inceleme → Gemini 4 Helium".to_string());
     }
-    if CODE_RE.is_match(text) {
-        return ("claude-sonnet", "kodlama → Sonnet".to_string());
+
+    // Sticky conversation continuity: avoid dropping back to Hydrogen on follow-up turns
+    // even when they mention a file/action word (e.g., "indirdim dosyaya bak", "devam et").
+    let trimmed = text.trim();
+    let char_len = trimmed.chars().count();
+    if let Some(lp) = ctx.last_provider {
+        if char_len >= 6 {
+            if lp == "gemini-neon" {
+                return ("gemini-neon", "sohbet devamlılığı → Gemini 4 Neon".to_string());
+            }
+            if lp == "gemini-helium" {
+                return ("gemini-helium", "sohbet devamlılığı → Gemini 4 Helium".to_string());
+            }
+            if is_scarce_provider(lp) {
+                return ("gemini-helium", "sohbet devamlılığı (kota korumalı) → Gemini 4 Helium".to_string());
+            }
+        }
     }
+
+    // Source-aware routing: working over attached documents/notes benefits from Helium synthesis.
+    if ctx.source_count >= 3 && char_len >= 40 {
+        return ("gemini-helium", "çoklu kaynak çalışması → Gemini 4 Helium".to_string());
+    }
+    if ctx.source_count >= 1 && (char_len >= 60 || trimmed.contains('?')) {
+        return ("gemini-helium", "kaynaklı çalışma → Gemini 4 Helium".to_string());
+    }
+
+    // Word-agnostic depth signal: multi-sentence or detailed requests route to Helium.
+    if is_substantial_or_multi_sentence(trimmed) {
+        return ("gemini-helium", "detaylı istek → Gemini 4 Helium".to_string());
+    }
+
     if ACTION_OR_APP_RE.is_match(text) {
-        return ("gemini-hydrogen", "uygulama/araç görevi → Gemini 4 Hydrogen".to_string());
+        return ("gemini-hydrogen", "hızlı uygulama/araç görevi → Gemini 4 Hydrogen".to_string());
     }
-    ("gemini-hydrogen", "genel sohbet → ana model".to_string())
+
+    if restricted {
+        ("gemini-hydrogen", "genel sohbet → Gemini 4 Hydrogen".to_string())
+    } else {
+        ("gemini-hydrogen", "genel sohbet → ana model".to_string())
+    }
 }
 
 /// True when fast rules did not decisively classify the request and a quick local
-/// "traffic cop" model call can decide between LOCAL / CLOUD / DEEP.
+/// "traffic cop" model call can decide between LOCAL / FAST / BALANCED / DEEP.
 pub fn is_ambiguous_auto(text: &str, skill: Option<&str>, has_images: bool) -> bool {
     let trimmed = text.trim();
     if trimmed.chars().count() < 8 || skill.is_some() || has_images {
@@ -160,6 +246,7 @@ pub fn is_ambiguous_auto(text: &str, skill: Option<&str>, has_images: bool) -> b
         return false;
     }
     !(NEON_RE.is_match(trimmed)
+        || HELIUM_RE.is_match(trimmed)
         || LIGHT_RE.is_match(trimmed)
         || VISUAL_RE.is_match(trimmed)
         || ACTION_OR_APP_RE.is_match(trimmed)
@@ -169,19 +256,13 @@ pub fn is_ambiguous_auto(text: &str, skill: Option<&str>, has_images: bool) -> b
         || CARBON_RE.is_match(trimmed))
 }
 
-pub fn route_for_session<F>(
-    session: &str,
-    text: &str,
-    skill: Option<&str>,
-    has_images: bool,
-    pct_of: F,
-) -> Decision
+pub fn route_with_context<F>(ctx: &RouteCtx, pct_of: F) -> Decision
 where
     F: Fn(&str) -> u32,
 {
-    let restricted = is_restricted_session(session);
-    let (mut prov, mut reason) = pick(text, skill, restricted);
-    if has_images && prov == "local" {
+    let restricted = is_restricted_session(ctx.session);
+    let (mut prov, mut reason) = pick_with_ctx(ctx, restricted);
+    if ctx.has_images && prov == "local" {
         prov = "gemini-hydrogen";
         reason = "görsel analizi → multimodal bulut modeli".to_string();
     }
@@ -219,6 +300,27 @@ where
     }
 }
 
+pub fn route_for_session<F>(
+    session: &str,
+    text: &str,
+    skill: Option<&str>,
+    has_images: bool,
+    pct_of: F,
+) -> Decision
+where
+    F: Fn(&str) -> u32,
+{
+    let ctx = RouteCtx {
+        session,
+        text,
+        skill,
+        has_images,
+        source_count: 0,
+        last_provider: None,
+    };
+    route_with_context(&ctx, pct_of)
+}
+
 pub fn fallback_non_scarce<F>(
     text: &str,
     skill: Option<&str>,
@@ -229,7 +331,15 @@ pub fn fallback_non_scarce<F>(
 where
     F: Fn(&str) -> u32,
 {
-    let (mut prov, mut reason) = pick(text, skill, true);
+    let ctx = RouteCtx {
+        session: "side_ai",
+        text,
+        skill,
+        has_images,
+        source_count: 0,
+        last_provider: None,
+    };
+    let (mut prov, mut reason) = pick_with_ctx(&ctx, true);
     if has_images && prov == "local" {
         prov = "gemini-hydrogen";
         reason = "görsel analizi → multimodal bulut modeli".to_string();
@@ -359,8 +469,37 @@ mod tests {
     fn agypet_sound_feature_request_routes_to_cloud_not_local() {
         let prompt = "AgyPed çok eğlenceli ama AgyPedin ayarlardan görünümünü kapattığım zaman veya sağ tık ile kapattığım zaman ses çıkarmamasını istiyorum. Ayrıca sesini kapattığım zaman da ses çıkarmasın sadece üstüne tıkladığımda replikler üstündeki metin balonunda görünsün";
         let d = route(prompt, None, false, |_| 0);
-        assert_eq!(d.provider, "gemini-hydrogen");
+        assert_eq!(d.provider, "gemini-helium");
         assert!(!is_ambiguous_auto(prompt, None, false));
+
+        // Short simple app command stays fast on Hydrogen
+        let quick = route("AgyPet sesini kapat", None, false, |_| 0);
+        assert_eq!(quick.provider, "gemini-hydrogen");
+    }
+
+    #[test]
+    fn browser_screenshot_and_troubleshooting_avoid_hydrogen_trap() {
+        let b = route("/browser Nerde daha açık ol yada sen bak", None, true, |_| 0);
+        assert_eq!(b.provider, "gemini-helium");
+
+        let img = route("bu ekranda nereye tıklayayım?", None, true, |_| 0);
+        assert_eq!(img.provider, "gemini-helium");
+
+        let sync = route("Google Calendar senkronizasyon kurulumu yapalım", None, false, |_| 0);
+        assert_eq!(sync.provider, "gemini-helium");
+
+        let follow_up_file = route_with_context(
+            &RouteCtx {
+                session: "ai1",
+                text: "indirdim dosyayı bak",
+                skill: None,
+                has_images: false,
+                source_count: 0,
+                last_provider: Some("gemini-helium"),
+            },
+            |_| 0,
+        );
+        assert_eq!(follow_up_file.provider, "gemini-helium");
     }
 
     #[test]
@@ -369,6 +508,8 @@ mod tests {
             "görsel üret",
             "bu notu özetle ve görsel anlatım kullan",
             "mikroişlemci mimarisi için infografik oluştur",
+            "Görsel ile anlatır mısın? g = 1 çemberi nerde",
+            "bunu çizerek anlat",
         ] {
             let d = route(prompt, None, false, |_| 0);
             assert_eq!(d.provider, "gemini-hydrogen", "prompt={prompt}");
@@ -439,5 +580,75 @@ mod tests {
 
         let full_hard = route_for_claude("ai1", "kritik mimari tasarım", None, |_| 0);
         assert_eq!(full_hard.provider, "claude-opus");
+    }
+
+    #[test]
+    fn study_question_prep_and_detailed_prompts_route_to_helium() {
+        let prompt = "Bana her konudan birer soru hazırlar mısın? Sonra seninle her soru için çözümü nasıl yaparım konuşuruz. Şu an ne yapacağımı biliyorum ama hangi konuda ve problemde hangisini uygulayacağımı tam bilmiyorum kafamda daha iyi oturur.";
+        for sess in ["ai1", "src_ai", "side_ai"] {
+            let d = route_for_session(sess, prompt, None, false, |_| 0);
+            assert_eq!(d.provider, "gemini-helium", "sess={sess}");
+        }
+        assert!(is_ambiguous_auto(prompt, None, false));
+
+        // Word-agnostic multi-sentence prompt with no special keywords
+        let generic_detailed = "Bugün iki farklı yaklaşımı kafamda oturtmaya çalışıyorum. İlk yaklaşımda hız kazanıyorum ama uzun vadede esneklik kaybediyorum. Sence bu dengede nasıl bir yol izlemeliyim?";
+        let d_gen = route_for_session("ai1", generic_detailed, None, false, |_| 0);
+        assert_eq!(d_gen.provider, "gemini-helium");
+    }
+
+    #[test]
+    fn sticky_continuity_and_sources_avoid_hydrogen_drop() {
+        let follow_up_helium = route_with_context(
+            &RouteCtx {
+                session: "src_ai",
+                text: "peki ikinci soruyu nasıl çözelim?",
+                skill: None,
+                has_images: false,
+                source_count: 0,
+                last_provider: Some("gemini-helium"),
+            },
+            |_| 0,
+        );
+        assert_eq!(follow_up_helium.provider, "gemini-helium");
+
+        let follow_up_neon = route_with_context(
+            &RouteCtx {
+                session: "ai1",
+                text: "bunun bir sonraki adımına geçelim",
+                skill: None,
+                has_images: false,
+                source_count: 0,
+                last_provider: Some("gemini-neon"),
+            },
+            |_| 0,
+        );
+        assert_eq!(follow_up_neon.provider, "gemini-neon");
+
+        let follow_up_scarce = route_with_context(
+            &RouteCtx {
+                session: "ai1",
+                text: "devam et bakalım ne oluyor",
+                skill: None,
+                has_images: false,
+                source_count: 0,
+                last_provider: Some("claude-sonnet"),
+            },
+            |_| 0,
+        );
+        assert_eq!(follow_up_scarce.provider, "gemini-helium");
+
+        let with_sources = route_with_context(
+            &RouteCtx {
+                session: "ai1",
+                text: "bunları sırayla nasıl ele almalıyım?",
+                skill: None,
+                has_images: false,
+                source_count: 2,
+                last_provider: None,
+            },
+            |_| 0,
+        );
+        assert_eq!(with_sources.provider, "gemini-helium");
     }
 }
