@@ -4217,13 +4217,21 @@ async fn compact_ep(State(st): State<AppState>, Json(r): Json<CompactReq>) -> Re
         .into_response();
     }
 
-    let mut dec = router::route_for_session(
-        &r.session,
-        "Bu konuşmayı özetle",
-        Some("compact"),
-        false,
-        store::used_pct,
-    );
+    let is_claude_conv = conv_id
+        .as_deref()
+        .map(|cid| cid.starts_with("claude:"))
+        .unwrap_or(false);
+    let (compact_prov, compact_engine) = if is_claude_conv {
+        ("claude-haiku", "claude")
+    } else {
+        ("gemini-hydrogen", "agy")
+    };
+    let mut dec = router::Decision {
+        provider: compact_prov.to_string(),
+        label: provider_spec(compact_prov).label.to_string(),
+        reason: "bağlam sıkıştırma (bulut oturumu)".to_string(),
+        fallback: false,
+    };
     let mut failover_prov: Option<(String, String)> = None;
     let conv_id_for_tok = conv_id.clone();
     st.set_guard_mode(&r.session, "y");
@@ -4235,7 +4243,7 @@ async fn compact_ep(State(st): State<AppState>, Json(r): Json<CompactReq>) -> Re
         "y".to_string(),
         "low".to_string(),
         conv_id,
-        "auto".to_string(),
+        compact_engine.to_string(),
         |_| {},
         |_| {},
         |new_p, why| {
