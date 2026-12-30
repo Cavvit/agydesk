@@ -18,7 +18,7 @@ SCOPES = [
     "https://www.googleapis.com/auth/calendar",
     "https://www.googleapis.com/auth/tasks",
 ]
-BASE_DIR = r"C:\Users\cavit\agydesk"
+BASE_DIR = os.environ.get("AGYDESK_DIR") or os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "agydesk.db")
 CREDS_PATH = os.path.join(BASE_DIR, "gcal_credentials.json")
 TOKEN_PATH = os.path.join(BASE_DIR, "gcal_token.json")

@@ -12,7 +12,9 @@ import sqlite3
 import sys
 import time
 
-DB_PATH = r"C:\Users\cavit\agydesk\agydesk.db"
+DB_PATH = os.environ.get("AGYDESK_DB_PATH") or os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "agydesk.db"
+)
 
 
 def connect():
