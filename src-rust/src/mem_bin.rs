@@ -17,6 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 struct ConvHookState {
     last_hash: u64,
     last_stop_hash: u64,
+    last_prompt: String,
     seen_keys: Vec<String>,
     total_tokens: usize,
     inject_count: usize,
@@ -24,6 +25,145 @@ struct ConvHookState {
     last_injected_nodes: Vec<Value>,
     last_injected_mems: Vec<Value>,
     last_injected_pins: Vec<Value>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HookClient {
+    Antigravity,
+    ClaudeCode,
+}
+
+#[derive(Debug)]
+struct ParsedPromptHook {
+    client: HookClient,
+    prompt: String,
+    conv_id: String,
+    cwd: Option<String>,
+}
+
+#[derive(Debug)]
+struct ParsedStopHook {
+    client: HookClient,
+    conv_id: String,
+    user_text: Option<String>,
+    reply: Option<String>,
+    transcript_path: Option<String>,
+    cwd: Option<String>,
+}
+
+fn non_empty_str(v: Option<&Value>) -> Option<String> {
+    v.and_then(|x| x.as_str())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+}
+
+fn parse_prompt_hook(payload: &Value) -> Option<ParsedPromptHook> {
+    let event_name = payload
+        .get("hook_event_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if payload.get("prompt").is_some() || event_name == "UserPromptSubmit" {
+        let prompt = non_empty_str(payload.get("prompt"))?;
+        let conv_id = non_empty_str(payload.get("session_id"))
+            .unwrap_or_else(|| "claude_default".to_string());
+        let cwd = non_empty_str(payload.get("cwd"));
+        return Some(ParsedPromptHook {
+            client: HookClient::ClaudeCode,
+            prompt,
+            conv_id,
+            cwd,
+        });
+    }
+    if payload.get("lastUserInput").is_some() {
+        let prompt = non_empty_str(payload.get("lastUserInput"))?;
+        let conv_id = non_empty_str(payload.get("conversationId"))
+            .unwrap_or_else(|| "cli_default".to_string());
+        let cwd = non_empty_str(payload.get("cwd"));
+        return Some(ParsedPromptHook {
+            client: HookClient::Antigravity,
+            prompt,
+            conv_id,
+            cwd,
+        });
+    }
+    None
+}
+
+fn format_prompt_hook_output(client: HookClient, context: &str) -> Value {
+    match client {
+        HookClient::ClaudeCode => json!({
+            "hookSpecificOutput": {
+                "hookEventName": "UserPromptSubmit",
+                "additionalContext": context
+            }
+        }),
+        HookClient::Antigravity => json!({
+            "injectSteps": [
+                {
+                    "systemMessage": {
+                        "systemMessage": context
+                    }
+                }
+            ]
+        }),
+    }
+}
+
+fn parse_stop_hook(payload: &Value) -> Option<ParsedStopHook> {
+    let event_name = payload
+        .get("hook_event_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let is_claude = payload.get("last_assistant_message").is_some()
+        || payload.get("session_id").is_some()
+        || event_name == "Stop";
+
+    if is_claude {
+        if payload
+            .get("stop_hook_active")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
+            return None;
+        }
+        let conv_id = non_empty_str(payload.get("session_id"))
+            .unwrap_or_else(|| "claude_default".to_string());
+        let user_text = non_empty_str(payload.get("prompt"))
+            .or_else(|| non_empty_str(payload.get("lastUserInput")));
+        let reply = non_empty_str(payload.get("last_assistant_message"));
+        let transcript_path = non_empty_str(payload.get("transcript_path"));
+        let cwd = non_empty_str(payload.get("cwd"));
+        return Some(ParsedStopHook {
+            client: HookClient::ClaudeCode,
+            conv_id,
+            user_text,
+            reply,
+            transcript_path,
+            cwd,
+        });
+    }
+
+    let term_reason = payload
+        .get("terminationReason")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if term_reason != "NO_TOOL_CALL" {
+        return None;
+    }
+    let user_text = non_empty_str(payload.get("lastUserInput"))?;
+    let conv_id = non_empty_str(payload.get("conversationId"))
+        .unwrap_or_else(|| "cli_default".to_string());
+    let transcript_path = non_empty_str(payload.get("transcriptPath"));
+    let cwd = non_empty_str(payload.get("cwd"));
+    Some(ParsedStopHook {
+        client: HookClient::Antigravity,
+        conv_id,
+        user_text: Some(user_text),
+        reply: None,
+        transcript_path,
+        cwd,
+    })
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -139,35 +279,25 @@ fn run_hook() -> i32 {
         println!("{{}}");
         return 0;
     };
-    if payload.get("lastUserInput").is_none() {
-        memory_graph::log_telemetry_event(&TelemetryEvent {
-            ts: now_ts(),
-            source: "cli".into(),
-            query_preview: "(missing lastUserInput)".into(),
-            gate_open: false,
-            top_score: 0.0,
-            est_tokens: 0,
-            latency_ms: 0,
-            top_node: String::new(),
-            skip_reason: "schema_warning".into(),
-        });
+    let Some(parsed) = parse_prompt_hook(&payload) else {
+        if payload.get("lastUserInput").is_none() && payload.get("prompt").is_none() {
+            memory_graph::log_telemetry_event(&TelemetryEvent {
+                ts: now_ts(),
+                source: "cli".into(),
+                query_preview: "(missing prompt/lastUserInput)".into(),
+                gate_open: false,
+                top_score: 0.0,
+                est_tokens: 0,
+                latency_ms: 0,
+                top_node: String::new(),
+                skip_reason: "schema_warning".into(),
+            });
+        }
         println!("{{}}");
         return 0;
-    }
-    let last_input = payload
-        .get("lastUserInput")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim();
-    if last_input.is_empty() {
-        println!("{{}}");
-        return 0;
-    }
-    let conv_id = payload
-        .get("conversationId")
-        .and_then(|v| v.as_str())
-        .unwrap_or("cli_default")
-        .to_string();
+    };
+    let last_input = parsed.prompt.as_str();
+    let conv_id = parsed.conv_id.clone();
 
     let input_hash = fnv1a_64(last_input);
     let mut state = load_hook_state();
@@ -190,19 +320,26 @@ fn run_hook() -> i32 {
 
     let seen_set: HashSet<String> = entry.seen_keys.iter().cloned().collect();
     let cli_sess = format!("cli:{}", conv_id);
+    let query_scope = match parsed.cwd.as_deref() {
+        Some(cwd) => memory_graph::project_scope_from_cwd(cwd),
+        None => "full".to_string(),
+    };
+    // Per-turn budget (1600 chars ~ 400 tokens) without conversation-wide 3-inject/900-token cutoff;
+    // read_only=false so terminal follow-up queries persist working_memory.
     let res = memory_graph::query_memory_adaptive(
         last_input,
         None,
         Some(&cli_sess),
-        "full",
+        &query_scope,
         "cli",
-        1100,
+        1600,
         &seen_set,
-        true,
+        false,
         2.20,
     );
 
     entry.last_hash = input_hash;
+    entry.last_prompt = last_input.to_string();
     entry.ts = now_ts();
 
     let top_node_name = res
@@ -211,25 +348,6 @@ fn run_hook() -> i32 {
         .and_then(|n| n.get("title").and_then(|v| v.as_str()))
         .unwrap_or("")
         .to_string();
-
-    let over_cap = entry.total_tokens >= 900 || entry.inject_count >= 3;
-    let emergency_ok = res.top_score >= 4.5 && entry.inject_count < 4;
-    if res.gate_open && over_cap && !emergency_ok {
-        save_hook_state(state);
-        memory_graph::log_telemetry_event(&TelemetryEvent {
-            ts: now_ts(),
-            source: "cli".into(),
-            query_preview: preview_64(last_input),
-            gate_open: false,
-            top_score: res.top_score,
-            est_tokens: 0,
-            latency_ms: res.latency_ms,
-            top_node: top_node_name,
-            skip_reason: "budget_cap".into(),
-        });
-        println!("{{}}");
-        return 0;
-    }
 
     if !res.gate_open || res.context.is_empty() {
         save_hook_state(state);
@@ -301,15 +419,7 @@ fn run_hook() -> i32 {
         skip_reason: "ok".into(),
     });
 
-    let out = json!({
-        "injectSteps": [
-            {
-                "systemMessage": {
-                    "systemMessage": res.context
-                }
-            }
-        ]
-    });
+    let out = format_prompt_hook_output(parsed.client, &res.context);
     println!("{}", out);
     0
 }
@@ -346,6 +456,51 @@ fn extract_last_planner_reply(transcript_path: &str) -> Option<String> {
     None
 }
 
+fn extract_last_claude_assistant_reply(transcript_path: &str) -> Option<String> {
+    let tail = read_tail_utf8(transcript_path, 131_072)?;
+    for line in tail.lines().rev() {
+        let t = line.trim();
+        if !t.starts_with('{') {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(t) else {
+            continue;
+        };
+        let is_asst = v.get("type").and_then(|x| x.as_str()) == Some("assistant")
+            || v.get("message")
+                .and_then(|m| m.get("role"))
+                .and_then(|r| r.as_str())
+                == Some("assistant");
+        if !is_asst {
+            continue;
+        }
+        if let Some(content) = v.get("message").and_then(|m| m.get("content")) {
+            if let Some(s) = content.as_str() {
+                let clean = s.trim();
+                if !clean.is_empty() {
+                    return Some(clean.to_string());
+                }
+            } else if let Some(arr) = content.as_array() {
+                let parts: Vec<&str> = arr
+                    .iter()
+                    .filter_map(|b| {
+                        if b.get("type").and_then(|t| t.as_str()) == Some("text") {
+                            b.get("text").and_then(|t| t.as_str())
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                let joined = parts.join("\n").trim().to_string();
+                if !joined.is_empty() {
+                    return Some(joined);
+                }
+            }
+        }
+    }
+    None
+}
+
 fn run_hook_stop() -> i32 {
     let allow = "{\"decision\":\"allow\"}";
     if std::env::var("AGYDESK_SCOPE").is_ok() {
@@ -361,71 +516,79 @@ fn run_hook_stop() -> i32 {
         println!("{}", allow);
         return 0;
     };
-    let term_reason = payload
-        .get("terminationReason")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    if term_reason != "NO_TOOL_CALL" {
-        println!("{}", allow);
-        return 0;
-    }
-    let last_input = payload
-        .get("lastUserInput")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim();
-    if last_input.chars().count() < 20 {
-        println!("{}", allow);
-        return 0;
-    }
-    let conv_id = payload
-        .get("conversationId")
-        .and_then(|v| v.as_str())
-        .unwrap_or("cli_default")
-        .to_string();
-    let transcript_path = payload
-        .get("transcriptPath")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    if transcript_path.is_empty() {
-        println!("{}", allow);
-        return 0;
-    }
+    let is_claude_raw = payload.get("last_assistant_message").is_some()
+        || payload.get("session_id").is_some()
+        || payload.get("hook_event_name").and_then(|v| v.as_str()) == Some("Stop");
+    let ok_out = if is_claude_raw { "{}" } else { allow };
 
-    let stop_hash = fnv1a_64(last_input);
+    let Some(parsed) = parse_stop_hook(&payload) else {
+        println!("{}", ok_out);
+        return 0;
+    };
+
     let mut state = load_hook_state();
-    let entry = state.convs.entry(conv_id.clone()).or_default();
-    if entry.last_stop_hash == stop_hash {
-        println!("{}", allow);
+    let entry = state.convs.entry(parsed.conv_id.clone()).or_default();
+
+    let user_text = parsed
+        .user_text
+        .unwrap_or_else(|| entry.last_prompt.clone());
+    let user_text = user_text.trim();
+    if user_text.chars().count() < 12 {
+        println!("{}", ok_out);
         return 0;
     }
 
-    if let Some(reply) = extract_last_planner_reply(transcript_path) {
-        if reply.chars().count() >= 80 {
-            let cli_sess = format!("cli:{}", conv_id);
-            memory_graph::record_turn_memory_scoped(&cli_sess, "project", last_input, &reply, None);
-            if !entry.last_injected_nodes.is_empty()
-                || !entry.last_injected_mems.is_empty()
-                || !entry.last_injected_pins.is_empty()
-            {
-                let _ = memory_graph::record_reply_overlap(
-                    "cli",
-                    &reply,
-                    &entry.last_injected_nodes,
-                    &entry.last_injected_mems,
-                    &entry.last_injected_pins,
-                );
-                entry.last_injected_nodes.clear();
-                entry.last_injected_mems.clear();
-                entry.last_injected_pins.clear();
-            }
-            entry.last_stop_hash = stop_hash;
-            entry.ts = now_ts();
-            save_hook_state(state);
+    let reply_opt = parsed.reply.or_else(|| {
+        let tp = parsed.transcript_path.as_deref()?;
+        match parsed.client {
+            HookClient::ClaudeCode => extract_last_claude_assistant_reply(tp),
+            HookClient::Antigravity => extract_last_planner_reply(tp),
         }
+    });
+
+    let Some(reply) = reply_opt else {
+        println!("{}", ok_out);
+        return 0;
+    };
+    let stop_hash = fnv1a_64(&format!("{}::{}", user_text, reply.chars().take(120).collect::<String>()));
+    if entry.last_stop_hash == stop_hash {
+        println!("{}", ok_out);
+        return 0;
     }
 
-    println!("{}", allow);
+    if reply.chars().count() >= 40 {
+        let cli_sess = format!("cli:{}", parsed.conv_id);
+        let cwd_str = parsed.cwd.as_deref().unwrap_or("");
+        let mem_scope = memory_graph::project_scope_from_cwd(cwd_str);
+        memory_graph::record_turn_memory_scoped_with_cwd(
+            &cli_sess,
+            &mem_scope,
+            user_text,
+            &reply,
+            None,
+            cwd_str,
+        );
+        if !entry.last_injected_nodes.is_empty()
+            || !entry.last_injected_mems.is_empty()
+            || !entry.last_injected_pins.is_empty()
+        {
+            let _ = memory_graph::record_reply_overlap(
+                "cli",
+                &reply,
+                &entry.last_injected_nodes,
+                &entry.last_injected_mems,
+                &entry.last_injected_pins,
+            );
+            entry.last_injected_nodes.clear();
+            entry.last_injected_mems.clear();
+            entry.last_injected_pins.clear();
+        }
+        entry.last_stop_hash = stop_hash;
+        entry.ts = now_ts();
+        save_hook_state(state);
+    }
+
+    println!("{}", ok_out);
     0
 }
 
@@ -580,5 +743,84 @@ fn main() {
         _ => {
             println!("Kullanım: agydesk-mem [--hook | --hook-stop | sync [--force] | stats | query <metin> | save <konu> <icerik> | doctor [--prune] | block/unblock | report [--clear|--on|--off] | adapt [--reset] | restore]");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claude_code_prompt_hook_parses_and_formats_additional_context() {
+        let payload = json!({
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": "sess-claude-42",
+            "cwd": r"C:\Users\cavit\agydesk",
+            "prompt": "PID faz payı kararımız neydi?"
+        });
+        let parsed = parse_prompt_hook(&payload).expect("Claude Code prompt payload must parse");
+        assert_eq!(parsed.client, HookClient::ClaudeCode);
+        assert_eq!(parsed.conv_id, "sess-claude-42");
+        assert_eq!(parsed.cwd.as_deref(), Some(r"C:\Users\cavit\agydesk"));
+        assert_eq!(parsed.prompt, "PID faz payı kararımız neydi?");
+
+        let out = format_prompt_hook_output(parsed.client, "[HAFIZA GRAFI]\n• PID notu");
+        assert_eq!(
+            out["hookSpecificOutput"]["hookEventName"],
+            "UserPromptSubmit"
+        );
+        assert_eq!(
+            out["hookSpecificOutput"]["additionalContext"],
+            "[HAFIZA GRAFI]\n• PID notu"
+        );
+        assert!(out.get("injectSteps").is_none());
+    }
+
+    #[test]
+    fn antigravity_prompt_hook_preserves_inject_steps_format() {
+        let payload = json!({
+            "conversationId": "agy-conv-7",
+            "lastUserInput": "Zihin ağacı durumunu özetle"
+        });
+        let parsed = parse_prompt_hook(&payload).expect("Antigravity payload must parse");
+        assert_eq!(parsed.client, HookClient::Antigravity);
+        assert_eq!(parsed.conv_id, "agy-conv-7");
+
+        let out = format_prompt_hook_output(parsed.client, "ctx-body");
+        assert_eq!(
+            out["injectSteps"][0]["systemMessage"]["systemMessage"],
+            "ctx-body"
+        );
+        assert!(out.get("hookSpecificOutput").is_none());
+    }
+
+    #[test]
+    fn claude_code_stop_hook_parses_last_assistant_message_and_cwd() {
+        let payload = json!({
+            "hook_event_name": "Stop",
+            "session_id": "sess-claude-42",
+            "cwd": r"C:\Users\cavit\TermalHDR",
+            "last_assistant_message": "TermalHDR eğitiminde YOLOv8l için batch 16 seçtik ve doğruladık.",
+            "stop_hook_active": false
+        });
+        let parsed = parse_stop_hook(&payload).expect("Claude Code stop payload must parse");
+        assert_eq!(parsed.client, HookClient::ClaudeCode);
+        assert_eq!(parsed.conv_id, "sess-claude-42");
+        assert_eq!(parsed.cwd.as_deref(), Some(r"C:\Users\cavit\TermalHDR"));
+        assert!(parsed
+            .reply
+            .as_deref()
+            .unwrap_or("")
+            .contains("YOLOv8l"));
+
+        let active_guard = json!({
+            "hook_event_name": "Stop",
+            "session_id": "sess-claude-42",
+            "stop_hook_active": true
+        });
+        assert!(
+            parse_stop_hook(&active_guard).is_none(),
+            "stop_hook_active=true must be skipped to avoid loops"
+        );
     }
 }

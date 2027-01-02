@@ -654,6 +654,24 @@ pub fn init_schema(conn: &Connection) -> Result<(), String> {
             [],
         );
     }
+    if !has_column(conn, "session_memory", "user_text") {
+        let _ = conn.execute(
+            "ALTER TABLE session_memory ADD COLUMN user_text TEXT NOT NULL DEFAULT ''",
+            [],
+        );
+    }
+    if !has_column(conn, "session_memory", "ai_reply") {
+        let _ = conn.execute(
+            "ALTER TABLE session_memory ADD COLUMN ai_reply TEXT NOT NULL DEFAULT ''",
+            [],
+        );
+    }
+    if !has_column(conn, "session_memory", "cwd") {
+        let _ = conn.execute(
+            "ALTER TABLE session_memory ADD COLUMN cwd TEXT NOT NULL DEFAULT ''",
+            [],
+        );
+    }
     if !has_column(conn, "vault_nodes", "domain") {
         let _ = conn.execute(
             "ALTER TABLE vault_nodes ADD COLUMN domain TEXT NOT NULL DEFAULT ''",
@@ -794,12 +812,10 @@ fn is_stopword_folded(w: &str) -> bool {
         "hem", "hemde", "birde", "artik", "biraz", "boyle", "soyle", "oyle", "cunku",
         "bence", "sence", "basla", "baslayalim", "basliyalim", "sasirt", "bakalim",
         "yapalim", "edelim", "gorelim", "seviye", "makul", "onemli", "kalite", "cikti",
-        "yapi", "git", "status", "commit", "push", "pull", "branch", "diff", "python",
-        "list", "dict", "comprehension", "string", "array", "function", "class",
-        "error", "bug", "fix", "run", "build", "file", "code", "kod",
-        "sistem", "sistemi", "sistemini", "kontrol", "kontrollu", "sor", "sorna",
+        "yapi", "sistem", "sistemi", "sistemini", "kontrollu",
+        "sor", "sorna",
         "kalites", "kalitesini", "bozmamak", "harcamas", "harcamasini", "tutmak",
-        "oenmli", "token", "sevi", "seviye", "seviyede", "makul",
+        "oenmli", "sevi", "seviyede",
         "neler", "nelerdir", "hangisi", "hangileri", "nerede", "kim",
         "sorun", "sorunlar", "problem", "avantaj", "dezavantaj", "oneri",
         "tavsiye", "buyuk", "kucuk", "fark", "durum", "durumu", "durumun", "durumunu", "durumlar", "sebeb", "karsilasabileceg",
@@ -1985,6 +2001,59 @@ fn session_label(session: &str) -> String {
     session.to_string()
 }
 
+pub fn project_scope_from_cwd(cwd: &str) -> String {
+    let trimmed = cwd.trim().trim_end_matches(|c| c == '\\' || c == '/');
+    if trimmed.is_empty() {
+        return "project".to_string();
+    }
+    let name = Path::new(trimmed)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    let folded = fold_tr(name);
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in folded.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            slug.push(ch);
+            prev_dash = false;
+        } else if !prev_dash && !slug.is_empty() {
+            slug.push('-');
+            prev_dash = true;
+        }
+        if slug.len() >= 40 {
+            break;
+        }
+    }
+    let slug = slug.trim_matches('-');
+    if slug.is_empty() {
+        "project".to_string()
+    } else {
+        format!("project:{}", slug)
+    }
+}
+
+fn normalize_scope(scope: &str, default_scope: &str) -> String {
+    let s = scope.trim();
+    match s {
+        "global" | "study" | "project" => s.to_string(),
+        _ if s.starts_with("project:") => {
+            let slug = &s["project:".len()..];
+            if !slug.is_empty()
+                && slug.len() <= 48
+                && slug
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            {
+                s.to_string()
+            } else {
+                default_scope.to_string()
+            }
+        }
+        _ => default_scope.to_string(),
+    }
+}
+
 fn record_turn_memory_in_conn(
     conn: &Connection,
     session: &str,
@@ -1993,14 +2062,27 @@ fn record_turn_memory_in_conn(
     ai_reply: &str,
     active_note: Option<&str>,
 ) -> Result<(), String> {
+    record_turn_memory_in_conn_with_cwd(conn, session, scope, user_text, ai_reply, active_note, "")
+}
+
+fn record_turn_memory_in_conn_with_cwd(
+    conn: &Connection,
+    session: &str,
+    scope: &str,
+    user_text: &str,
+    ai_reply: &str,
+    active_note: Option<&str>,
+    cwd: &str,
+) -> Result<(), String> {
     let q_clean = clean_user_prompt_for_memory(user_text);
     let a_clean = ai_reply.trim();
     if is_low_signal_turn(&q_clean, a_clean) {
         return Ok(());
     }
-    let topic = truncate_chars(q_clean.lines().next().unwrap_or(&q_clean).trim(), 100);
+    let topic = truncate_chars(q_clean.lines().next().unwrap_or(&q_clean).trim(), 120);
     let mut lines: Vec<&str> = Vec::new();
     let mut in_code = false;
+    let mut acc_len = 0usize;
     for l in a_clean.lines() {
         let t = l.trim();
         if t.starts_with("```") {
@@ -2020,43 +2102,38 @@ fn record_turn_memory_in_conn(
         {
             continue;
         }
+        acc_len += stripped.chars().count() + 3;
         lines.push(stripped);
-        if lines.len() >= 2 {
+        if acc_len >= 600 {
             break;
         }
     }
-    let summary = truncate_chars(&lines.join(" — "), 240);
+    let summary = if lines.is_empty() {
+        truncate_chars(a_clean, 600)
+    } else {
+        truncate_chars(&lines.join(" — "), 600)
+    };
     if summary.is_empty() {
         return Ok(());
     }
     let note_path = active_note.unwrap_or("").replace('\\', "/");
     let ts = now_ts();
-    let norm_scope = match scope {
-        "global" | "study" | "project" => scope,
-        _ => "study",
-    };
+    let norm_scope = normalize_scope(scope, "study");
+    let cwd_clean = cwd.trim();
 
     conn.execute(
-        "INSERT INTO session_memory (session, scope, topic, summary, note_path, ts)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![session, norm_scope, topic, summary, note_path, ts],
+        "INSERT INTO session_memory (session, scope, topic, summary, note_path, ts, user_text, ai_reply, cwd)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![session, norm_scope, topic, summary, note_path, ts, q_clean, a_clean, cwd_clean],
     )
     .map_err(|e| e.to_string())?;
     let mem_id = conn.last_insert_rowid();
+    let fts_body = truncate_chars(&format!("{}\n{}\n{}", summary, q_clean, a_clean), 8000);
     conn.execute(
         "INSERT INTO session_memory_fts (mem_id, topic, summary) VALUES (?1, ?2, ?3)",
-        params![mem_id, topic, summary],
+        params![mem_id, topic, fts_body],
     )
     .map_err(|e| e.to_string())?;
-
-    let _ = conn.execute(
-        "DELETE FROM session_memory WHERE id NOT IN (SELECT id FROM session_memory ORDER BY id DESC LIMIT 500)",
-        [],
-    );
-    let _ = conn.execute(
-        "DELETE FROM session_memory_fts WHERE mem_id NOT IN (SELECT id FROM session_memory)",
-        [],
-    );
     Ok(())
 }
 
@@ -2069,6 +2146,27 @@ pub fn record_turn_memory_scoped(
 ) {
     if let Ok(conn) = open_db() {
         let _ = record_turn_memory_in_conn(&conn, session, scope, user_text, ai_reply, active_note);
+    }
+}
+
+pub fn record_turn_memory_scoped_with_cwd(
+    session: &str,
+    scope: &str,
+    user_text: &str,
+    ai_reply: &str,
+    active_note: Option<&str>,
+    cwd: &str,
+) {
+    if let Ok(conn) = open_db() {
+        let _ = record_turn_memory_in_conn_with_cwd(
+            &conn,
+            session,
+            scope,
+            user_text,
+            ai_reply,
+            active_note,
+            cwd,
+        );
     }
 }
 
@@ -2444,32 +2542,46 @@ fn query_memory_rich_in_conn_ex(
 
     // 4. Pinned permanent memories (filtered by scope)
     let mut pinned_hits: Vec<(i64, String, String, String, f64)> = Vec::new();
-    let scope_filter = if scope == "full" {
-        "1=1"
+    let proj_scope = if scope.starts_with("project:") {
+        Some(normalize_scope(scope, "project"))
     } else {
-        "p.scope IN ('global', 'study')"
+        None
     };
     if !fts_or.is_empty() {
-        let sql = format!(
-            "SELECT p.id, p.scope, p.topic, p.content, bm25(pinned_memory_fts) AS rank
-             FROM pinned_memory_fts f
-             JOIN pinned_memory p ON p.id = f.pin_id
-             WHERE pinned_memory_fts MATCH ?1 AND {}
-             ORDER BY rank
-             LIMIT 3",
-            scope_filter
-        );
-        if let Ok(mut st) = conn.prepare(&sql) {
-            if let Ok(rows) = st.query_map(params![fts_or], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, f64>(4)?,
-                ))
-            }) {
-                for (id, sc_name, topic, content, rank) in rows.flatten() {
+        let (sql, bind_proj) = if scope == "full" {
+            (
+                "SELECT p.id, p.scope, p.topic, p.content, bm25(pinned_memory_fts) AS rank
+                 FROM pinned_memory_fts f
+                 JOIN pinned_memory p ON p.id = f.pin_id
+                 WHERE pinned_memory_fts MATCH ?1
+                 ORDER BY rank
+                 LIMIT 3",
+                false,
+            )
+        } else if proj_scope.is_some() {
+            (
+                "SELECT p.id, p.scope, p.topic, p.content, bm25(pinned_memory_fts) AS rank
+                 FROM pinned_memory_fts f
+                 JOIN pinned_memory p ON p.id = f.pin_id
+                 WHERE pinned_memory_fts MATCH ?1 AND p.scope IN ('global', 'project', ?2)
+                 ORDER BY rank
+                 LIMIT 3",
+                true,
+            )
+        } else {
+            (
+                "SELECT p.id, p.scope, p.topic, p.content, bm25(pinned_memory_fts) AS rank
+                 FROM pinned_memory_fts f
+                 JOIN pinned_memory p ON p.id = f.pin_id
+                 WHERE pinned_memory_fts MATCH ?1 AND p.scope IN ('global', 'study')
+                 ORDER BY rank
+                 LIMIT 3",
+                false,
+            )
+        };
+        if let Ok(mut st) = conn.prepare(sql) {
+            let mut collect_pin = |rows: Vec<(i64, String, String, String, f64)>| {
+                for (id, sc_name, topic, content, rank) in rows {
                     let hay = fold_tr(&format!("{} {}", topic, content));
                     let (m, mw, hi) = count_concept_matches(&qt, &hay);
                     if m >= 1 && (total_notes < 5 || hi > 0) {
@@ -2477,6 +2589,34 @@ fn query_memory_rich_in_conn_ex(
                         pinned_hits.push((id, sc_name, topic, content, pscore));
                     }
                 }
+            };
+            let mapped = if bind_proj {
+                st.query_map(params![fts_or, proj_scope.as_deref().unwrap_or("project")], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, f64>(4)?,
+                    ))
+                })
+                .ok()
+                .map(|it| it.flatten().collect::<Vec<_>>())
+            } else {
+                st.query_map(params![fts_or], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, f64>(4)?,
+                    ))
+                })
+                .ok()
+                .map(|it| it.flatten().collect::<Vec<_>>())
+            };
+            if let Some(rows) = mapped {
+                collect_pin(rows);
             }
         }
     }
@@ -2490,21 +2630,51 @@ fn query_memory_rich_in_conn_ex(
             "cikar", "kaydet", "hazirla", "kaynak", "ozet",
         ];
         if RULE_TRIGGERS.iter().any(|t| fq.contains(t)) {
-            let sql = format!(
-                "SELECT p.id, p.scope, p.topic, p.content FROM pinned_memory p
-                 WHERE (p.topic LIKE '%kural%' OR p.tags LIKE '%kural%') AND {} ORDER BY p.id DESC LIMIT 2",
-                scope_filter
-            );
-            if let Ok(mut st) = conn.prepare(&sql) {
-                if let Ok(rows) = st.query_map([], |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, String>(3)?,
-                    ))
-                }) {
-                    for (id, sc_name, topic, content) in rows.flatten() {
+            let (sql, bind_proj) = if scope == "full" {
+                (
+                    "SELECT p.id, p.scope, p.topic, p.content FROM pinned_memory p
+                     WHERE (p.topic LIKE '%kural%' OR p.tags LIKE '%kural%') ORDER BY p.id DESC LIMIT 2",
+                    false,
+                )
+            } else if proj_scope.is_some() {
+                (
+                    "SELECT p.id, p.scope, p.topic, p.content FROM pinned_memory p
+                     WHERE (p.topic LIKE '%kural%' OR p.tags LIKE '%kural%') AND p.scope IN ('global', 'project', ?1) ORDER BY p.id DESC LIMIT 2",
+                    true,
+                )
+            } else {
+                (
+                    "SELECT p.id, p.scope, p.topic, p.content FROM pinned_memory p
+                     WHERE (p.topic LIKE '%kural%' OR p.tags LIKE '%kural%') AND p.scope IN ('global', 'study') ORDER BY p.id DESC LIMIT 2",
+                    false,
+                )
+            };
+            if let Ok(mut st) = conn.prepare(sql) {
+                let mapped = if bind_proj {
+                    st.query_map(params![proj_scope.as_deref().unwrap_or("project")], |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, String>(3)?,
+                        ))
+                    })
+                    .ok()
+                    .map(|it| it.flatten().collect::<Vec<_>>())
+                } else {
+                    st.query_map([], |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, String>(3)?,
+                        ))
+                    })
+                    .ok()
+                    .map(|it| it.flatten().collect::<Vec<_>>())
+                };
+                if let Some(rows) = mapped {
+                    for (id, sc_name, topic, content) in rows {
                         if !pinned_hits.iter().any(|p| p.0 == id) {
                             pinned_hits.push((id, sc_name, topic, content, 3.2));
                         }
@@ -2518,20 +2688,36 @@ fn query_memory_rich_in_conn_ex(
     // 5. Past session memories (filtered by scope & anti-self-echo)
     let mut mem_hits: Vec<(i64, String, String, String, f64)> = Vec::new();
     if !fts_or.is_empty() {
-        let sql = if scope == "full" {
-            "SELECT m.id, m.session, m.topic, m.summary, bm25(session_memory_fts) AS rank
-             FROM session_memory_fts f
-             JOIN session_memory m ON m.id = f.mem_id
-             WHERE session_memory_fts MATCH ?1 AND m.session != ?2
-             ORDER BY rank, m.ts DESC
-             LIMIT 6"
+        let (sql, bind_proj) = if scope == "full" {
+            (
+                "SELECT m.id, m.session, m.topic, m.summary, m.user_text, m.ai_reply, bm25(session_memory_fts) AS rank
+                 FROM session_memory_fts f
+                 JOIN session_memory m ON m.id = f.mem_id
+                 WHERE session_memory_fts MATCH ?1 AND m.session != ?2
+                 ORDER BY rank, m.ts DESC
+                 LIMIT 6",
+                false,
+            )
+        } else if proj_scope.is_some() {
+            (
+                "SELECT m.id, m.session, m.topic, m.summary, m.user_text, m.ai_reply, bm25(session_memory_fts) AS rank
+                 FROM session_memory_fts f
+                 JOIN session_memory m ON m.id = f.mem_id
+                 WHERE session_memory_fts MATCH ?1 AND m.scope IN ('global', 'project', ?3) AND m.session != ?2
+                 ORDER BY rank, m.ts DESC
+                 LIMIT 6",
+                true,
+            )
         } else {
-            "SELECT m.id, m.session, m.topic, m.summary, bm25(session_memory_fts) AS rank
-             FROM session_memory_fts f
-             JOIN session_memory m ON m.id = f.mem_id
-             WHERE session_memory_fts MATCH ?1 AND m.scope IN ('global', 'study') AND m.session != ?2
-             ORDER BY rank, m.ts DESC
-             LIMIT 6"
+            (
+                "SELECT m.id, m.session, m.topic, m.summary, m.user_text, m.ai_reply, bm25(session_memory_fts) AS rank
+                 FROM session_memory_fts f
+                 JOIN session_memory m ON m.id = f.mem_id
+                 WHERE session_memory_fts MATCH ?1 AND m.scope IN ('global', 'study') AND m.session != ?2
+                 ORDER BY rank, m.ts DESC
+                 LIMIT 6",
+                false,
+            )
         };
         let self_sess = session.unwrap_or("");
         let exclude_self_sess = if self_sess.starts_with("cli:") {
@@ -2540,15 +2726,39 @@ fn query_memory_rich_in_conn_ex(
             ""
         };
         if let Ok(mut st) = conn.prepare(sql) {
-            if let Ok(rows) = st.query_map(params![fts_or, exclude_self_sess], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, f64>(4)?,
-                ))
-            }) {
+            let mapped = if bind_proj {
+                st.query_map(
+                    params![fts_or, exclude_self_sess, proj_scope.as_deref().unwrap_or("project")],
+                    |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, String>(3)?,
+                            r.get::<_, String>(4)?,
+                            r.get::<_, String>(5)?,
+                            r.get::<_, f64>(6)?,
+                        ))
+                    },
+                )
+                .ok()
+                .map(|it| it.flatten().collect::<Vec<_>>())
+            } else {
+                st.query_map(params![fts_or, exclude_self_sess], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, f64>(6)?,
+                    ))
+                })
+                .ok()
+                .map(|it| it.flatten().collect::<Vec<_>>())
+            };
+            if let Some(rows) = mapped {
                 let min_mem_needed = if qt.groups.len() >= 4 {
                     (qt.groups.len() + 1) / 2
                 } else if qt.groups.len() >= 2 {
@@ -2556,8 +2766,8 @@ fn query_memory_rich_in_conn_ex(
                 } else {
                     1
                 };
-                for (id, sess_name, topic, sum, rank) in rows.flatten() {
-                    let hay = fold_tr(&format!("{} {}", topic, sum));
+                for (id, sess_name, topic, sum, user_text, ai_reply, rank) in rows {
+                    let hay = fold_tr(&format!("{} {} {} {}", topic, sum, user_text, ai_reply));
                     let (m, mw, hi) = count_concept_matches(&qt, &hay);
                     if m < min_mem_needed {
                         continue;
@@ -2572,7 +2782,24 @@ fn query_memory_rich_in_conn_ex(
                     if qt.raw_words >= 10 && qt.groups.len() <= 1 {
                         mscore = mscore.min(1.20);
                     }
-                    mem_hits.push((id, sess_name, topic, sum, mscore));
+                    // If the match lives deeper in ai_reply/user_text than the short summary, surface that line.
+                    let sum_fold = fold_tr(&format!("{} {}", topic, sum));
+                    let (sm, _, _) = count_concept_matches(&qt, &sum_fold);
+                    let display_sum = if sm < m && !ai_reply.is_empty() {
+                        let best_line = ai_reply
+                            .lines()
+                            .chain(user_text.lines())
+                            .map(|l| l.trim())
+                            .filter(|l| !l.is_empty())
+                            .max_by_key(|l| count_concept_matches(&qt, &fold_tr(l)).0);
+                        match best_line {
+                            Some(bl) if !bl.is_empty() => truncate_chars(bl, 240),
+                            _ => sum,
+                        }
+                    } else {
+                        sum
+                    };
+                    mem_hits.push((id, sess_name, topic, display_sum, mscore));
                 }
             }
         }
@@ -3012,8 +3239,9 @@ fn apply_feedback_in_conn(
     let (d_surf, d_area, d_concept, d_hop2) = match sig.as_str() {
         "confirm" => (-0.08, -0.10, 0.10, 0.05),
         "reject" => (0.08, 0.12, -0.18, -0.08),
-        "used" => (-0.015, -0.02, 0.03, 0.02),
-        "unused" => (0.03, 0.04, -0.05, -0.04),
+        // Otomatik başlık-eşleşmesi (used/unused) yalnızca gözlem olayı olarak kaydedilir;
+        // eşik ve ağırlıkları yalnızca açık kullanıcı sinyalleri (confirm/reject/undo_reject) günceller.
+        "used" | "unused" => (0.0, 0.0, 0.0, 0.0),
         // reject'in tersi: eşik/ağırlık etkisini geri al, son ret kaydını sil
         "undo_reject" => (-0.08, -0.12, 0.18, 0.08),
         _ => return Err("Geçersiz sinyal (confirm|reject|used|unused|undo_reject)".to_string()),
@@ -3041,15 +3269,19 @@ fn apply_feedback_in_conn(
     let reason_clean = reason.trim();
     let now = now_ts();
 
-    let surf_val = bump_adaptive_param(
-        conn,
-        "surface_threshold",
-        surf,
-        d_surf,
-        param_default("surface_threshold", surf),
-        now,
-    );
-    let area_val = if !area_clean.is_empty() {
+    let surf_val = if d_surf != 0.0 {
+        bump_adaptive_param(
+            conn,
+            "surface_threshold",
+            surf,
+            d_surf,
+            param_default("surface_threshold", surf),
+            now,
+        )
+    } else {
+        param_default("surface_threshold", surf)
+    };
+    let area_val = if !area_clean.is_empty() && d_area != 0.0 {
         Some(bump_adaptive_param(
             conn,
             "area_threshold",
@@ -3062,6 +3294,7 @@ fn apply_feedback_in_conn(
         None
     };
     let concept_val = if !concept_fold.is_empty()
+        && d_concept != 0.0
         && concept_fold != "wikilink"
         && concept_fold != "fts"
         && concept_fold != "pin"
@@ -3078,7 +3311,7 @@ fn apply_feedback_in_conn(
     } else {
         None
     };
-    let hop2_val = if reason_clean == "hop2" {
+    let hop2_val = if reason_clean == "hop2" && d_hop2 != 0.0 {
         Some(bump_adaptive_param(
             conn,
             "global",
@@ -3504,10 +3737,7 @@ pub fn pin_memory(
     if clean_topic.is_empty() || clean_content.is_empty() {
         return Err("Konu ve içerik boş olamaz".to_string());
     }
-    let norm_scope = match scope {
-        "global" | "study" | "project" => scope,
-        _ => "global",
-    };
+    let norm_scope = normalize_scope(scope, "global");
     let conn = open_db()?;
     let mut note_rel = String::new();
     let ts = now_ts();
@@ -4623,5 +4853,205 @@ mod tests {
                 .unwrap();
         assert_eq!(res["signal"], "undo_reject");
         assert_eq!(blocked(&conn), 0, "undo sonrası blok kalkmalı");
+    }
+
+    #[test]
+    fn full_turn_recording_preserves_deep_decision_without_500_cap() {
+        let conn = mem_conn();
+        let long_reply = "Birinci satırda genel topoloji ve MOSFET anahtarlama analizini inceledik.\n\
+            İkinci satırda kapı sürücü direncini ve yükselen kenar süresini hesapladık.\n\
+            Üçüncü satırda köprü kısa devre riskini ölçtük ve osiloskop dalga şekline baktık.\n\
+            Son karar olarak ölü zamanı 1us yapmaya karar verdik ve deadtime register değerini güncelledik.";
+        record_turn_memory_in_conn_with_cwd(
+            &conn,
+            "cli:sess_inv",
+            "project:inverter",
+            "H-köprü inverter tasarımında deadtime ayarı ne olmalı?",
+            long_reply,
+            None,
+            r"C:\Users\cavit\inverter",
+        )
+        .unwrap();
+
+        let (stored_user, stored_reply, stored_cwd): (String, String, String) = conn
+            .query_row(
+                "SELECT user_text, ai_reply, cwd FROM session_memory ORDER BY id DESC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert!(stored_user.contains("deadtime"));
+        assert!(stored_reply.contains("ölü zamanı 1us yapmaya karar verdik"));
+        assert_eq!(stored_cwd, r"C:\Users\cavit\inverter");
+
+        // Search for the decision that appeared only on the 4th line (>240 chars)
+        let res = query_memory_rich_in_conn_ex(
+            &conn,
+            "ölü zamanı 1us deadtime",
+            None,
+            Some("cli:sess_other"),
+            "project:inverter",
+            "cli",
+            1600,
+            &HashSet::new(),
+            false,
+            0.50,
+        );
+        assert!(!res.memories.is_empty(), "Deep 4th-line decision must be retrievable via FTS5");
+        assert!(
+            res.context.contains("1us") || res.context.contains("deadtime"),
+            "Returned context should surface the matching decision line: {}",
+            res.context
+        );
+
+        // Verify 500-row cap is removed
+        for i in 0..505 {
+            conn.execute(
+                "INSERT INTO session_memory (session, scope, topic, summary, note_path, ts) VALUES (?1, 'project', ?2, ?3, '', ?4)",
+                params![format!("s{}", i), format!("t{}", i), format!("sum{}", i), i as i64],
+            )
+            .unwrap();
+        }
+        record_turn_memory_in_conn_with_cwd(
+            &conn,
+            "cli:sess_506",
+            "project:inverter",
+            "506. kayıt kalıcı olmalı ve eskileri silmemeli mi?",
+            "Evet, tüm konuşma turları kayıpsız saklanır ve 500 kayıt sınırı uygulanmaz.",
+            None,
+            r"C:\Users\cavit\inverter",
+        )
+        .unwrap();
+        let total: i64 = conn
+            .query_row("SELECT COUNT(*) FROM session_memory", [], |r| r.get(0))
+            .unwrap();
+        assert!(total >= 507, "Expected >=507 rows without 500 cap, got {}", total);
+    }
+
+    #[test]
+    fn technical_coding_query_not_emptied_by_stopwords() {
+        let conn = mem_conn();
+        upsert_note_in_conn(
+            &conn,
+            "Projeler/Python_Build_Guide.md",
+            200,
+            "# Python Build Error Fix\nWheel derlerken oluşan Python build error için setuptools ve C++ araçlarını güncelle, sonra kod ve kontrol testlerini çalıştır.",
+        )
+        .unwrap();
+
+        let qt = extract_query_terms("python build error fix");
+        assert!(
+            qt.groups.len() >= 3,
+            "Technical terms python/build/error/fix must not be stripped by stopwords, got {} groups",
+            qt.groups.len()
+        );
+
+        let res = query_memory_rich_in_conn_ex(
+            &conn,
+            "python build error fix",
+            None,
+            Some("cli:py"),
+            "full",
+            "cli",
+            1600,
+            &HashSet::new(),
+            false,
+            1.50,
+        );
+        assert!(res.gate_open, "Expected gate open for 'python build error fix', top_score={}", res.top_score);
+        assert!(res.context.contains("Python Build Error Fix"));
+    }
+
+    #[test]
+    fn cwd_project_scope_isolates_projects() {
+        assert_eq!(project_scope_from_cwd(r"C:\Users\cavit\agydesk"), "project:agydesk");
+        assert_eq!(project_scope_from_cwd(r"C:\Users\cavit\TermalHDR\"), "project:termalhdr");
+        assert_eq!(project_scope_from_cwd(""), "project");
+
+        let conn = mem_conn();
+        record_turn_memory_in_conn_with_cwd(
+            &conn,
+            "cli:a1",
+            &project_scope_from_cwd(r"C:\Users\cavit\agydesk"),
+            "AgyDesk WebView2 bellek grafiği mimarisi",
+            "AgyDesk projesinde WebView2 köprüsü ve sqlite_vec planı kararlaştırıldı.",
+            None,
+            r"C:\Users\cavit\agydesk",
+        )
+        .unwrap();
+        record_turn_memory_in_conn_with_cwd(
+            &conn,
+            "cli:t1",
+            &project_scope_from_cwd(r"C:\Users\cavit\TermalHDR"),
+            "TermalHDR YOLOv8l eğitim hiperparametreleri",
+            "TermalHDR projesinde YOLOv8l batch 16 ve LR 0.001 ile eğitildi.",
+            None,
+            r"C:\Users\cavit\TermalHDR",
+        )
+        .unwrap();
+
+        let cross = query_memory_rich_in_conn_ex(
+            &conn,
+            "TermalHDR YOLOv8l eğitim",
+            None,
+            Some("cli:a2"),
+            "project:agydesk",
+            "cli",
+            1600,
+            &HashSet::new(),
+            false,
+            0.50,
+        );
+        assert!(
+            cross.memories.is_empty(),
+            "project:agydesk query must NOT leak project:termalhdr memories"
+        );
+
+        let same = query_memory_rich_in_conn_ex(
+            &conn,
+            "TermalHDR YOLOv8l eğitim",
+            None,
+            Some("cli:t2"),
+            "project:termalhdr",
+            "cli",
+            1600,
+            &HashSet::new(),
+            false,
+            0.50,
+        );
+        assert!(
+            !same.memories.is_empty(),
+            "project:termalhdr query SHOULD see its own project memories"
+        );
+    }
+
+    #[test]
+    fn auto_overlap_unused_does_not_raise_thresholds() {
+        let conn = mem_conn();
+        let nodes = vec![json!({
+            "path": "x.md",
+            "title": "Kuantum Mekanigi",
+            "domain": "Fizik",
+            "via": "kuantum",
+            "hop": 2
+        })];
+        for _ in 0..10 {
+            let res = record_reply_overlap_in_conn(
+                &conn,
+                "cli",
+                "Bu yanıtta hiç alakalı başlık kelimesi geçmiyor.",
+                &nodes,
+                &[],
+                &[],
+            );
+            assert_eq!(res["unused"], 1);
+        }
+        let param_cnt: i64 = conn
+            .query_row("SELECT COUNT(*) FROM adaptive_params", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            param_cnt, 0,
+            "Automatic overlap unused must NOT mutate adaptive_params thresholds"
+        );
     }
 }
